@@ -5,7 +5,7 @@ TabFlux reads three plain files. Gzipped files (`.csv.gz`) are read transparentl
 | file (config key) | required | contents |
 |---|---|---|
 | `input.counts_path` | yes | one row per feature: `feature_id`, then one **raw count** column per sample. Never normalised, never rarefied. |
-| `input.taxa_path` | yes | one row per feature: `feature_id`, optional `sequence` (the ASV nucleotide sequence), then rank columns (`Kingdom` … `Species`) and/or a semicolon-delimited `taxonomy` string. Rank columns win when both are present. |
+| `input.taxa_path` | yes | one row per feature: `feature_id`, optional `sequence` (the ASV nucleotide sequence), then rank columns (`Kingdom` … `Species`) and/or a semicolon-delimited `taxonomy` string, read by its rank prefixes (`d__`, `k__`, `p__` … `s__`) when it has them, otherwise by position (Kingdom;Phylum;…;Species). Rank columns win when both are present. |
 | `input.meta_path` | yes | one row per sample: sample ids in the **first column**, matching the count columns; the target column; any grouping columns. |
 | `input.test_counts_path`, `test_taxa_path`, `test_meta_path` | no | the same three files for an independent external test set |
 
@@ -39,9 +39,11 @@ S3,study_B,case
   sequences used as feature names, as DADA2 emits them) TabFlux derives a stable hashed
   id, `ASV_<12 hex>`, identical for the same sequence anywhere. Without sequences,
   ASV-level external prediction is refused.
-- **Species = genus + epithet.** A bare `Species` column holds the epithet (`niveus`);
-  TabFlux pairs it with the genus (`Streptomyces niveus`), so unrelated genera sharing
-  an epithet are never merged.
+- **Species = genus + epithet.** A `Species` value that holds only the epithet
+  (`niveus`) is paired with the genus (`Streptomyces niveus`), so unrelated genera
+  sharing an epithet are never merged. A value that already holds the whole name
+  (`Streptomyces_niveus`, as MetaFlux, UNITE, GTDB and Kraken2 write it) is kept as it
+  is.
 - Placeholder labels (`uncultured`, `unassigned`, a bare `g__`) count as unassigned and
   are dropped at aggregation; the report says how many reads that costs at each level.
 - Each class needs at least `preprocessing.min_samples_per_class` samples (default 5);

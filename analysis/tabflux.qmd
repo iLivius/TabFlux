@@ -3110,9 +3110,14 @@ time_diff <- difftime(end_time, start_time, units = "secs")
 # Collect the per-learner timings into one table: the final models (run root)
 # and each outer fold, plus the outer loop as a whole. This is the source for
 # any statement about what a run costs.
+# Only these two places are read, by exact path. A search through every
+# subfolder would also find the summary this chunk writes to
+# metrics/timings.csv on an earlier render: it has other columns, so re-rendering
+# into an existing run folder (to resume or to redo a later chunk) stopped
+# here with an rbind() column mismatch.
 timing_files <- c(
   file.path(save_dir, "timings.csv"),
-  list.files(save_dir, pattern = "^timings\\.csv$", recursive = TRUE, full.names = TRUE)
+  Sys.glob(file.path(save_dir, "outer_fold_*", "timings.csv"))
 )
 timing_files <- unique(timing_files[file.exists(timing_files)])
 timings <- do.call(rbind, lapply(timing_files, function(f) {

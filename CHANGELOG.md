@@ -2,6 +2,19 @@
 
 All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 on.
 
+## Unreleased
+
+- **Taxonomy strings with rank prefixes are read by prefix.** The genus is the `g__`
+  field wherever it sits. Before, every string was read by position, so on SILVA 144,
+  PR2, COI, gyrB and Kraken2 strings (extra ranks above the genus) the "genus" was the
+  family or another rank, without any warning. Strings without prefixes are read by
+  position as before. A species value that already holds the whole name
+  (`s__Candida_haemuloni`) is kept as it is instead of being doubled
+  ("Candida Candida_haemuloni").
+- **Re-rendering into an existing run folder works again.** The timing summary picked
+  up its own earlier output (`metrics/timings.csv`) and stopped the benchmarking chunk
+  with an `rbind()` column mismatch.
+
 ## 1.6.0 — 2026-09-29
 
 - **One decision rule for every learner** (`evaluation.prior_correction`, on by

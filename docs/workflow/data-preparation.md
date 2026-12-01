@@ -12,7 +12,9 @@ modelled independently; the wrapper runs the list and stacks the results.
 
 Placeholder labels ("uncultured", "unassigned", a bare rank prefix) are treated as
 unassigned and their reads dropped at that level, with the lost fraction printed in the
-report. Species are always formed as *Genus epithet*.
+report. Species are formed as *Genus epithet*, or kept as written when the input already
+gives the whole name. Taxonomy strings with rank prefixes (`g__`, `s__` …) are read by
+prefix, so databases with extra ranks above the genus (SILVA 144, PR2) are read correctly.
 
 !!! note "Why not model ASVs across studies"
 

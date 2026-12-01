@@ -2,7 +2,8 @@
 # Run from the repository root:  Rscript tests/test_data_helpers.R
 # Every test stops the script on failure, so a clean run prints only PASS lines.
 # These cover the properties the analysis depends on: stable sequence-derived
-# feature IDs, strictly positional taxonomy parsing, placeholder cleaning,
+# feature IDs, taxonomy parsing (by rank prefix when a string has prefixes,
+# strictly by position when it has none), placeholder cleaning,
 # that every TSS-based normalization gives the same result whatever the
 # sequencing depth, and feature alignment.
 source(file.path("R", "tabflux_data_helpers.R"))
@@ -59,6 +60,59 @@ ok("placeholders blocked", is.na(clean_taxon_labels("uncultured")) &&
                            is.na(clean_taxon_labels("Unassigned")) &&
                            identical(clean_taxon_labels("g__Bacillus"), "Bacillus"))
 
+# 3b. Prefixed strings are read BY PREFIX, whatever the number of ranks.
+#     Real strings as MetaFlux writes them. Databases disagree on the ranks
+#     above the genus, so the sixth field is not always the genus: read by
+#     position, SILVA 144's sixth field is the family, PR2's the order. Each
+#     check below failed with the positional reader of TabFlux 1.6.0, which
+#     filed every ASV under the wrong taxon without any warning.
+silva144 <- "d__Bacteria;k__Pseudomonadati;p__Pseudomonadota;c__Gammaproteobacteria;o__Enterobacterales;f__Enterobacteriaceae;g__Pantoea"
+pr2 <- "d__Eukaryota;sg__Amoebozoa;dv__Evosea-Evosea_X;c__Variosea;o__Variosea_X;f__Variosea_XX;g__Angulamoeba;s__Angulamoeba_microcystivorans"
+gyrb <- "other;p__Bacillota;c__Bacilli;o__Lactobacillales;f__Lactobacillaceae;g__Weissella;s__Weissella_viridescens"
+ok("SILVA 144 (extra kingdom rank): genus and family by prefix",
+   identical(taxon_from_taxonomy_string(silva144, "genus"), "Pantoea") &&
+   identical(taxon_from_taxonomy_string(silva144, "family"), "Enterobacteriaceae") &&
+   identical(taxon_from_taxonomy_string(silva144, "kingdom"), "Pseudomonadati"))
+ok("PR2 (supergroup, division): genus and class by prefix, no phylum",
+   identical(taxon_from_taxonomy_string(pr2, "genus"), "Angulamoeba") &&
+   identical(taxon_from_taxonomy_string(pr2, "class"), "Variosea") &&
+   is.na(taxon_from_taxonomy_string(pr2, "phylum")))
+ok("gyrB (bare gene tag first): genus by prefix, tag is not a kingdom",
+   identical(taxon_from_taxonomy_string(gyrb, "genus"), "Weissella") &&
+   is.na(taxon_from_taxonomy_string(gyrb, "kingdom")))
+# The kingdom falls back to the domain when there is no k__ (SILVA 138, GTDB,
+# PR2), so "kingdom" keeps meaning "the top rank", as it did by position.
+ok("kingdom falls back to the domain",
+   identical(taxon_from_taxonomy_string(pr2, "kingdom"), "Eukaryota"))
+# An empty prefixed rank is unassigned and does not shift the others.
+ok("bare middle prefix = unassigned, deeper ranks unaffected",
+   is.na(taxon_from_taxonomy_string("d__Bacteria;p__Bacillota;c__;o__;f__;g__Bacillus", "class")) &&
+   identical(taxon_from_taxonomy_string("d__Bacteria;p__Bacillota;c__;o__;f__;g__Bacillus", "genus"), "Bacillus"))
+
+# 3c. Species: the epithet is paired with the genus, the whole name is kept.
+#     MetaFlux, UNITE, GTDB and Kraken2 write the whole name in the species
+#     slot; 1.6.0 pasted the genus in front of it again
+#     ("Angulamoeba Angulamoeba_microcystivorans"). DADA2-style epithets
+#     ("terricola", test 3) must still be paired with the genus. GTDB genus
+#     names carry suffixes ("Bacillus_A"), which must not upset the comparison.
+gtdb <- "d__Bacteria;p__Bacillota;c__Bacilli;o__Bacillales;f__Bacillaceae_G;g__Bacillus_A;s__Bacillus_A cereus"
+kraken <- "d__Eukaryota;k__Metazoa;p__Chordata;c__Mammalia;o__Primates;f__Hominidae;g__Homo;s__Homo sapiens"
+ok("whole species names kept (PR2, gyrB, GTDB, Kraken2)", identical(
+  taxon_from_taxonomy_string(c(pr2, gyrb, gtdb, kraken), "species"),
+  c("Angulamoeba_microcystivorans", "Weissella_viridescens", "Bacillus_A cereus", "Homo sapiens")))
+ok("prefixed epithet still paired with the genus", identical(
+  taxon_from_taxonomy_string("d__Bacteria;p__P;c__C;o__O;f__F;g__Luteimonas;s__terricola", "species"),
+  "Luteimonas terricola"))
+# Decorations that must not hide a whole name: SILVA 144's "--other" on the
+# genus (MetaFlux builds the binomial from the plain genus), and "Candidatus"
+# on the species only (Kraken2). Both strings are copied from real output.
+ok("SILVA --other genus and Candidatus species: whole name kept", identical(
+  taxon_from_taxonomy_string(c(
+    "d__Bacteria;k__Bacillati;p__Bacillota;c__Bacilli;o__Lactobacillales;f__Lactobacillaceae;g__Lactobacillus--other;s__Lactobacillus iners",
+    "k__Bacteria;p__Pseudomonadota;c__Alphaproteobacteria;o__Hyphomicrobiales;f__Hyphomicrobiaceae;g__Filomicrobium;s__Candidatus Filomicrobium marinum"
+  ), "species"),
+  c("Lactobacillus iners", "Candidatus Filomicrobium marinum")))
+
 # 4. taxon_assignments_at_rank: rank columns win; epithet paired with genus.
 #    Some studies ship a parsed taxonomy table (Kingdom ... Species columns),
 #    others only the semicolon string, some both. The parsed columns are the
@@ -80,6 +134,18 @@ ok("species needs both parts", identical(taxon_assignments_at_rank(taxa_df, "spe
 ok("string fallback", identical(
   taxon_assignments_at_rank(data.frame(taxonomy = tx), "phylum"),
   c("Pseudomonadota", "Actinomycetota", NA)))
+# Rank columns follow the same species rule as strings (test 3c): MetaFlux's
+# taxon_seq_table.txt and UNITE-based tables hold the whole name in Species.
+taxa_whole <- data.frame(
+  Genus = c("Candida", "Streptomyces", "Bacillus_A"),
+  Species = c("Candida_haemuloni", "niveus", "Bacillus_A cereus"),
+  stringsAsFactors = FALSE
+)
+ok("rank columns: whole name kept, epithet paired", identical(
+  taxon_assignments_at_rank(taxa_whole, "species"),
+  c("Candida_haemuloni", "Streptomyces niveus", "Bacillus_A cereus")))
+ok("Species column without Genus column refused", inherits(try(
+  taxon_assignments_at_rank(data.frame(Species = "niveus"), "species"), silent = TRUE), "try-error"))
 
 # 5. aggregate_counts_by_taxon: sums by group, drops NA, preserves totals.
 #    This is the step that turns the ASV table into a genus/family/... table

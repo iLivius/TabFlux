@@ -91,8 +91,8 @@ looks_like_sequences <- function(x, min_length = 50L) {
 
 # ── Taxonomic aggregation ─────────────────────────────────────────────────────
 
-# Position of each rank in a semicolon-delimited taxonomy string
-# ("Bacteria;Pseudomonadota;Gammaproteobacteria;...").
+# Position of each rank in a semicolon-delimited taxonomy string WITHOUT rank
+# prefixes ("Bacteria;Pseudomonadota;Gammaproteobacteria;...").
 # Field 1 is called "kingdom" here although SILVA labels it Domain
 # (Bacteria/Archaea); the position is what matters. The names double as the
 # accepted rank keys (dataset.tax_level minus "asv"), which both taxon_*
@@ -100,6 +100,24 @@ looks_like_sequences <- function(x, min_length = 50L) {
 taxonomy_rank_positions <- c(
   kingdom = 1L, phylum = 2L, class = 3L, order = 4L,
   family = 5L, genus = 6L, species = 7L
+)
+
+# The prefix that marks each rank in a PREFIXED taxonomy string
+# ("d__Bacteria;p__Pseudomonadota;...;g__Luteimonas"), as QIIME 2, GTDB,
+# MetaFlux, UNITE and Kraken2-based tables write them.
+# Why prefixes beat positions: reference databases do not agree on how many
+# ranks sit above the genus. SILVA 144 adds a kingdom after the domain
+# (d__;k__;p__;...), PR2 has supergroup, division and subdivision
+# (d__;sg__;dv__;sbd__;c__;...), and the gyrB reference starts with a bare gene
+# tag ("gyrB" or "other"). Counted by position, the sixth field of those strings
+# is the family or the order, not the genus. A prefix names its rank wherever
+# the field sits.
+# Only the ranks TabFlux can model are listed. Other prefixes (PR2's sg__, dv__,
+# sbd__; MetaPhlAn's t__) and unprefixed fields (the gyrB gene tag) are never
+# looked up. The kingdom also accepts the domain (d__): see taxonomy_field().
+taxonomy_rank_prefixes <- c(
+  kingdom = "k__", phylum = "p__", class = "c__", order = "o__",
+  family = "f__", genus = "g__", species = "s__"
 )
 
 # Turn placeholder taxon labels into NA and strip QIIME rank prefixes.
@@ -113,7 +131,7 @@ taxonomy_rank_positions <- c(
 # Input:  character vector of labels — one rank column of the taxa table, or
 #         one field of a taxonomy string.
 # Output: same length; NA for placeholders, otherwise the cleaned name.
-# Called only from taxon_from_taxonomy_string() and taxon_assignments_at_rank().
+# Called only from taxonomy_field() and taxon_assignments_at_rank().
 # Placeholders are matched case-insensitively; extend the list if a new
 # classifier or database introduces another "no name" label.
 clean_taxon_labels <- function(x) {
@@ -129,20 +147,125 @@ clean_taxon_labels <- function(x) {
   x
 }
 
+# Build species names from the genus and the species cell.
+#
+# Why: tools disagree on what the species cell holds.
+#   * The epithet only ("niveus"), as DADA2's addSpecies writes it and as the
+#     cFMD loader stores it. The same epithet recurs in unrelated genera, so it
+#     is paired with the genus: "Streptomyces niveus". Merging on the bare
+#     epithet would pool unrelated organisms.
+#   * The whole name ("Candida_haemuloni", "Bacteroides fragilis"), as MetaFlux,
+#     UNITE, GTDB and Kraken2 write it. It is kept as it is: pairing it with the
+#     genus again would give "Candida Candida_haemuloni".
+# A cell holds the whole name when it starts with the genus followed by a space
+# or an underscore. The comparison is case-sensitive, so the genus "Bacillus"
+# never matches an epithet that happens to begin with "bacillus". Two
+# decorations are ignored for this comparison only (the names themselves are
+# never changed):
+#   * SILVA 144's "--other" after a genus ("a clade that does not contain the
+#     type of the genus"): MetaFlux writes g__Lactobacillus--other next to
+#     s__Lactobacillus iners;
+#   * a leading "Candidatus " (provisional names), which NCBI and Kraken2 put
+#     on the species but not always on the genus: g__Filomicrobium next to
+#     s__Candidatus Filomicrobium marinum.
+# Whole names whose first word is another genus (NCBI keeps some species under
+# a former genus: g__Halopseudomonas, s__Pseudomonas denitrificans) are still
+# paired with the genus. The label is longer than needed but still unique, so
+# no two taxa are merged.
+#
+# Input:  genus, species_cell – character vectors of the same length, already
+#         cleaned by clean_taxon_labels() (NA = unassigned).
+# Output: character vector of species names; NA where the genus or the species
+#         cell is missing (an epithet without its genus names nothing).
+# Called by taxon_from_taxonomy_string() and taxon_assignments_at_rank(), so the
+# two input forms (taxonomy string, rank columns) build species the same way.
+species_from_genus_and_cell <- function(genus, species_cell) {
+  genus <- as.character(genus)
+  species_cell <- as.character(species_cell)
+  if (length(genus) != length(species_cell)) {
+    stop("species_from_genus_and_cell: one genus is needed per species cell.")
+  }
+  missing_part <- is.na(genus) | is.na(species_cell)
+
+  # The two names as compared, without the decorations listed above.
+  genus_compared <- sub("^Candidatus ", "", sub("--other$", "", genus))
+  cell_compared <- sub("^Candidatus ", "", species_cell)
+
+  # startsWith() compares plain text, not a search pattern, so genus names with
+  # special characters (GTDB's "Bacillus_A", SILVA 144's
+  # "Enterobacter--other+Klebsiella--other") are compared safely.
+  whole_name <- !missing_part & (
+    startsWith(cell_compared, paste0(genus_compared, " ")) |
+      startsWith(cell_compared, paste0(genus_compared, "_"))
+  )
+
+  species <- paste(genus, species_cell)
+  species[whole_name] <- species_cell[whole_name]
+  species[missing_part] <- NA_character_
+  species
+}
+
+# Read the field at one rank from ONE taxonomy string.
+#
+# Input:  one semicolon-delimited taxonomy string, and a rank key ("kingdom" ...
+#         "species").
+# The string is read in one of two ways:
+#   * BY PREFIX when any of its fields starts with a rank prefix (one to three
+#     lowercase letters and two underscores: "g__", "sg__", "sbd__"). The rank's
+#     value is the first field carrying that rank's prefix
+#     (taxonomy_rank_prefixes), wherever it sits. No such field, or a bare
+#     "g__", means unassigned at that rank.
+#   * BY POSITION when no field has a prefix
+#     ("Bacteria;Pseudomonadota;...;Luteimonas;terricola"): field 1 is the
+#     kingdom ... field 7 the species (taxonomy_rank_positions).
+# Output: the cleaned field (clean_taxon_labels()), or NA. For "species" this is
+#         the species field as written (epithet or whole name); the caller
+#         combines it with the genus.
+# Called only by taxon_from_taxonomy_string(), once per string.
+taxonomy_field <- function(taxonomy_string, rank_key) {
+  if (is.na(taxonomy_string) || !nzchar(taxonomy_string)) return(NA_character_)
+  parts <- trimws(strsplit(taxonomy_string, ";", fixed = TRUE)[[1]])
+
+  if (any(grepl("^[a-z]{1,3}__", parts))) {
+    # By prefix. field_with(prefix): the first field starting with that prefix,
+    # cleaned (clean_taxon_labels() also removes the prefix); NA if none.
+    # Exact text comparison: "s__" does not match "sg__" or "sbd__".
+    field_with <- function(prefix) {
+      hit <- parts[startsWith(parts, prefix)]
+      if (length(hit)) clean_taxon_labels(hit[1]) else NA_character_
+    }
+    value <- field_with(taxonomy_rank_prefixes[[rank_key]])
+    # The kingdom falls back to the domain: SILVA 138, GTDB and PR2 strings
+    # start with d__ and have no k__, and the top rank is what "kingdom" has
+    # always meant in TabFlux (see taxonomy_rank_positions).
+    if (rank_key == "kingdom" && is.na(value)) value <- field_with("d__")
+    return(value)
+  }
+
+  # By position. Fields are indexed strictly by POSITION. Removing empty fields
+  # first would silently shift every deeper rank up one slot whenever a middle
+  # rank is blank (e.g. "Bacteria;;Gammaproteobacteria"), aggregating counts
+  # under the wrong taxon. An empty field at the requested rank simply means
+  # "unassigned there" -> NA. A string too short to reach the rank -> NA.
+  position <- taxonomy_rank_positions[[rank_key]]
+  if (length(parts) < position) return(NA_character_)
+  clean_taxon_labels(parts[[position]])
+}
+
 # Extract the taxon name at one rank from taxonomy strings.
 #
 # Input:  character vector of semicolon-delimited taxonomy strings, and a rank
-#         key ("phylum" ... "species").
-# Output: character vector of taxon names; NA where the string does not reach
-#         that rank. For "species" the result is "<Genus> <epithet>" (e.g.
-#         "Streptomyces niveus"): field 7 holds only the epithet, and the same
-#         epithet recurs in unrelated genera, so merging on it would pool
-#         unrelated organisms.
+#         key ("kingdom" ... "species"). Each string is read by its rank
+#         prefixes when it has them, otherwise by position (taxonomy_field()).
+# Output: character vector of taxon names; NA where the string does not name
+#         that rank. For "species" the genus and the species field are combined
+#         by species_from_genus_and_cell(): "<Genus> <epithet>" (e.g.
+#         "Streptomyces niveus"), or the whole name when the field holds it.
 # Called by taxon_assignments_at_rank() when the taxa table has no column for
 # the REQUESTED rank, even if it has others: a table with a Genus but no Species
 # column comes here at species level. Usually a legacy single-file layout with a
-# trailing 'taxonomy' column, or a three-file taxa table carrying only that
-# string.
+# trailing 'taxonomy' column (the shape of MetaFlux's asv_table.txt), or a
+# three-file taxa table carrying only that string.
 taxon_from_taxonomy_string <- function(taxonomy_strings, rank_key) {
   rank_key <- tolower(rank_key)
   # Check the name before looking it up: `[[` on an unknown name aborts with
@@ -150,31 +273,19 @@ taxon_from_taxonomy_string <- function(taxonomy_strings, rank_key) {
   if (!rank_key %in% names(taxonomy_rank_positions)) {
     stop("Unknown taxonomic rank: ", rank_key)
   }
-  depth <- taxonomy_rank_positions[[rank_key]]
+  taxonomy_strings <- as.character(taxonomy_strings)
 
-  vapply(as.character(taxonomy_strings), function(s) {
-    if (is.na(s) || !nzchar(s)) return(NA_character_)
-    # Fields are indexed strictly by POSITION. Removing empty fields first
-    # would silently shift every deeper rank up one slot
-    # whenever a middle rank is blank (e.g. "Bacteria;;Gammaproteobacteria"),
-    # aggregating counts under the wrong taxon. An empty field at the
-    # requested rank simply means "unassigned there" -> NA.
-    parts <- trimws(strsplit(s, ";", fixed = TRUE)[[1]])
-    # field_at(i): the i-th field, cleaned; NA when the string is too short.
-    field_at <- function(i) {
-      if (length(parts) < i) return(NA_character_)
-      value <- clean_taxon_labels(parts[[i]])
-      value
-    }
-    if (rank_key == "species") {
-      # Needs both the genus (field 6) and the epithet (field 7).
-      genus <- field_at(6L)
-      epithet <- field_at(7L)
-      if (is.na(genus) || is.na(epithet)) return(NA_character_)
-      return(paste(genus, epithet))
-    }
-    field_at(depth)
-  }, character(1), USE.NAMES = FALSE)
+  # fields_at(rank): one cleaned field per string at that rank.
+  fields_at <- function(rank) {
+    vapply(taxonomy_strings, taxonomy_field, character(1),
+           rank_key = rank, USE.NAMES = FALSE)
+  }
+
+  if (rank_key == "species") {
+    # Needs both the genus and the species field.
+    return(species_from_genus_and_cell(fields_at("genus"), fields_at("species")))
+  }
+  fields_at(rank_key)
 }
 
 # Extract the taxon name at one rank from a taxon table.
@@ -184,7 +295,9 @@ taxon_from_taxonomy_string <- function(taxonomy_strings, rank_key) {
 #         "taxonomy" string column, or both. Rank columns win: they are already
 #         parsed and unambiguous.
 # Output: character vector of taxon names (NA = unassigned at that rank), one
-#         per row of the table. Species is always "<Genus> <epithet>". Row order
+#         per row of the table. Species is "<Genus> <epithet>", or the whole
+#         name when the Species column already holds it (see
+#         species_from_genus_and_cell()). Row order
 #         must match the counts table; the notebook lines the two up by
 #         feature_id before calling build_feature_matrix(), which passes this
 #         vector straight into aggregate_counts_by_taxon().
@@ -204,12 +317,17 @@ taxon_assignments_at_rank <- function(taxa_df, rank_key) {
 
   if (!is.null(rank_col)) {
     if (rank_key == "species") {
-      # The Species column holds only the epithet; pair it with the genus.
-      genus_col <- clean_taxon_labels(find_col("genus"))
-      epithet <- clean_taxon_labels(rank_col)
-      out <- ifelse(is.na(genus_col) | is.na(epithet), NA_character_,
-                    paste(genus_col, epithet))
-      return(out)
+      # The Species column holds the epithet (DADA2) or the whole name
+      # (MetaFlux, UNITE, GTDB); species_from_genus_and_cell() handles both.
+      # Either way the genus is needed, so a table without it stops here
+      # with a clear message.
+      genus_col <- find_col("genus")
+      if (is.null(genus_col)) {
+        stop("Taxon table has a 'Species' column but no 'Genus' column; ",
+             "species names are built from both.")
+      }
+      return(species_from_genus_and_cell(clean_taxon_labels(genus_col),
+                                         clean_taxon_labels(rank_col)))
     }
     return(clean_taxon_labels(rank_col))
   }
