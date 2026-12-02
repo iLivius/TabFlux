@@ -2243,6 +2243,13 @@ if (!is.null(test_split_ids)) {
 # and mlr3 makes every strategy work on whole groups: "lodo" = one fold per
 # group, "cv" = whole groups per fold. The rarest class caps the fold count
 # (build_outer_resampling).
+# The folds are a random draw: under lodo the order of the groups (which
+# group becomes fold 1), under cv which groups or samples share a fold. They
+# get a seed of their own, like every other step that draws random numbers.
+# Before, they took the generator wherever the plots of the Inspect Data
+# chunk (sample subsets, t-SNE) had left it, so a change to a plot could
+# reshuffle the folds and every number computed on them.
+set.seed(seed + 300L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
 min_class_count <- min(table(task_train$truth()))
 outer_resampling <- build_outer_resampling(
   outer = eval_outer,
@@ -2949,6 +2956,12 @@ num_obs <- training_stats$num_obs
 #   learner_fallback – run each fit in a separate R process and fall back to a
 #                      majority-class model when it errors, so one bad setting
 #                      does not abort hours of tuning.
+#   seed             – seed + 200, this step's seed. Every learner tunes and
+#                      refits from its own seed derived from it and its name
+#                      (learner_seed(), R/tabflux_training_helpers.R), so a
+#                      learner's final model does not depend on which other
+#                      learners are picked, in which order, or on whether a
+#                      finished learner was skipped on a re-render.
 set.seed(seed + 200L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")   # own seed AND generator kind, independent of what ran before
 learners_best <- train_methods(
   methods = methods,
@@ -2972,7 +2985,8 @@ learners_best <- train_methods(
   min_count = min_count,
   num_feat = num_feat,
   num_obs = num_obs,
-  assign_env = .GlobalEnv
+  assign_env = .GlobalEnv,
+  seed = seed + 200L                   # step seed of the final models; each learner derives its own from it
 )
 ```
 
@@ -3146,6 +3160,17 @@ for (method in names(methods)) {
   if (is.null(learner)) next
 
   cat("  --> Training learner:", method, "\n")
+  # The learner's refit seed of the final-model step (seed + 200), the one
+  # train_methods() used for the saved model: this fit gives that same model
+  # again, whether the learner came from memory (it was tuned in this render)
+  # or from the .rds file (re-render). Without it, the forest drew from
+  # wherever the random stream stood: after all the tuning in a fresh render,
+  # right after the seed in a re-render, so the two renders explained two
+  # different forests. This fit runs on one thread (set_threads above), the
+  # saved model possibly on several; ranger and xgboost build the same model
+  # either way. These are the models used for the test sets and SHAP (TabPFN
+  # is refit once more for SHAP, with the same seed, Feature Importance chunk).
+  set_learner_seed(seed + 200L, method, "refit")
   tryCatch({
     learner$train(task_train)
     learners_best[[method]] <- learner
@@ -3854,6 +3879,7 @@ for (method in names(methods)) {
     }
     best_model <- readRDS(path)
     if ("unmarshal" %in% names(best_model)) try(best_model$unmarshal(), silent = TRUE)
+    set_learner_seed(seed + 200L, method, "refit")   # same model as the Benchmark chunk's refit
     best_model$train(task_train)
   }
   predictions[[method]] <- best_model$predict(task_test)
@@ -4506,7 +4532,11 @@ Which taxa the best model uses, and in which direction. `importance.method` pick
 # shap_importance.csv (global ranking) and shap_class_contributions.csv (per
 # taxon and class: strength as mean |phi|, and direction, i.e. whether more of
 # the taxon goes with a higher or lower probability of the class). Nothing here
-# reads them back; they feed downstream interpretation.
+# reads them back; they feed downstream interpretation. The raw Shapley values
+# are also saved in save_dir as <method>_shap_values.rds, which a re-render
+# reads back when model, samples and settings are unchanged (SHAP branch).
+# Random draws (rows explained, permutations, shuffles) are seeded from the
+# run seed, so a re-render gives the same values.
 #
 # The skip is checked first, before the setup below loads (and, for TabPFN or a
 # disk-loaded learner, retrains) the model and builds the iml Predictor.
@@ -4553,6 +4583,7 @@ if (target %in% colnames(meta_df)) {
     if ("unmarshal" %in% names(imodel)) {
       try(imodel$unmarshal(), silent = TRUE)
     }
+    set_learner_seed(seed + 200L, method, "refit")   # same model as the Benchmark chunk's refit
     imodel$train(task_train)
   }
   if (is.null(imodel)) {
@@ -4603,6 +4634,13 @@ if (target %in% colnames(meta_df)) {
     imodel <- set_param_if_present(imodel, c("fit_mode", "classif.tabpfn.fit_mode"), "low_memory")
     imodel <- set_param_if_present(imodel, c("inference_precision", "classif.tabpfn.inference_precision"), "auto")
     imodel <- set_param_if_present(imodel, c("memory_saving_mode", "classif.tabpfn.memory_saving_mode"), "auto")
+    # Seeded like the Benchmark chunk's refit of TabPFN. TabPFN itself draws
+    # no random numbers from R, but the steps in front of it can (class
+    # balancing or SMOTE when prior_correction is off, ties in a feature
+    # filter). Without this seed the model explained here would change
+    # between a fresh render and a re-render, or when another learner is
+    # added to methods.pick.
+    set_learner_seed(seed + 200L, method, "refit")
     imodel$train(task_train)
     shap_sample_size <- tabpfn_shap_sample_size
     if (length(shap_row_ids) > tabpfn_shap_max_rows) {
@@ -4681,6 +4719,10 @@ if (target %in% colnames(meta_df)) {
     # n.repetitions = 100: each feature is shuffled 100 times, importance is the
     # median increase, importance.05/.95 the 5th and 95th percentile (error bars
     # below). Hard-coded, not in the config; lower it if this step is too slow.
+    # The shuffles are random draws (one stream per feature, through future,
+    # taken from the generator at this point): seeded here, the scores are the
+    # same on every render instead of depending on what ran before.
+    set.seed(seed + 400L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
     feat_imp = FeatureImp$new(
       temp_pred,
       loss = "ce",
@@ -4725,22 +4767,110 @@ if (target %in% colnames(meta_df)) {
     # loop; mean |phi| per feature then gives a global ranking.
     # shap_row_ids = at most shap_max_rows training rows (tabpfn_shap_max_rows
     # for TabPFN, which is very slow per prediction), chosen above.
-    shap_all <- purrr::map_dfr(shap_row_ids, function(i) {
-      s <- Shapley$new(
-        temp_pred,
-        x.interest = temp_tab[i, , drop = FALSE],
-        sample.size = shap_sample_size
-      )
-      s$results %>% dplyr::mutate(sample_id = i)
-    })
-    # What the step cost in model calls (see cache_reference_predictions()):
-    # one per explained sample plus one for the stored table, instead of three
-    # per sample.
-    shap_calls <- attr(predict_with_cache, "counter")
-    cat(sprintf(
-      "SHAP: %d samples explained with %d model prediction calls (%d repeated requests answered from one stored prediction).\n",
-      length(shap_row_ids), shap_calls$model_calls, shap_calls$reused_calls
-    ))
+    #
+    # Same values on every render, computed once:
+    #  * The model's probabilities on the background table (temp_tab) are made
+    #    first (stored_reference_prediction(), R/tabflux_prediction_helpers.R).
+    #    iml reuses them for every explained sample, and they identify the
+    #    model in the check below. Made before the loop, they do not fall
+    #    between the first sample's seed and its random draws.
+    #  * Each explained sample draws from its own seed: the run seed + 400 +
+    #    its row id. Its values then depend on the model, the data and that
+    #    sample only: not on which other samples are explained, in which
+    #    order, or on what ran earlier in the render.
+    #  * The values are saved in the run folder (<method>_shap_values.rds),
+    #    together with what they depend on (shap_inputs below: the training
+    #    samples and their classes, the samples explained, the SHAP settings,
+    #    the seed, the model's settings and package versions) and the model's
+    #    probabilities on the training samples. A re-render that finds all of
+    #    it unchanged reads the values back instead of computing them again
+    #    (saved_shap_matches()); any difference, and they are computed anew.
+    #    For TabPFN that saves about 10 s per sample.
+    reference_prob <- stored_reference_prediction(predict_with_cache, imodel)
+    shap_inputs <- list(
+      shap_code_version = 1L,   # raise it when the computation below changes, so older saved values are not reused
+      method            = method,
+      iml_version       = as.character(utils::packageVersion("iml")),
+      background        = as.matrix(temp_tab),               # the training rows iml takes the swapped-in values from
+      training_classes  = as.character(temp_targ),           # the class of each of those rows
+      explained_rows    = task_train$row_ids[shap_row_ids],  # the samples explained, as task row ids
+      sample_size       = shap_sample_size,
+      seed              = seed,
+      # The model's settings and package versions. Its probabilities alone
+      # cannot tell apart two models that both predict every training
+      # sample with certainty (a kknn with k = 1, a large network), see
+      # shap_model_identity() in R/tabflux_prediction_helpers.R.
+      model_identity    = shap_model_identity(imodel)
+    )
+    shap_file  <- file.path(save_dir, paste0(method, "_shap_values.rds"))
+    # The file is only a shortcut: one that cannot be read (a render stopped
+    # while writing it, a full disk) is ignored, and the values are computed
+    # again and the file written anew.
+    saved_shap <- NULL
+    if (file.exists(shap_file)) {
+      saved_shap <- tryCatch(readRDS(shap_file), error = function(e) NULL)
+    }
+    if (saved_shap_matches(saved_shap, shap_inputs, reference_prob)) {
+      shap_all <- saved_shap$shap_all
+      report_note(sprintf(
+        "SHAP: the values of the %d explained samples were read back from %s (same model, samples and settings as when they were computed).",
+        length(shap_row_ids), basename(shap_file)
+      ))
+    } else {
+      if (file.exists(shap_file)) {
+        report_note(sprintf(
+          "SHAP: the values saved in %s were not reused (the file could not be read; the model, the samples or a setting changed; or, for TabPFN, the GPU gave slightly different probabilities); they are computed again.",
+          basename(shap_file)
+        ))
+      }
+      shap_all <- purrr::map_dfr(shap_row_ids, function(i) {
+        set.seed(seed + 400L + task_train$row_ids[i],
+                 kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+        s <- Shapley$new(
+          temp_pred,
+          x.interest = temp_tab[i, , drop = FALSE],
+          sample.size = shap_sample_size
+        )
+        s$results %>% dplyr::mutate(sample_id = i)
+      })
+      # What the step cost in model calls (see cache_reference_predictions()):
+      # one per explained sample plus one for the stored table, instead of three
+      # per sample.
+      shap_calls <- attr(predict_with_cache, "counter")
+      cat(sprintf(
+        "SHAP: %d samples explained with %d model prediction calls (%d repeated requests answered from one stored prediction).\n",
+        length(shap_row_ids), shap_calls$model_calls, shap_calls$reused_calls
+      ))
+      # A sample whose values are all exactly 0 got the same prediction in
+      # every draw, however its taxa were changed. Two causes:
+      #  * failed prediction calls answered by the stand-in (dummy) model,
+      #    which ignores the taxa. Only a learner with the stand-in behind it
+      #    can do this: TabPFN always, every other learner only when
+      #    preprocessing.learner_fallback is true (prepare_method_learner()
+      #    and configure_final_learner(), R/tabflux_training_helpers.R).
+      #    Without it, a failed call stops the render instead;
+      #  * a model that is certain about the sample whichever partner sample
+      #    iml mixes in, e.g. a kknn on a table where one class dominates.
+      #    These zeros are a real result.
+      # So the check runs only for learners with the stand-in. A flagged
+      # sample is shown in this report, but the values are not saved, so the
+      # next render computes them again instead of reading the zeros back.
+      # Every other learner's values are saved as they are.
+      has_stand_in <- identical(method, "tabpfn") || isTRUE(learner_fallback)
+      n_flat_samples <- 0L
+      if (has_stand_in) {
+        flat_sample <- tapply(shap_all$phi, shap_all$sample_id, function(phi) all(phi == 0, na.rm = TRUE))
+        n_flat_samples <- sum(flat_sample)
+      }
+      if (n_flat_samples > 0) {
+        report_warning(sprintf(
+          "SHAP (%s): %d of the %d explained samples got 0 for every taxon: the model gave the same answer however their taxa were changed. Prediction calls that failed and were answered by the stand-in model (which ignores the taxa) do this; so does a model that is certain about those samples. None of this render's SHAP values were saved, so the next render computes them all again.",
+          methods[[method]], n_flat_samples, length(shap_row_ids)
+        ))
+      } else {
+        saveRDS(list(inputs = shap_inputs, reference_prob = reference_prob, shap_all = shap_all), shap_file)
+      }
+    }
     
     # Aggregate raw per-sample Shapley values into a global importance score:
     # mean |phi| across all samples and all classes. Higher = feature has a

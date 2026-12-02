@@ -19,7 +19,8 @@ ten samples, keep the categories with fifty samples or more, and **3,680 samples
 
 ## Why this example
 
-- **Public.** Every number on this site can be reproduced from a versioned tag.
+- **Public.** Every number on this site can be reproduced from a versioned tag, on a
+  machine set up like ours (see the end of [Results](results.md)).
 - **Grouped.** Samples arrive in study-sized blocks: whole studies stay together in the
   five outer folds, so nothing is scored on a study it was also trained on.
 - **Unbalanced.** Dairy alone is 2,467 of the 3,680 samples, the smallest category 75.

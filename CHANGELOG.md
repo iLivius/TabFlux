@@ -49,6 +49,30 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   (`Duganella--other`) instead of the model's column names (`Duganella.other`).
   `feature_name_map.csv` gains the column `feature_label`; the other CSV files are
   unchanged.
+- **One random stream per learner; results change once.** Every learner now tunes and
+  refits from its own seed, derived from the step's seed and the learner's name. Before,
+  the learners of a step (each outer fold, the final models) drew from one shared
+  stream in turn, so a learner's results depended on the others: when TabPFN stopped
+  being tuned, the random forest's scores on the amplicon demo changed. A learner now
+  gives the same results alone or next to others, in any order. The outer folds get
+  their own seed as well; before, they depended on the random draws of the plots made
+  before them. Runs of earlier versions are not reproduced exactly, and a run folder
+  written by 1.6.0 or earlier should not be resumed: a re-render now stops with a
+  message when an outer fold's saved predictions or tuning were made for other samples
+  than the same fold uses now, and asks for a new run folder (`dataset.version`).
+  Before, it reused such folds and credited one group's scores to another.
+- **A re-render gives the same numbers, SHAP included, and reuses saved SHAP values.**
+  The final models are refit with each learner's own seed, so a re-render explains the
+  same model; before, it refit the forest on a different random stream, and on the
+  amplicon demo at ASV level SHAP ranks 6 to 10 moved. Each explained sample now has
+  its own seed, and the raw values are saved as `<method>_shap_values.rds` with what
+  they depend on (training and explained samples, SHAP settings, seed, and the model's
+  settings, R package versions and probabilities); a re-render that finds all of it
+  unchanged reads them back, which for TabPFN saves about 10 s per explained sample.
+  For TabPFN, and for every learner with `preprocessing.learner_fallback: true`, values
+  in which a sample got 0 for every taxon (what failed predictions answered by the
+  stand-in model look like) are flagged in the report and not saved. Permutation
+  importance is seeded too.
 
 ## 1.6.0 — 2026-09-29
 

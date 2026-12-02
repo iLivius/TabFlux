@@ -727,6 +727,71 @@ get_terminator_for_method <- function(method, term_min, fast_tuning = TRUE) {
   )
 }
 
+# ── One random stream per learner ────────────────────────────────────────────
+# Tuning and fitting draw random numbers: the inner folds, the settings a
+# tuner tries, the trees of a forest, the synthetic samples of SMOTE, the 20 %
+# of rows mlp and xgboost hold back to decide when to stop.
+# Each step that tunes several learners (every outer fold, and the final
+# models) starts from one seed of its own. Up to TabFlux 1.6.0 all learners of
+# a step then drew from that one stream in turn, so a learner's results
+# depended on what the learners before it had drawn: when TabPFN stopped
+# being tuned (it now fits its single setting once), the random forest's
+# results changed, on the same data and settings. A re-render that skipped
+# finished learners shifted the stream the same way.
+#
+# Now every learner restarts the generator from its own seed before each of
+# its two random parts:
+#   "tune"  - building the inner folds, the settings tried, the fits scored;
+#   "refit" - the final fit of the chosen setting on all training rows. Its
+#             own seed means the refit is the same model whether the tuning
+#             ran in this render or was read back from disk.
+# learner seed = step seed + 10 x the learner's number below (+ 1 for the
+# refit). The number belongs to the learner's NAME, not to its place in
+# methods.pick, so adding, removing or reordering learners leaves the others'
+# results unchanged. Never renumber a learner (that changes its results); a new
+# learner gets the next free number. The step seeds are seed + 200 for the
+# final models and seed + 1000 x i for outer fold i, so the learner seeds of
+# one step (step + 10 ... step + 81) never reach another step's.
+learner_seed_numbers <- c(
+  glmnet  = 1L,
+  kknn    = 2L,
+  mlp     = 3L,
+  ranger  = 4L,
+  svm     = 5L,
+  tabpfn  = 6L,
+  xgboost = 7L,
+  # mlr3's dummy model: it ignores the taxa and answers with the class
+  # proportions of its training samples. methods.pick does not offer it; the
+  # unit tests use it as a fast stand-in learner, so it needs a number too.
+  featureless = 8L
+)
+
+# The seed of one learner's tuning or refit within a step.
+# Input:  step_seed – the step's seed (seed + 200, or seed + 1000 x fold);
+#         method    – the learner's short name ("ranger");
+#         purpose   – "tune" or "refit".
+# Output: one integer seed.
+learner_seed <- function(step_seed, method, purpose = c("tune", "refit")) {
+  purpose <- match.arg(purpose)
+  if (!method %in% names(learner_seed_numbers)) {
+    stop(sprintf("learner_seed(): no seed number for learner '%s'. Add it to learner_seed_numbers (R/tabflux_training_helpers.R) with the next free number.", method), call. = FALSE)
+  }
+  refit_offset <- if (purpose == "refit") 1L else 0L
+  as.integer(step_seed) + 10L * learner_seed_numbers[[method]] + refit_offset
+}
+
+# Restart the random number generator at one learner's seed. The generator
+# kind is fixed as well as the seed: set.seed() alone keeps whatever kind a
+# package may have switched to, and the same seed in another kind gives other
+# numbers. Called right before the first random draw of the learner's tuning
+# or refit, in train_methods(), in the fold loop (run_outer_evaluation(),
+# R/tabflux_evaluation_helpers.R) and wherever the notebook refits a final
+# model.
+set_learner_seed <- function(step_seed, method, purpose = c("tune", "refit")) {
+  set.seed(learner_seed(step_seed, method, purpose),
+           kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+}
+
 # Tune each selected method, save the results, and return the fitted learners.
 #
 # The main loop of the "Train models" chunk. For each method in `methods`:
@@ -752,6 +817,10 @@ get_terminator_for_method <- function(method, term_min, fast_tuning = TRUE) {
 # Resume matters because scripts/run_multi_tax_levels.R renders the notebook
 # once per taxonomic level; a crash halfway through must not force redoing
 # finished methods - hence the file checks below.
+# Random numbers: with `seed` given, each method's tuning and its refit start
+# from that method's own seed (set_learner_seed(), above), so its results do
+# not depend on the other methods in `methods`, on their order, or on whether
+# finished methods were skipped.
 train_methods <- function(methods,
                           learners,
                           preprocessing_pipe,
@@ -774,7 +843,13 @@ train_methods <- function(methods,
                           assign_env = .GlobalEnv,
                           selection_rule = c("one_se", "max_bacc"),
                           inner_resampling = NULL,
-                          prior_correction = FALSE) {
+                          prior_correction = FALSE,
+                          seed = NULL) {
+  # seed: the step's seed - seed + 200 for the final models (Train models
+  # chunk), seed + 1000 x i for outer fold i (run_outer_evaluation()). Each
+  # method's tuning and refit restart the generator from a seed derived from
+  # it and the method's name (learner_seed()). NULL = no restart: the methods
+  # share the caller's random stream, as up to TabFlux 1.6.0 (unit tests only).
   # inner_resampling: an mlr3 Resampling used for tuning every method (config
   # evaluation.inner set explicitly). NULL = "auto": pick per method with
   # choose_tuning_resampling() below.
@@ -948,6 +1023,17 @@ train_methods <- function(methods,
         cat("Refit from saved tuning archive:", method, "\n")
       }
     } else {
+      # The method's own random stream for tuning: from here on ti() draws
+      # which samples go into each inner fold, and the tuner draws the settings
+      # it tries; future, which runs the fits (in parallel or one by one),
+      # gives every fit a seed of its own, made from this stream in the main R
+      # session, so the number of workers does not change them. Nothing above
+      # draws random numbers, so this is the first draw of this method's
+      # tuning. (The check for inner folds without a class, further up, cannot
+      # see the folds: they are drawn only inside ti(), below, so at present it
+      # never warns. If it is changed to draw them, that must happen after this
+      # seed.)
+      if (!is.null(seed)) set_learner_seed(seed, method, "tune")
       instance <- ti(
         task_train,
         final_learner,
@@ -1089,6 +1175,12 @@ train_methods <- function(methods,
           set_validate(final_learner, NULL)
           try(final_learner$param_set$disable_internal_tuning(names(tuned)), silent = TRUE)
         }
+        # The method's own seed for the refit, separate from its tuning seed:
+        # the refit then gives the same model whether the tuning ran just now
+        # or its archive was read back from disk ("Refit from saved tuning
+        # archive" above), and the notebook can fit the same model again with
+        # the same seed (Benchmark chunk).
+        if (!is.null(seed)) set_learner_seed(seed, method, "refit")
         final_learner$train(task_train)
 
         # Marshal mlr3torch models before saving, then print the best network

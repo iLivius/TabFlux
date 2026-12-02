@@ -1,5 +1,6 @@
 # Tests for R/tabflux_training_helpers.R: the MLP tuning setup, the
-# class-prior correction, and the stop when tuning produced no usable setting.
+# class-prior correction, the stop when tuning produced no usable setting, and
+# the per-learner seeds (one random stream per learner).
 # Run from the project root: Rscript tests/test_training_helpers.R
 suppressMessages({library(mlr3); library(mlr3tuning); library(mlr3torch); library(mlr3pipelines)
                   library(mlr3learners); library(mlr3hyperband); library(paradox); library(data.table)})
@@ -143,5 +144,88 @@ stopifnot(!search_space_has_one_setting(ps(n = p_int(8, 8), frac = p_dbl(0.1, 0.
           !search_space_has_one_setting(ps(n = p_int(8, 8), k = p_int(3, 5))),
           !search_space_has_one_setting(ps(use = p_lgl())))
 cat("PASS: a real range (number, integer or yes/no) makes it more than one setting\n")
+
+# ── one random stream per learner ────────────────────────────────────────────
+# Every learner tunes and refits from its own seed (learner_seed()), derived
+# from the step's seed and the learner's NAME. Checked here: the seeds are
+# distinct and fixed, every learner the notebook offers has one, the generator
+# kind is pinned, and - the point of it all - a learner's tuning and refit come
+# out identical whether or not another learner was tuned before it in the same
+# step, and whether its tuning ran in this call or was read back from disk.
+all_seeds <- unlist(lapply(names(learner_seed_numbers), function(m)
+  c(learner_seed(242L, m, "tune"), learner_seed(242L, m, "refit"))))
+stopifnot(!anyDuplicated(all_seeds), all(all_seeds > 242L), all(all_seeds - 242L < 100L))
+cat("PASS: every learner gets two distinct seeds, all within 100 of the step seed\n")
+stopifnot(identical(learner_seed(242L, "ranger", "tune"), 282L),
+          identical(learner_seed(242L, "ranger", "refit"), 283L))
+cat("PASS: a learner's seed is fixed by its name (ranger: step + 40, refit step + 41)\n")
+qmd_lines <- readLines(file.path("analysis", "tabflux.qmd"))
+list_start <- grep("^all_methods <- list\\(", qmd_lines)
+list_end <- list_start + which(grepl("^\\)", qmd_lines[(list_start + 1):length(qmd_lines)]))[1]
+notebook_methods <- sub("^\\s*([a-z0-9_]+)\\s*=.*$", "\\1", qmd_lines[(list_start + 1):(list_end - 1)])
+# every offered learner needs a number; the table may hold more (the
+# featureless dummy model the tests use, and retired learners, whose numbers
+# must never be handed out again)
+stopifnot(length(notebook_methods) > 0, all(notebook_methods %in% names(learner_seed_numbers)))
+cat("PASS: every learner the notebook offers (all_methods) has a seed number\n")
+unknown_learner <- tryCatch(learner_seed(1L, "catboost"), error = function(e) conditionMessage(e))
+stopifnot(is.character(unknown_learner), grepl("learner_seed_numbers", unknown_learner))
+cat("PASS: a learner without a number stops with a pointer to the table\n")
+RNGkind("L'Ecuyer-CMRG")
+set_learner_seed(242L, "kknn", "tune"); draws_1 <- runif(5); kind_after <- RNGkind()[1]
+set_learner_seed(242L, "kknn", "tune"); draws_2 <- runif(5)
+stopifnot(identical(draws_1, draws_2), identical(kind_after, "Mersenne-Twister"))
+cat("PASS: set_learner_seed() repeats the same draws and pins the generator kind\n")
+
+# A small grouped table: 6 groups (fields) x 10 samples, two classes, 12 taxa
+# of which 2 carry the class signal. With 6 groups the inner resampling is
+# leave-one-group-out, as in the MetaFlux demo. kknn + ranger keep it quick.
+set.seed(7)
+n_toy <- 60
+toy <- as.data.frame(matrix(rnorm(n_toy * 12), n_toy, 12))
+names(toy) <- sprintf("taxon%02d", 1:12)
+toy$target <- factor(rep(c("healthy", "diseased"), length.out = n_toy))
+toy$taxon01 <- toy$taxon01 + 1.5 * (toy$target == "diseased")
+toy$taxon02 <- toy$taxon02 - 1.0 * (toy$target == "diseased")
+toy$group <- rep(sprintf("field%d", 1:6), each = 10)
+toy_task <- mlr3::as_task_classif(toy, target = "target", id = "toy")
+toy_task$set_col_roles("group", "group")
+toy_stats <- get_training_task_stats(toy_task)
+tune_toy <- function(methods, dir) {
+  dir.create(dir, showWarnings = FALSE, recursive = TRUE)
+  invisible(capture.output(train_methods(
+    methods = methods,
+    learners = build_classification_learners(methods = methods, seed = 1L, num_jobs = 1L)$learners,
+    preprocessing_pipe = mlr3pipelines::po("nop"),
+    task_train = toy_task, tab = toy, preproc_params = list(),
+    save_dir = dir, train_measures = c("classif.bacc", "classif.logloss"),
+    fast_tuning = TRUE, learner_fallback = FALSE, num_threads = 1L, tuning_workers = 1L,
+    inner_folds = 3L, inner_repeats = 1L, term_min = 1L,
+    eval_metrics = get_eval_metrics("binary"),
+    min_count = toy_stats$min_count, num_feat = toy_stats$num_feat, num_obs = toy_stats$num_obs,
+    assign_env = new.env(), prior_correction = TRUE, seed = 242L
+  )))
+}
+ranger_scores <- function(dir) readRDS(file.path(dir, "ranger_tuned_instance.rds"))$archive$data$classif.bacc
+ranger_probs <- function(dir) readRDS(file.path(dir, "ranger_tuned_learner.rds"))$predict(toy_task)$prob
+dir_both  <- file.path(tempdir(), "seeds_kknn_then_ranger")
+dir_alone <- file.path(tempdir(), "seeds_ranger_alone")
+unlink(c(dir_both, dir_alone), recursive = TRUE)
+set.seed(1)
+tune_toy(c(kknn = "K-Nearest Neighbor", ranger = "Random Forest"), dir_both)
+set.seed(99)   # a different state before the call, on purpose: it must not matter
+tune_toy(c(ranger = "Random Forest"), dir_alone)
+stopifnot(identical(ranger_scores(dir_both), ranger_scores(dir_alone)))
+cat("PASS: ranger's tuning is the same with or without kknn tuned before it\n")
+probs_alone <- ranger_probs(dir_alone)
+stopifnot(identical(ranger_probs(dir_both), probs_alone))
+cat("PASS: ranger's refit model is the same with or without kknn tuned before it\n")
+# Re-render with the archive kept and the model gone: train_methods() refits
+# from the saved archive without tuning, and must give the same model.
+invisible(file.remove(file.path(dir_alone, "ranger_tuned_learner.rds")))
+set.seed(5)
+tune_toy(c(ranger = "Random Forest"), dir_alone)
+stopifnot(identical(ranger_probs(dir_alone), probs_alone))
+cat("PASS: a refit from the saved tuning archive gives the same model as the first run\n")
 
 cat("\nAll training-helper tests passed.\n")

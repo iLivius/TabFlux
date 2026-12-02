@@ -18,7 +18,8 @@
 # curve points, the two plots every prediction set gets (right/wrong per
 # class, train-vs-test dumbbell), and cache_reference_predictions(), which
 # spares the importance chunk the predictions iml repeats for every explained
-# sample.
+# sample, with shap_model_identity() and saved_shap_matches(), which decide
+# when SHAP values saved by an earlier render can be reused.
 #
 # Sourced by analysis/tabflux.qmd. Scoring goes through
 # R/tabflux_scoring_helpers.R (score_prediction_metrics, score_base_metrics,
@@ -530,7 +531,9 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
 #         "Equal" means the same numbers in the same feature columns; a row
 #         that differs in anything goes to the model. attr(., "counter") is an
 #         environment with model_calls and reused_calls, which the importance
-#         chunk prints so the saving is visible.
+#         chunk prints so the saving is visible. attr(., "reference_predictions")
+#         is the function that makes (once) and returns the stored table; read
+#         it through stored_reference_prediction() below.
 cache_reference_predictions <- function(predict_fun, reference) {
   reference <- as.data.frame(reference)
   feature_cols <- names(reference)
@@ -580,5 +583,131 @@ cache_reference_predictions <- function(predict_fun, reference) {
   }
 
   attr(function_with_cache, "counter") <- counter
+  attr(function_with_cache, "reference_predictions") <- reference_predictions
   function_with_cache
+}
+
+# The model's stored predictions on the reference table, made now if they are
+# not there yet.
+#
+# Why the importance chunk calls this before the SHAP loop: (1) the stored
+# table is otherwise made inside the first explained sample's Shapley call,
+# between that sample's seed and its random draws, so the first sample would
+# draw differently depending on whether the table already existed; (2) the
+# table helps identify the model, which is how saved SHAP values are matched
+# to the model they explain (saved_shap_matches() below).
+# Input:  predict_with_cache – a function made by cache_reference_predictions();
+#         model              – the fitted model it predicts with.
+# Output: the data frame of class probabilities, one row per reference row.
+#         Counted as one model call, not as a reused one.
+stored_reference_prediction <- function(predict_with_cache, model) {
+  attr(predict_with_cache, "reference_predictions")(model)
+}
+
+
+# ── Saved SHAP values: reuse only what this render would compute anyway ─────
+
+# What identifies the model SHAP explains, beyond its predictions: its settings
+# and the versions of the R packages mlr3 lists for it. Saved with the SHAP
+# values.
+#
+# Why: the model's probabilities on its own training samples (reference_prob,
+# see saved_shap_matches() below) tell most refit models apart, but not models
+# that predict every training sample with certainty. A kknn with k = 1 always
+# finds the sample itself as its nearest neighbour, and a large network can fit
+# every training sample to a probability of 1; two such models with different
+# settings give the same probabilities there, yet different SHAP values. Their
+# settings differ, though. And another version of a package can fit another
+# model from the same settings: a filter step that breaks ties between equally
+# scored taxa another way keeps other taxa.
+# Input:  model – the fitted learner (or pipeline learner) SHAP explains.
+# Output: list(settings, packages):
+#           settings – the model's settings that are plain values (numbers,
+#                      text, TRUE/FALSE), sorted by name. Settings that are
+#                      objects or functions are left out: for mlp the
+#                      activation function, its arguments and the two lists of
+#                      scores it reports; for the pipeline steps the functions
+#                      that convert columns and the rules that pick the
+#                      columns. Most of them never compare as equal after
+#                      being saved and read back, and none of them changes
+#                      unless the code changes. (mlp's optimiser and loss are
+#                      not settings but part of the learner; their numbers,
+#                      such as opt.lr, are settings and are kept.)
+#           packages – the versions of the R packages mlr3 lists for the model
+#                      (model$packages), plus those of its filter steps, which
+#                      mlr3 does not list (mlr3filters, and FSelectorRcpp for
+#                      information gain); NA for one that is not installed in
+#                      this R session. For TabPFN this list does not hold its
+#                      own code (mlr3extralearners, the Python tabpfn and
+#                      torch). A changed TabPFN is caught by its probabilities
+#                      instead: it rarely predicts a training sample with
+#                      certainty.
+shap_model_identity <- function(model) {
+  all_settings <- model$param_set$values
+  plain_settings <- Filter(is.atomic, all_settings)
+  plain_settings <- plain_settings[order(names(plain_settings))]
+
+  # A filter step (preprocessing.filtering: infogain or varcor) names only
+  # mlr3pipelines as its package; the packages that score and rank the taxa
+  # are named by the filter it carries.
+  filter_packages <- character(0)
+  if (inherits(model, "GraphLearner")) {
+    for (step in model$graph$pipeops) {
+      if (inherits(step, "PipeOpFilter")) {
+        filter_packages <- c(filter_packages, "mlr3filters", step$filter$packages)
+      }
+    }
+  }
+  package_names <- unique(c(model$packages, filter_packages))
+
+  package_versions <- vapply(package_names, function(package_name) {
+    tryCatch(as.character(utils::packageVersion(package_name)),
+             error = function(e) NA_character_)
+  }, character(1))
+  list(settings = plain_settings, packages = package_versions)
+}
+
+# Decide whether SHAP values saved in the run folder by an earlier render can
+# be used instead of computing them again.
+#
+# The importance chunk saves, next to the values, what they depend on: the code
+# version, the method, the iml version, the training samples and their
+# classes, the rows explained, the number of draws per Shapley value, the seed
+# and the model's settings and R package versions (all in `inputs`), and the model's
+# probabilities on the training samples (`reference_prob`). The probabilities
+# catch what the settings miss: a model refit on other rows or from another
+# seed predicts differently. They cannot tell apart models that predict every
+# training sample with certainty; the settings in `inputs` can (see
+# shap_model_identity() above). The values are reused only when all of it is
+# the same now.
+# Input:  saved          – list(inputs, reference_prob, shap_all) as read from
+#                          <method>_shap_values.rds, or NULL when there is none;
+#         inputs         – the same list built in this render;
+#         reference_prob – the model's probabilities on the background table,
+#                          made in this render (stored_reference_prediction());
+#         tolerance      – the largest difference in any probability still
+#                          taken as the same model.
+# Output: TRUE to reuse the saved values, FALSE to compute them.
+# Why a tolerance on the probabilities: an .rds file stores them exactly, and a
+# refit on the same machine repeats them exactly, so on one machine this is in
+# effect an exact match; 1e-6 only forgives differences in the last digits.
+# TabPFN on a GPU computes in half precision (16-bit numbers): if its arithmetic differs at all between two renders (another GPU,
+# the CPU instead of the GPU, or the work split differently when the GPU is
+# nearly full), the difference is larger than 1e-6 and the values are simply
+# computed again. Every other input must be identical.
+saved_shap_matches <- function(saved, inputs, reference_prob, tolerance = 1e-6) {
+  if (is.null(saved) || is.null(saved$inputs) || is.null(saved$reference_prob)) {
+    return(FALSE)
+  }
+  if (!identical(saved$inputs, inputs)) {
+    return(FALSE)
+  }
+  old_prob <- as.matrix(as.data.frame(saved$reference_prob))
+  new_prob <- as.matrix(as.data.frame(reference_prob))
+  same_shape <- identical(dim(old_prob), dim(new_prob)) &&
+    identical(colnames(old_prob), colnames(new_prob))
+  if (!same_shape) {
+    return(FALSE)
+  }
+  isTRUE(max(abs(old_prob - new_prob)) <= tolerance)
 }

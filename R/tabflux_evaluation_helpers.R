@@ -159,7 +159,10 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
 #                   code path.
 # Each fold writes its tuning files and predictions to
 # <save_dir>/outer_fold_<i>/. A rerun skips folds whose predictions are on
-# disk, so a crashed overnight run resumes where it stopped.
+# disk, so a crashed overnight run resumes where it stopped. It stops with a
+# message if a fold's saved predictions or tuning were made for other samples
+# than the fold uses now (a run folder from an earlier version, or rendered
+# before a change that moves samples between the folds).
 #
 # Input:  task            – the FULL task (all candidate taxa), the one the
 #                           outer resampling was instantiated on
@@ -174,6 +177,8 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
 #                           preprocessing_pipe, preproc_params, tab, ...)
 #         fs_args         – list(seed, num_threads, prior_correction) for
 #                           select_features(); seed also seeds every fold
+#                           (seed + 1000 x fold) and, from there, every
+#                           learner in it (set_learner_seed())
 #         save_dir        – run folder; per-fold subfolders are created in it
 # Output: list(
 #   results   – data.table, one row per learner x fold: learner_id, task_id,
@@ -196,15 +201,19 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
     dir.create(fold_dir, recursive = TRUE, showWarnings = FALSE)
     cat(sprintf("\n=== Outer fold %d of %d ===\n", i, outer_resampling$iters))
 
-    # Seed every fold from its index. Selection and tuning draw random
-    # numbers (RFE splits, random forests, Hyperband settings). Without this,
-    # fold i would carry on from wherever fold i-1 left the generator, so
-    # editing the tuning code would change which taxa later folds pick, and
-    # with them the reported scores. Seeded here, a fold's result depends only
-    # on the data and its index. The offset keeps these draws apart from the
+    # The fold's seed, from its index. Selection and tuning draw random
+    # numbers (RFE splits, random forests, Hyperband settings), and none of
+    # them may depend on what earlier folds drew. fold_seed is the step seed
+    # of this fold's learners: each learner restarts the generator from its
+    # own seed derived from it, before its tuning and before its refit
+    # (learner_seed(), R/tabflux_training_helpers.R), so a learner's fold
+    # result depends neither on the other learners nor on earlier folds.
+    # Feature selection seeds itself (select_features()). The set.seed() here
+    # is a safety net: a random draw added before those seeds would still
+    # repeat on every render. The offset keeps these seeds apart from the
     # notebook's other seeded steps.
-    set.seed(as.integer(fs_args$seed) + 1000L * i,
-             kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+    fold_seed <- as.integer(fs_args$seed) + 1000L * i
+    set.seed(fold_seed, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
 
     fold_train <- task$clone(deep = TRUE)$filter(outer_resampling$train_set(i))
     fold_test  <- task$clone(deep = TRUE)$filter(outer_resampling$test_set(i))
@@ -224,14 +233,36 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
                       i, paste(untrainable, collapse = ", ")), call. = FALSE)
     }
 
-    # Resume: if every learner's prediction for this fold is on disk, reuse it.
+    # Resume: if every learner's prediction for this fold is on disk, reuse it,
+    # but only if it predicts the samples this fold holds out now. The split
+    # into folds is seeded (seed + 300, notebook), so a re-render with the
+    # same samples and settings gives the same folds. A run folder written by
+    # TabFlux 1.6.0 or earlier drew its folds differently, and so did one
+    # rendered before a change to the seed, the fold settings or the samples:
+    # reusing such a fold would credit one group's scores to another, with no
+    # error. Stop instead and point to a new run folder (deleting only the
+    # fold folders would not do: the run folder's saved final models were
+    # tuned the old way too). The check compares which samples are held out,
+    # not their values: other data on the same samples is not caught.
     pred_files <- file.path(fold_dir, paste0("predictions_", names(methods), ".rds"))
     if (all(file.exists(pred_files))) {
       cat("  predictions found on disk, fold skipped\n")
       preds <- lapply(pred_files, readRDS)
       names(preds) <- names(methods)
+      held_out_now <- sort(outer_resampling$test_set(i))
+      for (m in names(methods)) {
+        held_out_saved <- sort(preds[[m]]$row_ids)
+        if (!identical(as.integer(held_out_saved), as.integer(held_out_now))) {
+          stop(moved_fold_message(i, "predictions", fold_dir), call. = FALSE)
+        }
+      }
       n_features_used <- NA_integer_
     } else if (nested) {
+      # A fold cut off after some of its tuning was saved has no predictions
+      # for the check above, but train_methods() would reuse that tuning:
+      # check that it was made on the samples this fold trains on now.
+      check_saved_fold_tuning(fold_dir, outer_resampling$train_set(i), i)
+
       # Feature selection on the fold's training part only.
       if (selecting) {
         fs_result <- select_features(
@@ -252,7 +283,8 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       # call_by_name(), not do.call(): see the helper at the end of this file.
       fold_learners <- call_by_name(train_methods, c(
         list(task_train = fold_train, save_dir = fold_dir, assign_env = new.env(),
-             min_count = stats$min_count, num_feat = stats$num_feat, num_obs = stats$num_obs),
+             min_count = stats$min_count, num_feat = stats$num_feat, num_obs = stats$num_obs,
+             seed = fold_seed),
         train_args
       ))
       preds <- lapply(names(methods), function(m) fold_learners[[m]]$predict(fold_test))
@@ -266,6 +298,7 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       n_features_used <- length(fold_train$feature_names)
       preds <- lapply(names(methods), function(m) {
         learner <- learners_best[[m]]$clone(deep = TRUE)
+        set_learner_seed(fold_seed, m, "refit")   # the learner's own seed in this fold, see above
         learner$train(fold_train)
         learner$predict(fold_test)
       })
@@ -330,4 +363,48 @@ call_by_name <- function(fun, args) {
   the_call <- as.call(c(list(fun), lapply(names(args), as.name)))
   names(the_call) <- c("", names(args))
   eval(the_call, envir = arg_env)
+}
+
+# The message for a fold folder whose saved files were made for other samples
+# than the fold uses now (the resume check in run_outer_evaluation() and
+# check_saved_fold_tuning() below).
+# Input:  fold_index - the fold's number;
+#         saved_what - what was found: "predictions" or "tuning files";
+#         fold_dir   - the fold's folder.
+# Output: one string, the text the render stops with.
+moved_fold_message <- function(fold_index, saved_what, fold_dir) {
+  sprintf(paste(
+    "Outer fold %d: the %s saved in %s were made for other samples than this fold uses now.",
+    "This happens when the run folder was written by TabFlux 1.6.0 or earlier, or rendered",
+    "before a change that moves samples between the folds (execution.seed, evaluation.outer,",
+    "evaluation.outer_folds, evaluation.test_split, dataset.group, or samples added or removed).",
+    "Render into a new run folder: change dataset.version and render again."
+  ), fold_index, saved_what, fold_dir)
+}
+
+# Stop when a fold folder holds tuning made on other samples.
+#
+# Why: a render stopped in the middle of a nested fold can leave a learner's
+# tuning run (<method>_tuned_instance.rds) without predictions. The check of
+# saved predictions in run_outer_evaluation() then has nothing to compare, and
+# train_methods() would reuse the setting tuned on the samples the fold trained
+# on when the file was written. If the folds have moved since, that tuning may
+# have seen the samples this fold now holds out.
+# Input:  fold_dir   - the fold's folder (outer_fold_NN);
+#         train_rows - the task row ids this fold trains on now;
+#         fold_index - the fold's number, for the message.
+# Output: nothing; stops with moved_fold_message() on a mismatch. A tuning file
+#         that does not say which samples it used is left alone.
+check_saved_fold_tuning <- function(fold_dir, train_rows, fold_index) {
+  trains_on_now <- sort(as.integer(train_rows))
+  instance_files <- list.files(fold_dir, pattern = "_tuned_instance\\.rds$", full.names = TRUE)
+  for (instance_file in instance_files) {
+    saved_instance <- readRDS(instance_file)
+    # the tuning run keeps the task it tuned on, and with it the sample row ids
+    tuned_on <- sort(as.integer(saved_instance$objective$task$row_ids))
+    if (length(tuned_on) > 0 && !identical(tuned_on, trains_on_now)) {
+      stop(moved_fold_message(fold_index, "tuning files", fold_dir), call. = FALSE)
+    }
+  }
+  invisible(NULL)
 }

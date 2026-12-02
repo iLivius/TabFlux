@@ -2,7 +2,8 @@
 
 SGB level, nested, three learners: TabPFN 3.5, a random forest and XGBoost.
 Every number below comes from the run's own `metrics/` files, and the shipped
-`config_cfmd_category.yaml` reproduces it.
+`config_cfmd_category.yaml` reproduces it (on another machine with the core setting
+given at the end of this page).
 This is the full analysis. The container's default demo is a small slice of it and does
 not score like it.
 
@@ -187,7 +188,14 @@ docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 
 About 1 h 37 min on a 16-core Threadripper with one RTX 4090. Only TabPFN uses the card;
 the forest, XGBoost, the feature selection and the SHAP pass are CPU work, so the rows of
-the timing tables scale with different hardware.
+the timing tables scale with different hardware. The number of cores also sets how many
+XGBoost settings are tried at once, which changes the tuned XGBoost: to get the same
+numbers on another machine, set `num_threads` and `num_jobs` to 32 (the threads of that
+Threadripper) in a copy of `config_cfmd_category.yaml`, and mount that copy into the
+container as in [Smaller and faster](../getting-started/quick-start.md#smaller-and-faster):
+the command above runs the image's own copy, where both are `auto`. TabPFN's
+probabilities can differ slightly on another GPU (see
+[Random numbers](../workflow/learners.md#random-numbers)).
 
 The figures on this page are written by the run itself, at print resolution, into
 `figures/` next to `metrics/`, as PNG and SVG both.

@@ -14,7 +14,8 @@
 #      This is the equivalence that makes the hand-written loop a faithful
 #      implementation of nested resampling rather than a look-alike.
 #   3. run_outer_evaluation() end to end on a toy task, nested = FALSE and
-#      nested = TRUE, with resume-from-disk.
+#      nested = TRUE, with resume-from-disk, and a stop when a fold's saved
+#      predictions or tuning were made for other samples than the fold uses now.
 suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3tuning); library(mlr3pipelines)
   library(mlr3hyperband)   # train_methods() tunes ranger with tnr("hyperband")
@@ -160,6 +161,48 @@ res_again <- run_outer_evaluation(
 )
 ok("resume reuses saved predictions", as.numeric(Sys.time() - t0, units = "secs") < 10 &&
      identical(res_again$results$prediction[[1]]$row_ids, res_nested$results$prediction[[1]]$row_ids))
+# resume into a folder whose folds hold other samples, as in a run folder from
+# an earlier TabFlux version, whose folds were drawn differently: here the
+# first two folds swap places. It must stop and say what to delete, not mix the
+# two fold assignments without a word.
+fold_order <- c(2L, 1L, 3L, 4L)
+outer_swapped <- mlr3::rsmp("custom")
+outer_swapped$instantiate(task_g,
+                          train_sets = lapply(fold_order, outer_g$train_set),
+                          test_sets  = lapply(fold_order, outer_g$test_set))
+swap_message <- tryCatch({
+  run_outer_evaluation(
+    task = task_g, outer_resampling = outer_swapped, methods = methods, nested = TRUE, selecting = FALSE,
+    train_args = train_args, fs_args = list(seed = 1, num_threads = 1), save_dir = file.path(tmp, "nested"))
+  "no error"
+}, error = function(e) conditionMessage(e))
+ok("resume stops when a saved fold predicts other samples than the fold holds out now",
+   grepl("Outer fold 1", swap_message) && grepl("outer_fold_", swap_message) &&
+     grepl("dataset.version", swap_message))
+# a fold cut off after its tuning was saved (no predictions yet): the tuning
+# must have been made on the samples the fold trains on now. Same swap as above,
+# on a copy of the run folder with fold 1's predictions removed.
+partial_dir <- file.path(tmp, "partial")
+dir.create(partial_dir)
+file.copy(file.path(tmp, "nested", sprintf("outer_fold_%02d", 1:4)), partial_dir, recursive = TRUE)
+unlink(file.path(partial_dir, "outer_fold_01", "predictions_ranger.rds"))
+partial_message <- tryCatch({
+  run_outer_evaluation(
+    task = task_g, outer_resampling = outer_swapped, methods = methods, nested = TRUE, selecting = FALSE,
+    train_args = train_args, fs_args = list(seed = 1, num_threads = 1), save_dir = partial_dir)
+  "no error"
+}, error = function(e) conditionMessage(e))
+ok("resume stops when a cut-off fold's saved tuning was made on other samples",
+   grepl("Outer fold 1", partial_message) && grepl("tuning files", partial_message))
+# ... and the same cut-off fold on the same samples resumes: the saved tuning
+# is refit (its learner file is removed too, as when the render stopped
+# between tuning and refit) and the fold gets predictions for its own samples
+unlink(file.path(partial_dir, "outer_fold_01", "ranger_tuned_learner.rds"))
+res_partial <- run_outer_evaluation(
+  task = task_g, outer_resampling = outer_g, methods = methods, nested = TRUE, selecting = FALSE,
+  train_args = train_args, fs_args = list(seed = 1, num_threads = 1), save_dir = partial_dir)
+ok("a cut-off fold on the same samples resumes from its saved tuning",
+   setequal(res_partial$results$prediction[[1]]$row_ids, outer_g$test_set(1)))
 
 # ── call_by_name(): the recorded call must carry names, not values ──────────
 # (a do.call() copy of a large fold task can exceed R's serialisation limit

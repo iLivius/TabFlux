@@ -19,8 +19,9 @@ when empty), not inside it. A direct `quarto render analysis/tabflux.qmd` writes
 | file | what it holds | written by |
 |---|---|---|
 | `<method>_tuned_learner.rds`, `<method>_tuned_instance.rds` | the final tuned learner and its tuning archive; reused on re-render | Train models |
+| `<method>_shap_values.rds` | the raw Shapley values of the explained model, with what they depend on (training samples, explained samples, SHAP settings, seed, the model's settings, R package versions and probabilities); a re-render reads them back when all of it is unchanged | Feature Importance |
 | `timings.csv` | wall clock per learner for the final models | Train models |
-| `outer_fold_NN/` | one folder per outer fold: that fold's `predictions_<method>.rds` and, in a nested run, its `selected_features.csv` (when feature selection is on), `<method>_tuned_*.rds` and `timings.csv`. It is the resume cache: a rerun skips every fold whose predictions are there | Benchmark |
+| `outer_fold_NN/` | one folder per outer fold: that fold's `predictions_<method>.rds` and, in a nested run, its `selected_features.csv` (when feature selection is on), `<method>_tuned_*.rds` and `timings.csv`. It is the resume cache: a rerun skips every fold whose predictions are there, and stops with a message if a fold's saved predictions or tuning were made for other samples than the fold uses now (then render into a new run folder: change `dataset.version`) | Benchmark |
 | `feature_name_map.csv` | original taxon name → model-safe column name, and the label the figures show (`feature_label`: the original name; at ASV level the ID plus the last two named ranks of its taxonomy) | Import Data |
 | `normalization.json`, `reference_features.csv` | the normalisation settings and the full pre-selection feature space, for aligning new data | Normalize Abundances |
 | `calibration.json` | the Platt correction fitted on the out-of-fold probabilities, for rescaling probabilities on new data; written whenever `calibration: platt` is set on a binary target, external test set or not | Benchmark |

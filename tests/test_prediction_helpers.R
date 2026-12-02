@@ -201,4 +201,132 @@ invisible(cached_predict(list(), data.frame(a = 9, b = 9, c = 9)))
 stopifnot(model_calls == 2L)
 cat("PASS: other data and unknown rows still go to the model\n")
 
+# ── stored_reference_prediction(): the stored table, made before the loop ────
+# The importance chunk asks for the stored predictions before the first
+# explained sample, so they exist before any sample's seed is set, and uses
+# them to recognise the model. That is one model call, counted as one; a
+# later request for the whole table is then answered from the store.
+expected_prob <- toy_predict(list(), toy_x)
+fresh_cached <- cache_reference_predictions(toy_predict, toy_x)
+model_calls <- 0L
+stored <- stored_reference_prediction(fresh_cached, list())
+again <- fresh_cached(list(), toy_x)
+fresh_counter <- attr(fresh_cached, "counter")
+stopifnot(model_calls == 1L, fresh_counter$model_calls == 1L, fresh_counter$reused_calls == 1L,
+          identical(stored, again), identical(stored, expected_prob))
+cat("PASS: stored_reference_prediction() predicts the reference once; later requests reuse it\n")
+
+# ── one seed per explained sample ────────────────────────────────────────────
+# The importance chunk restarts the generator before every explained sample
+# (run seed + 400 + its row id), after making the stored table. The claim: a
+# sample's Shapley values then depend on that sample only, not on which other
+# samples are explained or in which order. The same steps as the chunk, on
+# the toy model.
+seeded_phi <- function(rows) {
+  cached <- cache_reference_predictions(toy_predict, toy_x)
+  predictor <- Predictor$new(model = list(), data = toy_x, y = toy_y,
+                             predict.function = cached, type = "prob")
+  invisible(stored_reference_prediction(cached, list()))
+  do.call(rbind, lapply(rows, function(i) {
+    set.seed(42L + 400L + i, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+    res <- Shapley$new(predictor, x.interest = toy_x[i, , drop = FALSE], sample.size = 20)$results
+    res$row <- i
+    res
+  }))
+}
+three_rows <- seeded_phi(c(2L, 9L, 17L))
+row_17_alone <- seeded_phi(17L)
+reordered <- seeded_phi(c(17L, 2L))
+stopifnot(identical(three_rows$phi[three_rows$row == 17L], row_17_alone$phi),
+          identical(three_rows$phi[three_rows$row == 2L], reordered$phi[reordered$row == 2L]))
+cat("PASS: with one seed per sample, a sample's Shapley values do not depend on the other samples or their order\n")
+
+# ── saved_shap_matches(): when saved SHAP values may be reused ───────────────
+# Reuse only when every input is identical and the model predicts the same
+# probabilities on the background table (up to rounding noise, 1e-6).
+shap_inputs <- list(shap_code_version = 1L, method = "ranger", iml_version = "0.11.4",
+                    background = matrix(c(1, 2, 3, 4), 2, dimnames = list(NULL, c("a", "b"))),
+                    explained_rows = c(3L, 7L), sample_size = 25, seed = 42L)
+ref_prob <- data.frame(Diseased = c(0.2, 0.7), Healthy = c(0.8, 0.3))
+saved <- list(inputs = shap_inputs, reference_prob = ref_prob, shap_all = data.frame(phi = 1))
+stopifnot(isTRUE(saved_shap_matches(saved, shap_inputs, ref_prob)))
+cat("PASS: same inputs, same probabilities: reuse\n")
+stopifnot(isTRUE(saved_shap_matches(saved, shap_inputs, ref_prob + 1e-9)))
+cat("PASS: probabilities that differ by rounding noise (1e-9): reuse\n")
+stopifnot(isFALSE(saved_shap_matches(saved, shap_inputs, ref_prob + 1e-3)))
+cat("PASS: a model that predicts differently (1e-3): compute again\n")
+changes <- list(list(sample_size = 50), list(seed = 43L), list(explained_rows = c(3L, 8L)),
+                list(iml_version = "0.11.5"), list(shap_code_version = 2L), list(method = "tabpfn"))
+for (change in changes) {
+  stopifnot(isFALSE(saved_shap_matches(saved, utils::modifyList(shap_inputs, change), ref_prob)))
+}
+other_background <- shap_inputs
+other_background$background[1, 1] <- 1.5
+stopifnot(isFALSE(saved_shap_matches(saved, other_background, ref_prob)))
+cat("PASS: any changed input (sample size, seed, rows, iml, code version, method, background): compute again\n")
+swapped <- ref_prob[, c("Healthy", "Diseased")]
+stopifnot(isFALSE(saved_shap_matches(NULL, shap_inputs, ref_prob)),
+          isFALSE(saved_shap_matches(saved, shap_inputs, swapped)),
+          isFALSE(saved_shap_matches(saved, shap_inputs, ref_prob[1, , drop = FALSE])))
+cat("PASS: no saved file, other class columns or another number of rows: compute again\n")
+
+# ── shap_model_identity(): models that predict their training samples alike ──
+# Two kknn models, k = 1 and k = 5, on two classes that sit far apart: both
+# predict every training sample with certainty, so their probabilities on the
+# training samples are the same, yet they are different models with different
+# SHAP values. Their settings tell them apart. Also checked: a model's identity
+# is the same after saving and reading it back (or a plain re-render could
+# never reuse saved values), and settings that are functions are left out.
+set.seed(11)
+far_apart <- data.table(
+  x1 = c(rnorm(20, mean = 0), rnorm(20, mean = 20)),
+  x2 = c(rnorm(20, mean = 0), rnorm(20, mean = 20)),
+  target = factor(rep(c("case", "control"), each = 20))
+)
+task_far <- as_task_classif(far_apart, target = "target", id = "far")
+# a pipeline like TabFlux's: a step with a function as a setting, then the learner
+make_kknn <- function(k) {
+  graph <- po("colapply", applicator = as.numeric) %>>% lrn("classif.kknn", predict_type = "prob", k = k)
+  as_learner(graph)$train(task_far)
+}
+kknn_1 <- make_kknn(1L)
+kknn_5 <- make_kknn(5L)
+prob_1 <- as.data.frame(kknn_1$predict(task_far)$prob)
+prob_5 <- as.data.frame(kknn_5$predict(task_far)$prob)
+inputs_no_identity <- list(shap_code_version = 1L, method = "kknn", iml_version = "0.11.4",
+                           background = as.matrix(far_apart[, c("x1", "x2")]),
+                           training_classes = as.character(far_apart$target),
+                           explained_rows = 1:5, sample_size = 25, seed = 42L)
+saved_k1 <- list(inputs = inputs_no_identity, reference_prob = prob_1, shap_all = data.frame(phi = 1))
+stopifnot(isTRUE(saved_shap_matches(saved_k1, inputs_no_identity, prob_5)))   # the gap: probabilities alone match
+inputs_k1 <- c(inputs_no_identity, list(model_identity = shap_model_identity(kknn_1)))
+inputs_k5 <- c(inputs_no_identity, list(model_identity = shap_model_identity(kknn_5)))
+saved_k1 <- list(inputs = inputs_k1, reference_prob = prob_1, shap_all = data.frame(phi = 1))
+stopifnot(isFALSE(saved_shap_matches(saved_k1, inputs_k5, prob_5)),
+          isTRUE(saved_shap_matches(saved_k1, inputs_k1, prob_1)))
+cat("PASS: kknn k = 1 and k = 5 predict their training samples alike; their settings tell them apart\n")
+rds_file <- tempfile(fileext = ".rds")
+saveRDS(kknn_1, rds_file)
+identity_before <- shap_model_identity(kknn_1)
+identity_after  <- shap_model_identity(readRDS(rds_file))
+stopifnot(identical(identity_before, identity_after),
+          identical(identity_before$settings$classif.kknn.k, 1L),
+          !"colapply.applicator" %in% names(identity_before$settings),
+          "kknn" %in% names(identity_before$packages),
+          !anyNA(identity_before$packages))
+cat("PASS: a model's identity is the same after saving and reading it back; function settings are left out\n")
+# A filter step in front of the learner (preprocessing.filtering: infogain or
+# varcor) lists only mlr3pipelines as its package, yet the filter package
+# decides which taxa the model keeps: its version must be in the identity too.
+# The variance filter stands in for both (mlr3filters, scored with stats).
+filtered_kknn <- as_learner(
+  po("filter", filter = mlr3filters::flt("variance"), filter.nfeat = 1) %>>%
+    lrn("classif.kknn", predict_type = "prob", k = 1L)
+)$train(task_far)
+filtered_identity <- shap_model_identity(filtered_kknn)
+stopifnot(!"mlr3filters" %in% filtered_kknn$packages,
+          "mlr3filters" %in% names(filtered_identity$packages),
+          !"mlr3filters" %in% names(identity_before$packages))
+cat("PASS: the identity names the filter step's package, which mlr3 leaves out\n")
+
 cat("\nAll prediction-helper tests passed.\n")

@@ -121,7 +121,56 @@ A re-render reuses the saved tuning archive and model in the run folder. To retu
 scratch, delete `<method>_tuned_instance.rds` and `<method>_tuned_learner.rds`, or bump
 `dataset.version`. Deleting only the learner file refits the best setting from the saved
 archive without a new search. Give every test run its own version, or a later full run
-will silently reuse the cheap models.
+will silently reuse the cheap models. The saved SHAP values (`<method>_shap_values.rds`)
+need no deleting: they are computed again when the model changes.
+
+### Random numbers
+
+Tuning and fitting draw random numbers: the inner folds, the settings a tuner tries, the
+trees of a forest. Every step that draws them starts from its own seed, derived from
+`execution.seed`: the split of the samples into outer folds, the feature selection, the
+tuning and refits inside each outer fold, the final models, the samples SHAP explains.
+Within a step every learner has its own seed too, tied to its name, one for its tuning
+and one for its refit. So:
+
+- a learner's results do not depend on the other learners in `methods.pick`, on their
+  order, or on whether they ran at all: the random forest scores the same alone as next
+  to TabPFN;
+- a re-render that reuses the run folder gives the same numbers as the render that
+  wrote it, including the final models and their SHAP values.
+
+Up to 1.6.0 the learners of a step shared one random stream, so adding, removing or
+reordering a learner could change the others' results, and a re-render refit the final
+models on a different stream. Do not resume a run folder written by 1.6.0 or earlier:
+its folds and saved models were drawn the old way; render into a new run folder instead
+(change `dataset.version`). TabFlux stops with a message when an outer fold's saved
+predictions or tuning were made for other samples than the same fold uses now. The same
+happens after a change that moves samples between the folds: the seed, the fold
+settings, the grouping, or samples added or removed.
+
+The same numbers need the same settings and the same machine set-up. Some things seeds
+cannot fix:
+
+- **The number of cores.** Random search (mlp, xgboost) and grid search (glmnet, kknn
+  and svm when `fast_tuning` is off) score their settings in batches sized by
+  `num_threads` and `num_jobs`, and the batch size changes the random draws. Pin both
+  to a number to repeat such a run on another machine. Hyperband (ranger) and
+  successive halving (the fast-mode default for glmnet, kknn and svm) do not depend on
+  it. Fast tuning is switched off below 500 samples or 25 features, whatever the config
+  says.
+- **The SVM time limit.** `term_min` stops the SVM search after a number of minutes, so
+  a faster or busier machine tries a different number of settings.
+- **Ties without the prior correction.** With `evaluation.prior_correction: false`, a
+  sample whose class probabilities tie is labelled at random; probabilities and
+  log-loss are unaffected.
+- **Versions and hardware.** Other package versions or another TabPFN model can change
+  the numbers; the container fixes the versions. The GPU and its driver come from the
+  host: on a GPU, TabPFN computes in half precision (16-bit numbers, which keep fewer
+  digits, for speed), so another GPU or a GPU nearly full with other jobs can change
+  its probabilities slightly. On the CPU it uses another precision, and its
+  probabilities can move a little more, sometimes in the second decimal. Either way a
+  sample close to the boundary between two classes can occasionally change its
+  predicted class.
 
 `preprocessing.learner_fallback: true` runs each fit inside a safety net: an error is
 logged, a majority-class stand-in scores that setting, and the run carries on with a

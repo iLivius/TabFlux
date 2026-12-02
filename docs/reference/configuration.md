@@ -33,7 +33,7 @@ environment first.
 
 | key | meaning |
 |---|---|
-| `seed` | the global seed; every outer fold is seeded again from it, so a fold depends only on the data and its index |
+| `seed` | the global seed. Every step that draws random numbers (the split into outer folds, feature selection, the tuning inside each outer fold, the final models, SHAP) is seeded again from it, and within a step every learner gets its own seed, so a learner's results do not depend on the other learners. They still depend on the settings, for some tuners on the number of cores, and on the hardware; see [Random numbers](../workflow/learners.md#random-numbers) |
 | `num_threads` | cores one learner may use internally; `auto` = all |
 | `num_jobs` | parallel R workers for tuning the R learners; `auto` = one per group when `dataset.group` is set, `evaluation.inner_folds` otherwise, never more than `num_threads`. TabPFN always stays single-process |
 | `future_globals_max_gb` | the size limit for objects shipped to the workers |
