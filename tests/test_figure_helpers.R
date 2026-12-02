@@ -8,7 +8,8 @@
 # the Spearman correlation (and is "no variation" when the taxon's value never
 # changes), that the two means equal hand computations, and that
 # plot_shap_by_class() draws one panel per class with at most top_n bars, or
-# one panel for the positive class of a binary target.
+# one panel for the positive class of a binary target, and that the axis shows
+# the readable label of a taxon when one is given (label_features()).
 source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_figure_helpers.R"))
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
@@ -127,6 +128,21 @@ ok("axis labels are plain taxon names", "strong" %in% y_labels && !any(grepl("__
 
 few_plot <- ggplot2::ggplot_build(plot_shap_by_class(summary_tab, "RF", top_n = 2))
 ok("an explicit top_n is respected", all(table(few_plot$data[[1]]$PANEL) == 2))
+
+# ── Readable labels: label_features() and plot_shap_by_class(feature_labels) ─
+# The notebook passes model name -> label (at ASV level "ASV_... (f__...;
+# g__...)"). A taxon missing from the lookup keeps its own name, never "NA".
+lookup <- c(strong = "ASV_1 (f__Comamonadaceae; g__Variovorax)")
+ok("label_features: label where known, own name otherwise", identical(
+  label_features(c("strong", "negative"), lookup),
+  c("ASV_1 (f__Comamonadaceae; g__Variovorax)", "negative")))
+ok("label_features: no lookup = names unchanged",
+   identical(label_features(c("strong", "negative")), c("strong", "negative")))
+labelled_built <- ggplot2::ggplot_build(
+  plot_shap_by_class(summary_tab, "RF", feature_labels = lookup))
+labelled_axis <- labelled_built$layout$panel_params[[as.integer(panel_of_A)]]$y$get_labels()
+ok("plot_shap_by_class: the axis shows the label instead of the model name",
+   "ASV_1 (f__Comamonadaceae; g__Variovorax)" %in% labelled_axis && !"strong" %in% labelled_axis)
 
 # ── plot_shap_by_class(): binary ─────────────────────────────────────────────
 # Two classes, 12 taxa: one panel for the positive class, default top_n = 10.

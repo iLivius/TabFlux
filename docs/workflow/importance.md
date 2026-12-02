@@ -19,6 +19,13 @@ benchmark, never on a model that saw a test set.
 | `figures/importance_shap.png` | the global ranking as bars |
 | `figures/importance_by_class.png` | the most influential taxa of each class, with their direction |
 
+The figures show each taxon under its original name. At ASV level, where the name is an
+ID, they add the last two ranks its taxonomy names, so the organism is readable and the
+bar can still be traced to the tables: `ASV_a0b1f105f827 (f__Comamonadaceae; g__Variovorax)`,
+or `ASV_2743823e7602 (o__Hyphomicrobiales--other; f__Rhizobiaceae)` for an ASV named only to family.
+The CSV files keep the model's column names; `feature_name_map.csv` links model name,
+original name and figure label.
+
 ### The per-class figure
 
 A Shapley value is measured against the average prediction. Over the explained samples a

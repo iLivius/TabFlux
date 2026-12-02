@@ -13,6 +13,10 @@
 #                     + aggregate_counts_by_taxon() when a rank is requested,
 #                     or looks_like_sequences() + sequence_based_feature_ids()
 #                     at ASV level. Same helper for the external test set.
+#                     At ASV level it also keeps one taxonomy string per ASV
+#                     (taxonomy_string_per_feature()), which
+#                     feature_labels_with_taxonomy() turns into the figure
+#                     labels ("ASV_... (f__...; g__...)").
 #   "normalize"     – find_empty_samples() as a guard, then
 #                     normalize_abundance() on the training table.
 #   "external test" – align_features_to_reference(), then normalize_abundance()
@@ -339,6 +343,108 @@ taxon_assignments_at_rank <- function(taxa_df, rank_key) {
     stop("Taxon table has neither a '", rank_key, "' column nor a 'taxonomy' column.")
   }
   taxon_from_taxonomy_string(tax_col, rank_key)
+}
+
+# ── Figure labels at ASV level ────────────────────────────────────────────────
+
+# One taxonomy string per feature, for the figure labels of an ASV-level run.
+#
+# Why: at ASV level a feature is an ID ("ASV_2743823e7602") that says nothing
+# about the organism. The importance figures add the last two named ranks of
+# each ASV's taxonomy (feature_labels_with_taxonomy() below), and need one
+# string per ASV to read them from.
+# Input:  the taxa table of the feature rows, as build_feature_matrix()
+#         ("import" chunk) receives it: a 'taxonomy' string column, rank columns
+#         (Kingdom ... Species, as DADA2's assignTaxonomy writes them), or both.
+# Output: character vector, one string per row of the table:
+#           - the 'taxonomy' column as it is, when the table has one. It wins
+#             over the rank columns because it carries the whole lineage, while
+#             a table may hold only some rank columns (a lone Genus column
+#             would give one rank, not two);
+#           - otherwise the rank columns joined into one prefixed string
+#             ("d__Bacteria;p__Pseudomonadota;...;g__Variovorax"), each value
+#             given the prefix of its column's rank. A value that already has a
+#             prefix keeps it; an empty or NA cell is left out;
+#           - NULL when the table has neither: there is no taxonomy to show.
+# Called by build_feature_matrix() at ASV level only.
+taxonomy_string_per_feature <- function(taxa_df) {
+  # Case-insensitive column lookup, as in taxon_assignments_at_rank().
+  find_col <- function(name) {
+    hit <- which(tolower(names(taxa_df)) == tolower(name))
+    if (length(hit)) as.character(taxa_df[[hit[1]]]) else NULL
+  }
+
+  tax_col <- find_col("taxonomy")
+  if (!is.null(tax_col)) return(tax_col)
+
+  # No string: build one from the rank columns, top rank first. A Domain
+  # column, which some tables carry above or instead of Kingdom, is read too.
+  prefixes <- c(domain = "d__", taxonomy_rank_prefixes)
+  rank_values <- list()
+  for (rank in names(prefixes)) {
+    column <- find_col(rank)
+    if (!is.null(column)) rank_values[[rank]] <- column
+  }
+  if (!length(rank_values)) return(NULL)
+
+  n_rows <- nrow(taxa_df)
+  strings <- character(n_rows)
+  for (i in seq_len(n_rows)) {
+    fields <- character(0)
+    for (rank in names(rank_values)) {
+      value <- trimws(rank_values[[rank]][i])
+      if (is.na(value) || !nzchar(value)) next
+      # Add the rank's prefix unless the cell already has one ("g__Bacillus").
+      if (!grepl("^[a-z]{1,3}__", value)) value <- paste0(prefixes[[rank]], value)
+      fields <- c(fields, value)
+    }
+    strings[i] <- paste(fields, collapse = ";")
+  }
+  strings
+}
+
+# Label features with their ID and the last two ranks their taxonomy names.
+#
+# Why: ASV IDs are stable across datasets but unreadable in a figure. The
+# label keeps the ID, so a bar can be traced back to the tables, and adds the
+# deepest two ranks the classifier could name:
+#   "ASV_a0b1f105f827 (f__Comamonadaceae; g__Variovorax)"
+#   "ASV_2743823e7602 (o__Hyphomicrobiales--other; f__Rhizobiaceae)"   (named to family only)
+# The deepest named rank differs from ASV to ASV, so the rank prefixes stay:
+# they tell whether the last name is a genus, a family or an order.
+# A field counts as named when clean_taxon_labels() keeps it, the same rule as
+# for the aggregation: empty fields, bare prefixes ("g__", PR2's "sbd__") and
+# placeholders ("g__uncultured", "Unassigned") are skipped. Strings without
+# prefixes show their last two named fields as written ("Luteimonas;
+# terricola").
+# Input:  feature_ids      - the feature names, before sanitize_feature_names();
+#         taxonomy_strings - one semicolon-delimited taxonomy per ID, same
+#                            order (from taxonomy_string_per_feature()); NA
+#                            allowed;
+#         n_ranks          - how many of the deepest named ranks to show.
+# Output: character vector of labels, same order as feature_ids;
+#         "<ID> (unclassified)" when a string names no rank at all.
+# Used by the "import" chunk to fill feature_name_map$feature_label, which the
+# importance figures show on their axes.
+feature_labels_with_taxonomy <- function(feature_ids, taxonomy_strings, n_ranks = 2L) {
+  feature_ids <- as.character(feature_ids)
+  taxonomy_strings <- as.character(taxonomy_strings)
+  if (length(feature_ids) != length(taxonomy_strings)) {
+    stop("feature_labels_with_taxonomy: one taxonomy string is needed per feature ID.")
+  }
+
+  # deepest_named(s): the last n_ranks named fields of one string, joined by "; ".
+  deepest_named <- function(s) {
+    if (is.na(s) || !nzchar(trimws(s))) return("unclassified")
+    fields <- trimws(strsplit(s, ";", fixed = TRUE)[[1]])
+    # clean_taxon_labels() strips one-letter prefixes only ("g__"); PR2's
+    # longer ones ("sbd__") are stripped first, so a bare "sbd__" is empty too.
+    named <- fields[!is.na(clean_taxon_labels(sub("^[a-z]{1,3}__", "", fields)))]
+    if (!length(named)) return("unclassified")
+    paste(utils::tail(named, n_ranks), collapse = "; ")
+  }
+  ranks_shown <- vapply(taxonomy_strings, deepest_named, character(1), USE.NAMES = FALSE)
+  paste0(feature_ids, " (", ranks_shown, ")")
 }
 
 # Sum feature counts into taxon counts at one rank.

@@ -725,8 +725,9 @@ build_tax_level_save_dir <- function(run_date, ds, ver, tax_level = "", target =
 # Input: the columns of asv_df (import chunk, called once).
 # Output: a tibble of original name → model name plus a 'renamed' flag. It stays
 # in memory as feature_name_map, which the external-test chunk uses to translate
-# back; the feature_name_map.csv copy is for use outside this notebook and
-# nothing here reads it back.
+# back; the import chunk adds the figure label of each feature (feature_label),
+# which the Feature Importance chunk shows. The feature_name_map.csv copy is for
+# use outside this notebook and nothing here reads it back.
 sanitize_feature_names <- function(feature_names,
                                    tax_level = "feature",
                                    reserved_names = c(
@@ -1199,6 +1200,7 @@ feature_level <- format_tax_level_label(tax_level)
 build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) {
   feature_counts <- as.data.frame(feature_counts)
   reads_retained_share <- NULL   # filled in below when reads are aggregated to a rank
+  feature_taxonomy <- NULL       # filled in below at ASV level, for the figure labels
   # Every read of each sample, counted BEFORE the aggregation to a rank drops
   # the reads not named there: the total that preprocessing.relative_to:
   # "all_reads" divides by (Normalize Abundances chunk). Named by sample.
@@ -1285,6 +1287,16 @@ build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) 
       ))
     }
     counts_out <- feature_counts
+
+    # The taxonomy of each ASV, for the figure labels: an ASV ID names no
+    # organism, so the importance figures show it with the last two ranks its
+    # taxonomy names (made after the renaming below, feature_labels_with_taxonomy()).
+    # One string per ASV, named by its feature name; NULL when the table has no
+    # taxonomy. Not for cFMD: an SGB feature name already carries the species.
+    if (!is.null(taxa_info) && !identical(input_source, "cfmd")) {
+      feature_taxonomy <- taxonomy_string_per_feature(taxa_info)
+      if (!is.null(feature_taxonomy)) names(feature_taxonomy) <- feature_names
+    }
   }
 
   # Transpose to the modeling layout: rows = samples, cols = features.
@@ -1295,6 +1307,7 @@ build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) 
   # of the table drops attributes.
   attr(out, "reads_retained_share") <- reads_retained_share
   attr(out, "sample_total_reads") <- sample_total_reads
+  attr(out, "feature_taxonomy") <- feature_taxonomy
   out
 }
 
@@ -1395,6 +1408,9 @@ reads_retained_share <- attr(asv_df, "reads_retained_share")
 # Every read of each sample before aggregation (for relative_to: "all_reads").
 # NULL for the sample x feature layout, which is never aggregated.
 sample_total_reads <- attr(asv_df, "sample_total_reads")
+# One taxonomy string per ASV, named by feature (NULL at a rank, at SGB level
+# and without taxonomy); becomes the figure labels after the renaming below.
+feature_taxonomy <- attr(asv_df, "feature_taxonomy")
 
 # The outcome column (config dataset.target) must exist in the metadata.
 # Checked now, before anything is built on it.
@@ -1463,6 +1479,21 @@ if (any(feature_name_map$renamed)) {
   )
 } else {
   colnames(asv_df) <- safe_feature_names
+}
+
+# The label each feature gets in the figures (column feature_label). By default
+# the original name: "Duganella--other" reads better than the model's
+# "Duganella.other". At ASV level the ID alone names no organism, so the label
+# adds the last two ranks the ASV's taxonomy names, e.g.
+# "ASV_2743823e7602 (o__Hyphomicrobiales--other; f__Rhizobiaceae)"
+# (feature_labels_with_taxonomy(), R/tabflux_data_helpers.R). The Feature
+# Importance chunk puts these labels on the axes of its figures.
+feature_name_map$feature_label <- feature_name_map$feature_original
+if (!is.null(feature_taxonomy)) {
+  feature_name_map$feature_label <- feature_labels_with_taxonomy(
+    feature_ids = feature_name_map$feature_original,
+    taxonomy_strings = feature_taxonomy[feature_name_map$feature_original]
+  )
 }
 readr::write_csv(feature_name_map, file.path(save_dir, "feature_name_map.csv"))
 
@@ -4486,6 +4517,13 @@ if (importance_method == "none") {
 # Run feature importance for the best-performing model (chosen in the Benchmark chunk).
 method = best_model_id
 
+# Axis labels of the figures below: model column name -> feature_label from
+# feature_name_map (Import Data chunk), i.e. the original taxon name, and at
+# ASV level the ID with the last two named ranks of its taxonomy. Read with
+# label_features() (R/tabflux_figure_helpers.R). The CSV files keep the model
+# column names; feature_name_map.csv links them to the labels.
+figure_labels <- stats::setNames(feature_name_map$feature_label, feature_name_map$feature_model)
+
 # Belt-and-braces guard: the Import Data chunk already stops the run when
 # `target` is missing from meta_df, so this branch cannot be skipped in a
 # normal render. Kept for interactive runs where the import chunk was not
@@ -4655,8 +4693,13 @@ if (target %in% colnames(meta_df)) {
     # rows in iml's results table.
     feat_imp_results <- feat_imp$results %>%
       dplyr::distinct(feature, .keep_all = TRUE)
-    
-    feat_imp_plot <- ggplot(feat_imp_results, aes(x = reorder(feature, importance), y = importance)) +
+
+    # Plot data: the results plus a readable axis label per feature
+    # (figure_labels, top of this chunk). A copy, so the CSV written below
+    # keeps iml's columns only, with the model names in 'feature'.
+    perm_plot_data <- feat_imp_results
+    perm_plot_data$label <- label_features(perm_plot_data$feature, figure_labels)
+    feat_imp_plot <- ggplot(perm_plot_data, aes(x = reorder(label, importance), y = importance)) +
       geom_bar(stat = "identity", fill = "mediumseagreen") +
       geom_errorbar(aes(ymin = importance.05, ymax = importance.95), width = 0.4) +
       coord_flip() +
@@ -4708,8 +4751,13 @@ if (target %in% colnames(meta_df)) {
       dplyr::arrange(dplyr::desc(mean_abs_phi))
     # (group_by(feature) already collapses samples and classes into one row
     # per feature, so nothing limits how many features are ranked)
-    
-    feat_imp_plot <- ggplot(shap_agg, aes(x = reorder(feature, mean_abs_phi), y = mean_abs_phi)) +
+
+    # Plot data: the ranking plus a readable axis label per feature
+    # (figure_labels, top of this chunk). A copy, so shap_importance.csv below
+    # keeps its two columns, with the model names in 'feature'.
+    shap_plot_data <- shap_agg
+    shap_plot_data$label <- label_features(shap_plot_data$feature, figure_labels)
+    feat_imp_plot <- ggplot(shap_plot_data, aes(x = reorder(label, mean_abs_phi), y = mean_abs_phi)) +
       geom_bar(stat = "identity", fill = "royalblue3") +
       coord_flip() +
       labs(
@@ -4775,7 +4823,8 @@ if (target %in% colnames(meta_df)) {
     class_imp_plot <- plot_shap_by_class(
       shap_class_table,
       method_label = methods[[method]],
-      positive_class = if (dataset_attr == "binary") positive_class else NULL
+      positive_class = if (dataset_attr == "binary") positive_class else NULL,
+      feature_labels = figure_labels
     )
     # Export size grows with the number of panels, two per row: the seven cFMD
     # categories make four rows (10.8 in tall), a binary target one (4.2 in).

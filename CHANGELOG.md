@@ -43,6 +43,12 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   column; before, the printout was cut to accuracy and balanced accuracy.
 - **Fixed: "Out-of-fold accuracy per true class" printed counts as accuracy** (e.g. 58
   instead of 0.806). Only that printed table was wrong; no file or later number used it.
+- **Importance figures name the organism at ASV level.** Each ASV keeps its ID and gets
+  the last two ranks its taxonomy names: `ASV_a0b1f105f827 (f__Comamonadaceae;
+  g__Variovorax)`. At a rank the figures show the original taxon names
+  (`Duganella--other`) instead of the model's column names (`Duganella.other`).
+  `feature_name_map.csv` gains the column `feature_label`; the other CSV files are
+  unchanged.
 
 ## 1.6.0 — 2026-09-29
 

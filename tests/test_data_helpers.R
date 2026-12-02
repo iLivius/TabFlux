@@ -3,7 +3,8 @@
 # Every test stops the script on failure, so a clean run prints only PASS lines.
 # These cover the properties the analysis depends on: stable sequence-derived
 # feature IDs, taxonomy parsing (by rank prefix when a string has prefixes,
-# strictly by position when it has none), placeholder cleaning,
+# strictly by position when it has none), placeholder cleaning, the ASV labels
+# of the figures (ID + last two named ranks),
 # that every TSS-based normalization gives the same result whatever the
 # sequencing depth, and feature alignment.
 source(file.path("R", "tabflux_data_helpers.R"))
@@ -146,6 +147,58 @@ ok("rank columns: whole name kept, epithet paired", identical(
   c("Candida_haemuloni", "Streptomyces niveus", "Bacillus_A cereus")))
 ok("Species column without Genus column refused", inherits(try(
   taxon_assignments_at_rank(data.frame(Species = "niveus"), "species"), silent = TRUE), "try-error"))
+
+# 4b. Figure labels at ASV level: the ID plus the last two named ranks.
+#     An ASV ID names no organism, so the importance figures show
+#     "ASV_... (f__...; g__...)". The two ranks must be the deepest NAMED ones:
+#     an ASV named only to family (the field pea symbiont) shows order and
+#     family; placeholders, bare prefixes and empty fields are skipped as in
+#     the aggregation. First the string each label is read from:
+#     taxonomy_string_per_feature() returns the 'taxonomy' column as it is, or
+#     builds a prefixed string from rank columns (DADA2's assignTaxonomy table).
+ranks_only <- data.frame(
+  Kingdom = c("Bacteria", "Bacteria"),
+  Family = c("Comamonadaceae", "f__Rhizobiaceae"),   # second cell already prefixed
+  Genus = c("Variovorax", NA),
+  stringsAsFactors = FALSE
+)
+ok("taxonomy string from rank columns: prefixed, NA left out", identical(
+  taxonomy_string_per_feature(ranks_only),
+  c("k__Bacteria;f__Comamonadaceae;g__Variovorax", "k__Bacteria;f__Rhizobiaceae")))
+ok("taxonomy column used as it is when present", identical(
+  taxonomy_string_per_feature(data.frame(Genus = "X", taxonomy = "d__Bacteria;g__Y")),
+  "d__Bacteria;g__Y"))
+ok("no rank columns and no taxonomy column: NULL",
+   is.null(taxonomy_string_per_feature(data.frame(sequence = "ACGT"))))
+
+label_strings <- c(
+  "d__Bacteria;k__Pseudomonadati;p__Pseudomonadota;c__Gammaproteobacteria;o__Burkholderiales;f__Comamonadaceae;g__Variovorax",
+  "d__Bacteria;k__Pseudomonadati;p__Pseudomonadota;c__Alphaproteobacteria;o__Hyphomicrobiales--other;f__Rhizobiaceae",
+  "d__Bacteria;p__Bacteroidota;c__Bacteroidia;o__Chitinophagales;f__Chitinophagaceae;g__uncultured;s__",
+  "d__Eukaryota;sg__TSAR;dv__Stramenopiles;sbd__",
+  "Bacteria;Pseudomonadota;Gammaproteobacteria;Lysobacterales;Lysobacteraceae;Luteimonas;terricola",
+  "d__Bacteria;p__Actinomycetota;c__Actinomycetes;o__Mycobacteriales;f__Nocardiaceae;g__Rhodococcus--other",
+  "d__Bacteria",
+  NA,
+  "Unassigned"
+)
+labels_out <- feature_labels_with_taxonomy(paste0("ASV_", 1:9), label_strings)
+ok("label: ID + family and genus", labels_out[1] == "ASV_1 (f__Comamonadaceae; g__Variovorax)")
+ok("label: named to family only -> order and family",
+   labels_out[2] == "ASV_2 (o__Hyphomicrobiales--other; f__Rhizobiaceae)")
+ok("label: placeholder genus and bare species skipped",
+   labels_out[3] == "ASV_3 (o__Chitinophagales; f__Chitinophagaceae)")
+ok("label: bare PR2 prefix (sbd__) skipped",
+   labels_out[4] == "ASV_4 (sg__TSAR; dv__Stramenopiles)")
+ok("label: string without prefixes shows its last two fields",
+   labels_out[5] == "ASV_5 (Luteimonas; terricola)")
+ok("label: SILVA '--other' genus kept as written",
+   labels_out[6] == "ASV_6 (f__Nocardiaceae; g__Rhodococcus--other)")
+ok("label: only one named rank -> one rank shown", labels_out[7] == "ASV_7 (d__Bacteria)")
+ok("label: NA or a placeholder -> unclassified",
+   identical(labels_out[8:9], c("ASV_8 (unclassified)", "ASV_9 (unclassified)")))
+ok("label: one taxonomy string needed per ID", inherits(try(
+  feature_labels_with_taxonomy(c("a", "b"), "d__Bacteria"), silent = TRUE), "try-error"))
 
 # 5. aggregate_counts_by_taxon: sums by group, drops NA, preserves totals.
 #    This is the step that turns the ASV table into a genus/family/... table

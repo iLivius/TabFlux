@@ -17,6 +17,8 @@
 # plot_shap_by_class() draws the strongest taxa of each class from that table.
 # See the comment above shap_class_summary() for why the figure shows mean |phi|
 # and a correlation-based direction instead of the signed mean.
+# label_features() puts readable names on the axes of this figure and of the
+# notebook's importance bar charts (at ASV level: ID + last two named ranks).
 #
 # Sourced by analysis/tabflux.qmd; tested by tests/test_figure_helpers.R and
 # tests/test_summary_helpers.R. The saving helpers fail softly: a run
@@ -194,6 +196,29 @@ shap_class_summary <- function(shap_long) {
 }
 
 
+# Turn model column names into the labels the figures show.
+#
+# Why: the models see sanitised column names ("ASV.2743823e7602",
+# "Duganella.other"; sanitize_feature_names() in the notebook). The figures
+# show the label made in the "import" chunk instead: the original taxon name,
+# and at ASV level the ID with the last two named ranks of its taxonomy
+# ("ASV_2743823e7602 (o__Hyphomicrobiales--other; f__Rhizobiaceae)").
+# Input:  features - model column names;
+#         labels   - named character vector, label per model name (built from
+#                    feature_name_map: names = feature_model, values =
+#                    feature_label), or NULL.
+# Output: the labels, same order as features. A feature with no label, or
+#         labels = NULL, keeps its own name, so a figure never shows "NA".
+# Used by plot_shap_by_class() below and by the importance bar charts of the
+# notebook's Feature Importance chunk.
+label_features <- function(features, labels = NULL) {
+  features <- as.character(features)
+  if (is.null(labels)) return(features)
+  found <- unname(labels[features])
+  ifelse(is.na(found), features, found)
+}
+
+
 # Draw the strongest taxa of each class as horizontal bars.
 #
 # Input:  summary        - the output of shap_class_summary();
@@ -207,19 +232,23 @@ shap_class_summary <- function(shap_long) {
 #                          configured positive class keeps the figure pointing
 #                          the same way as the metrics. NULL, "" or a name that
 #                          is not a class fall back to the alphabetically first
-#                          class.
+#                          class;
+#         feature_labels - optional: the axis label of each taxon, named by
+#                          its model name (see label_features()). NULL shows
+#                          the names in summary$feature.
 # What it does: keeps each class's top_n taxa by mean |phi|, draws one panel
 #         per class (two panels per row), bar length = mean |phi|, bar colour =
 #         direction. Bars are sorted within each panel, strongest on top. The
 #         same taxon can appear in several panels, so each bar gets a label
 #         unique to its panel (taxon + "___" + class) for sorting, and the axis
-#         shows only the taxon name, looked up from that label.
+#         shows only the taxon's label, looked up from that bar label.
 #         The x axis is shared by all panels, so bar lengths compare across
 #         classes as well as within one.
 # Output: a ggplot object, or NULL (with a message) when the table is empty.
 #         The notebook prints and saves it as "importance_by_class" with
 #         show_and_save_figure().
-plot_shap_by_class <- function(summary, method_label, top_n = NULL, positive_class = NULL) {
+plot_shap_by_class <- function(summary, method_label, top_n = NULL, positive_class = NULL,
+                               feature_labels = NULL) {
   if (is.null(summary) || nrow(summary) == 0) {
     report_note("plot_shap_by_class(): no SHAP values to draw.")
     return(NULL)
@@ -257,10 +286,11 @@ plot_shap_by_class <- function(summary, method_label, top_n = NULL, positive_cla
   top_rows$bar_id <- factor(top_rows$bar_id, levels = top_rows$bar_id)
   top_rows$class <- factor(top_rows$class, levels = panel_classes)
 
-  # bar_id -> taxon name, for the axis labels. A lookup rather than cutting
+  # bar_id -> taxon label, for the axis labels. A lookup rather than cutting
   # the text at "___", so a taxon or class name that itself contains "___"
   # is still labelled correctly.
-  taxon_of_bar <- stats::setNames(as.character(top_rows$feature), as.character(top_rows$bar_id))
+  taxon_of_bar <- stats::setNames(label_features(top_rows$feature, feature_labels),
+                                  as.character(top_rows$bar_id))
   axis_label <- function(bar_ids) unname(taxon_of_bar[bar_ids])
 
   plot_title <- paste0("Most influential taxa per class, ", method_label, " model")
