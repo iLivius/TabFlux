@@ -100,7 +100,7 @@ build_outer_resampling <- function(outer, outer_folds, outer_repeats, min_count,
          outer, "').")
   )
   if (outer %in% c("cv", "repeated_cv") && cap_folds(outer_folds) < as.integer(outer_folds)) {
-    message(sprintf("Outer folds reduced from %d to %d (rarest class / number of groups).",
+    report_note(sprintf("Outer folds reduced from %d to %d (rarest class / number of groups).",
                     as.integer(outer_folds), cap_folds(outer_folds)))
   }
 
@@ -220,7 +220,7 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
     test_classes  <- unique(as.character(fold_test$data(cols = truth_col)[[1]]))
     untrainable <- setdiff(test_classes, train_classes)
     if (length(untrainable) > 0) {
-      warning(sprintf("Outer fold %d: class(es) %s occur in the held-out part but not in the training part; every such sample will be scored wrong. Add groups that carry them, or raise preprocessing.min_samples_per_class.",
+      report_warning(sprintf("Outer fold %d: class(es) %s occur in the held-out part but not in the training part; every such sample will be scored wrong. Add groups that carry them, or raise preprocessing.min_samples_per_class.",
                       i, paste(untrainable, collapse = ", ")), call. = FALSE)
     }
 

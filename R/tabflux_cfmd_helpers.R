@@ -140,11 +140,11 @@ cfmd_read_profile <- function(local_tsv, dataset) {
   lineage <- as.character(dt[[first]])
   keep <- startsWith(lineage, "k__")
   if (!any(keep)) {
-    message("cFMD: no lineage rows in ", dataset, " (", basename(local_tsv), "); skipped.")
+    report_note("cFMD: no lineage rows in ", dataset, " (", basename(local_tsv), "); skipped.")
     return(NULL)
   }
   dropped <- sum(!keep)
-  if (dropped) message("cFMD: ", dataset, ": ", dropped, " non-lineage row(s) dropped (metadata rows or stray header).")
+  if (dropped) report_note("cFMD: ", dataset, ": ", dropped, " non-lineage row(s) dropped (metadata rows or stray header).")
   dt <- dt[keep]
   out <- data.frame(lineage = lineage[keep], stringsAsFactors = FALSE)
   for (col in setdiff(names(dt), first)) {
@@ -245,11 +245,11 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   available <- dataset_of(profile_paths)
   if (length(datasets)) {
     missing <- setdiff(datasets, available)
-    if (length(missing)) message("cFMD: requested dataset(s) without a profile file, skipped: ", paste(missing, collapse = ", "))
+    if (length(missing)) report_note("cFMD: requested dataset(s) without a profile file, skipped: ", paste(missing, collapse = ", "))
     profile_paths <- profile_paths[available %in% datasets]
   }
   if (!length(profile_paths)) stop("cFMD: no profile files selected for release '", ref, "'.")
-  message(sprintf("cFMD %s: %d dataset profile(s) to load (%d in the release).", ref, length(profile_paths), length(available)))
+  report_note(sprintf("cFMD %s: %d dataset profile(s) to load (%d in the release).", ref, length(profile_paths), length(available)))
 
   # Downloads (cached by SHA); manifest saved after each file so an interrupted
   # run resumes where it stopped.
@@ -280,7 +280,7 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   # ones carried an UNCLASSIFIED share that is not in the file.
   sums <- colSums(abundance)
   keep_sample <- sums >= completeness_threshold
-  if (any(!keep_sample)) message("cFMD: ", sum(!keep_sample), " sample(s) below the completeness threshold dropped.")
+  if (any(!keep_sample)) report_note("cFMD: ", sum(!keep_sample), " sample(s) below the completeness threshold dropped.")
   abundance <- abundance[, keep_sample, drop = FALSE]
 
   # Metadata: one row per sample, keyed as "<dataset_name>__<sample_id>", the
@@ -292,7 +292,7 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   meta_key <- paste0(meta$dataset_name, "__", meta$sample_id)
   common <- intersect(colnames(abundance), meta_key)
   no_meta <- setdiff(colnames(abundance), meta_key)
-  if (length(no_meta)) message("cFMD: ", length(no_meta), " profiled sample(s) without a metadata row dropped.")
+  if (length(no_meta)) report_note("cFMD: ", length(no_meta), " profiled sample(s) without a metadata row dropped.")
   abundance <- abundance[, common, drop = FALSE]
   meta <- meta[match(common, meta_key), , drop = FALSE]
 
@@ -300,7 +300,7 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   n_by_ds <- table(meta$dataset_name)
   small <- names(n_by_ds)[n_by_ds < min_samples_per_dataset]
   if (length(small)) {
-    message("cFMD: dataset(s) with fewer than ", min_samples_per_dataset, " samples dropped: ", paste(small, collapse = ", "))
+    report_note("cFMD: dataset(s) with fewer than ", min_samples_per_dataset, " samples dropped: ", paste(small, collapse = ", "))
     keep <- !(meta$dataset_name %in% small)
     abundance <- abundance[, keep, drop = FALSE]
     meta <- meta[keep, , drop = FALSE]
@@ -347,7 +347,7 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   data.table::fwrite(counts, counts_path, compress = "gzip")
   data.table::fwrite(taxa[, c("feature_id", "Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species", "taxonomy")], taxa_path, compress = "gzip")
   data.table::fwrite(meta_out, meta_path)
-  message(sprintf("cFMD %s: %d samples x %d taxa from %d datasets written to %s", ref, ncol(abundance), nrow(abundance),
+  report_note(sprintf("cFMD %s: %d samples x %d taxa from %d datasets written to %s", ref, ncol(abundance), nrow(abundance),
                   length(unique(meta_out$dataset)), subset_dir))
   list(counts_path = counts_path, taxa_path = taxa_path, meta_path = meta_path,
        n_samples = ncol(abundance), n_features = nrow(abundance),

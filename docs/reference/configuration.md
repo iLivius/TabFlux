@@ -79,6 +79,7 @@ environment first.
 | `fast_tuning` | the cheaper tuners; forced off below 500 samples or 25 features |
 | `learner_fallback` | run each fit in a separate R process; a fit that errors is replaced by a majority-class stand-in and a warning counts the failures. TabPFN stops instead, and so does any learner whose every tuning evaluation fails |
 | `normalization`, `pseudocount` | `tss_log` (default), `tss`, `tss_clr`, `none`; the constant added before the log |
+| `relative_to` | what relative abundances divide by: `level` (default; the sample's reads at the modelled level) or `all_reads` (every read, also those not named at that rank); see *From table to features* |
 | `calibration` | `platt` (fitted on out-of-fold predictions, applied to the external set; binary only) or `none` |
 
 ## `evaluation`

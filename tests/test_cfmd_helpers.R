@@ -8,6 +8,7 @@
 # leftover metadata rows of HeilCS_2018 / pre-1.3.1 files, and the spurious
 # extra header line of v1.3.0.
 suppressMessages({ library(data.table); library(jsonlite) })
+source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_cfmd_helpers.R"))
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
 tmp <- file.path(tempdir(), "cfmd_fixtures"); dir.create(tmp, showWarnings = FALSE)

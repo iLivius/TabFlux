@@ -187,6 +187,12 @@ tabflux_default_config <- function() {
       # scale). Fixed, not data-derived, so the transform is identical for
       # training data and any future sample.
       pseudocount = 1e-6,
+      # Which total the relative abundances divide by. "level": the sample's
+      # reads at the modelled level, i.e. after aggregation to a rank only the
+      # reads named at that rank. "all_reads": every read of the sample, also
+      # those not named at that rank. The same at ASV/SGB level. See
+      # normalize_abundance() and docs/workflow/data-preparation.md.
+      relative_to = "level",
       # Probability calibration for binary tasks: "platt" fits a two-parameter
       # correction on the out-of-fold benchmark probabilities (no test data
       # involved) and reports external results at the corrected threshold as
@@ -482,7 +488,7 @@ load_tabflux_config <- function(path = "config.yaml") {
       config$dataset$group <- user_config$dataset$lodo
     }
     config$dataset$lodo <- NULL
-    message(
+    report_note(
       "dataset.lodo is now dataset.group (it names the grouping column; ",
       "evaluation.outer chooses the fold design). Rename it in config.yaml to silence this."
     )
@@ -506,7 +512,7 @@ load_tabflux_config <- function(path = "config.yaml") {
       config$evaluation$test_split <- 1 - train_ratio
     }
     config$evaluation$nested <- FALSE
-    message(sprintf(
+    report_note(sprintf(
       "Legacy 'split' settings translated to evaluation: outer = %s, test_split = %s, nested = FALSE. Add an 'evaluation' block to config.yaml to silence this.",
       config$evaluation$outer, config$evaluation$test_split
     ))
@@ -522,7 +528,7 @@ load_tabflux_config <- function(path = "config.yaml") {
     group_col <- as.character(config$dataset$group %||% "")
     config$evaluation$test_split <- 1 - holdout_ratio
     config$evaluation$outer <- if (nzchar(group_col)) "lodo" else "cv"
-    message(sprintf(
+    report_note(sprintf(
       "evaluation.outer = 'holdout' is no longer a strategy: translated to test_split = %s, outer = %s. Update config.yaml to silence this.",
       config$evaluation$test_split, config$evaluation$outer
     ))
@@ -539,7 +545,7 @@ load_tabflux_config <- function(path = "config.yaml") {
     if (is.null(user_config$evaluation$inner_repeats) && !is.null(user_config$execution$repeats)) {
       config$evaluation$inner_repeats <- as.integer(user_config$execution$repeats)
     }
-    message("execution.kfold / repeats are no longer read (v1.4.0): the tuning folds come from evaluation.inner_folds / inner_repeats. Remove them from config.yaml to silence this.")
+    report_note("execution.kfold / repeats are no longer read (v1.4.0): the tuning folds come from evaluation.inner_folds / inner_repeats. Remove them from config.yaml to silence this.")
   }
   if (identical(tolower(as.character(config$execution$num_jobs %||% "")), "kfold")) {
     config$execution$num_jobs <- "auto"
@@ -551,7 +557,7 @@ load_tabflux_config <- function(path = "config.yaml") {
       config$preprocessing$smote_imbalance_threshold <- as.numeric(user_config$smote$imbalance_threshold)
     }
     config$smote <- NULL
-    message("The top-level 'smote' block is no longer read (v1.4.0): use preprocessing.smote_imbalance_threshold and preprocessing.min_samples_per_class.")
+    report_note("The top-level 'smote' block is no longer read (v1.4.0): use preprocessing.smote_imbalance_threshold and preprocessing.min_samples_per_class.")
   }
 
   config
@@ -559,3 +565,50 @@ load_tabflux_config <- function(path = "config.yaml") {
 
 # NULL-coalescing helper: return `x` unless it is NULL or empty, else `y`.
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0) y else x
+
+
+# ── Notes and warnings the report must show ───────────────────────────────────
+
+# Print a note about what the run did, where the reader will see it.
+#
+# Why: the notebook's chunks run with message = FALSE and warning = FALSE, which
+# keeps package chatter (readr, ggplot2, future, ...) out of the report. But knitr
+# then throws away TabFlux's own messages too, including the ones that explain
+# the run: which config was read, how many reads survived the aggregation to a
+# rank, how many features selection kept, why a section was skipped. They reached
+# neither the report nor the render log.
+#
+# What it does: during a report render (knitr sets the option knitr.in.progress)
+# it prints the text with cat(), the way the notebook prints its other results,
+# so it lands in the report. Anywhere else (the unit tests, running chunks one by
+# one in RStudio or Positron, scripts) it calls message() exactly as before, so
+# nothing changes there.
+#
+# Input:  pieces of text, pasted together with no separator (as message() does).
+# Output: the text, invisibly. Used by the notebook and the R/tabflux_*_helpers.R
+#         files in place of message() for everything that describes the run.
+report_note <- function(...) {
+  text <- paste0(...)
+  if (isTRUE(getOption("knitr.in.progress"))) {
+    cat(text, "\n", sep = "")
+  } else {
+    message(text)
+  }
+  invisible(text)
+}
+
+# The same for a warning: something the reader must not miss (a fallback to a
+# dummy model, a class missing from a fold, IDs that only mean something inside
+# one dataset). During a render it prints "Warning: <text>" into the report;
+# elsewhere it raises an ordinary R warning, so the tests that catch a warning
+# by its text keep working. `call.` is accepted (and passed on) so a call written
+# as warning(..., call. = FALSE) can switch to report_warning() unchanged.
+report_warning <- function(..., call. = FALSE) {
+  text <- paste0(...)
+  if (isTRUE(getOption("knitr.in.progress"))) {
+    cat("Warning: ", text, "\n", sep = "")
+  } else {
+    warning(text, call. = call.)
+  }
+  invisible(text)
+}

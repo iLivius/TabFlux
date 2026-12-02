@@ -13,6 +13,7 @@ suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3pipelines); library(data.table); library(dplyr); library(tidyr)
 })
 lgr::get_logger("mlr3")$set_threshold("off")
+source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_scoring_helpers.R"))
 source(file.path("R", "tabflux_evaluation_helpers.R"))
 source(file.path("R", "tabflux_prediction_helpers.R"))
@@ -147,5 +148,57 @@ stopifnot(identical(per_class_recall_table(pc_na)$n, per_class_recall_table(pc)$
 cat("PASS: rows without a truth label are dropped\n")
 stopifnot(is.null(per_class_recall_table(pc[0, ])), is.null(per_class_recall_table(NULL)))
 cat("PASS: an empty or missing table gives NULL instead of failing\n")
+
+# ── cache_reference_predictions(): fewer model calls, identical SHAP values ───
+# The importance chunk wraps its prediction function so that iml's repeated
+# requests (the explained sample, and the whole background table, asked again
+# for every sample) come from one stored prediction. The claim to test: the
+# Shapley values do not change, and the model is called once per explained
+# sample plus once for the stored table, instead of three times per sample.
+# A plain function stands in for the model: it counts its calls and returns
+# probabilities that depend on the features, so wrong reuse would change phi.
+suppressMessages(library(iml))
+set.seed(11)
+toy_x <- data.frame(a = rnorm(25), b = rnorm(25), c = rnorm(25))
+toy_y <- factor(ifelse(toy_x$a + 0.5 * toy_x$b > 0, "yes", "no"))
+model_calls <- 0L
+toy_predict <- function(model, newdata) {
+  model_calls <<- model_calls + 1L
+  p_yes <- plogis(2 * newdata$a + newdata$b - 0.5 * newdata$c)
+  data.frame(no = 1 - p_yes, yes = p_yes)
+}
+explain <- function(predict_fun, rows) {
+  predictor <- Predictor$new(model = list(), data = toy_x, y = toy_y,
+                             predict.function = predict_fun, type = "prob")
+  set.seed(5)   # the same random feature combinations for both versions
+  do.call(rbind, lapply(rows, function(i) {
+    Shapley$new(predictor, x.interest = toy_x[i, , drop = FALSE], sample.size = 20)$results
+  }))
+}
+explained_rows <- c(2, 9, 17)
+model_calls <- 0L
+phi_plain <- explain(toy_predict, explained_rows)
+calls_plain <- model_calls
+cached_predict <- cache_reference_predictions(toy_predict, toy_x)
+model_calls <- 0L
+phi_cached <- explain(cached_predict, explained_rows)
+calls_cached <- model_calls
+stopifnot(identical(phi_plain$phi, phi_cached$phi), identical(phi_plain$feature, phi_cached$feature))
+cat("PASS: Shapley values are identical with and without the stored predictions\n")
+counter <- attr(cached_predict, "counter")
+stopifnot(calls_cached == counter$model_calls,
+          calls_cached <= length(explained_rows) + 2L,   # one per sample, the stored table, at most one set-up call by iml
+          calls_cached < calls_plain,
+          counter$reused_calls >= 2L * length(explained_rows) - 1L)
+cat(sprintf("PASS: %d model calls instead of %d for %d explained samples\n",
+            calls_cached, calls_plain, length(explained_rows)))
+# Data that is not the reference, or a row that is not one of its rows, must
+# still reach the model.
+model_calls <- 0L
+shuffled <- toy_x[c(2, 1, 3:25), ]
+invisible(cached_predict(list(), shuffled))
+invisible(cached_predict(list(), data.frame(a = 9, b = 9, c = 9)))
+stopifnot(model_calls == 2L)
+cat("PASS: other data and unknown rows still go to the model\n")
 
 cat("\nAll prediction-helper tests passed.\n")

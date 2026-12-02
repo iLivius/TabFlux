@@ -14,6 +14,35 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
 - **Re-rendering into an existing run folder works again.** The timing summary picked
   up its own earlier output (`metrics/timings.csv`) and stopped the benchmarking chunk
   with an `rbind()` column mismatch.
+- **SHAP on TabPFN about three times faster, same values.** For every explained sample
+  iml asked again for two predictions it only uses for its printout (the sample itself
+  and the whole background table); each TabPFN call starts a fresh process (~10 s).
+  These now come from one stored prediction of the background table, so each sample
+  costs one call instead of three. The Shapley values do not change (unit test on a toy
+  model: identical values, 4 calls instead of 9 for 3 samples).
+- **TabPFN's fixed setting is fitted once, not once per inner fold.** TabPFN has no
+  real hyperparameters, so scoring its single setting on every inner fold chose nothing
+  and cost about 20 s per fold (26 min of the amplicon demo). It is now fitted once on
+  the training rows, which keeps the check that stops the run when TabPFN fails and the
+  dummy fallback would take its place.
+- **New setting `preprocessing.relative_to`.** What relative abundances divide by:
+  `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
+  (every read, also those not named at that rank). At ASV or SGB level the two are the
+  same. See *From table to features* in the documentation.
+- **The report now shows TabFlux's own notes and warnings.** The chunks run with
+  messages and warnings switched off to keep package chatter out, which also threw
+  away TabFlux's explanations: the config read, the share of reads kept at the rank,
+  the features selection kept, why a section was skipped, fallback and missing-class
+  warnings. They are printed into the report now (`report_note()`,
+  `report_warning()`); outside a render they stay ordinary messages and warnings.
+- **Reads kept at the rank, per sample and per class.** The import step prints the
+  spread and the median share per class; the depth line is labelled as reads at the
+  modelled level, which after aggregation can be far below the sequencing depth.
+- **Per-group table shows how a held-out group went wrong.** It lists balanced
+  accuracy, recall, specificity and AUC per held-out group, named after the grouping
+  column; before, the printout was cut to accuracy and balanced accuracy.
+- **Fixed: "Out-of-fold accuracy per true class" printed counts as accuracy** (e.g. 58
+  instead of 0.806). Only that printed table was wrong; no file or later number used it.
 
 ## 1.6.0 — 2026-09-29
 

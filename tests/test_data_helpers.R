@@ -185,6 +185,28 @@ z <- rbind(ab, empty = c(0, 0, 0))
 ok("empty sample detected", identical(find_empty_samples(z), "empty"))
 ok("normalize refuses empty", inherits(try(normalize_abundance(z, "tss"), silent = TRUE), "try-error"))
 
+# 6b. normalize_abundance(totals = ...): config preprocessing.relative_to
+#     "all_reads". The totals are each sample's reads before the aggregation to
+#     a rank, so they are at least the reads in the row. Here both samples kept
+#     half their reads (totals 200 and 20,000 for rows of 100 and 10,000):
+#     proportions must then sum to 0.5, depth must still cancel for every TSS
+#     method, and a total below the reads in the row must be refused (it would
+#     give proportions above 1). Without totals nothing changes.
+ab_half <- normalize_abundance(ab, "tss", totals = c(200, 20000))
+ok("totals: proportions are divided by the given totals",
+   abs(sum(ab_half$data[1, ]) - 0.5) < 1e-12 &&
+   identical(unname(ab_half$library_sizes), c(200, 20000)))
+for (m in c("tss", "tss_log", "tss_clr")) {
+  nm <- normalize_abundance(ab, m, totals = c(200, 20000))$data
+  ok(paste("totals: depth-invariance:", m), max(abs(as.numeric(nm[1, ]) - as.numeric(nm[2, ]))) < 1e-12)
+}
+ok("totals smaller than the reads in the row are refused",
+   inherits(try(normalize_abundance(ab, "tss", totals = c(50, 20000)), silent = TRUE), "try-error"))
+ok("totals need one value per sample",
+   inherits(try(normalize_abundance(ab, "tss", totals = 200), silent = TRUE), "try-error"))
+ok("no totals = the row sums, as before",
+   identical(normalize_abundance(ab, "tss_log")$data, normalize_abundance(ab, "tss_log", totals = NULL)$data))
+
 # 7. align_features_to_reference: zero-fill, drop, order, coverage.
 #    Used when the external test set (or any new sample) is pushed through a
 #    trained model: its taxa must be laid out exactly like the training

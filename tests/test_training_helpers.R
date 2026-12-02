@@ -3,6 +3,7 @@
 # Run from the project root: Rscript tests/test_training_helpers.R
 suppressMessages({library(mlr3); library(mlr3tuning); library(mlr3torch); library(mlr3pipelines)
                   library(mlr3learners); library(mlr3hyperband); library(paradox); library(data.table)})
+source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_training_helpers.R"))
 # call a helper with only the arguments it declares, so the test does not
 # depend on argument order
@@ -129,5 +130,18 @@ cat("PASS: the error names the method and says every tuning evaluation failed\n"
 stopifnot(!exists("glmnet_tuned_learner", envir = published, inherits = FALSE),
           !file.exists(file.path(failed_dir, "glmnet_tuned_learner.rds")))
 cat("PASS: no untuned learner is published or saved\n")
+
+# ── one-setting search spaces (TabPFN is fitted once instead of per fold) ─────
+# train_methods() scores TabPFN's setting once, on the training rows, when the
+# joint search space holds a single setting. The detector must say yes for both
+# TabPFN generations, and no as soon as anything has a real range, or the
+# preprocessing knobs would silently stop being tuned for TabPFN.
+stopifnot(search_space_has_one_setting(do.call(ps, tabpfn_search_params("v3.5"))))
+stopifnot(search_space_has_one_setting(do.call(ps, tabpfn_search_params("v2.5"))))
+cat("PASS: both TabPFN search spaces hold exactly one setting\n")
+stopifnot(!search_space_has_one_setting(ps(n = p_int(8, 8), frac = p_dbl(0.1, 0.9))),
+          !search_space_has_one_setting(ps(n = p_int(8, 8), k = p_int(3, 5))),
+          !search_space_has_one_setting(ps(use = p_lgl())))
+cat("PASS: a real range (number, integer or yes/no) makes it more than one setting\n")
 
 cat("\nAll training-helper tests passed.\n")

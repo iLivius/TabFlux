@@ -32,7 +32,7 @@ picks the transform:
 | value | meaning |
 |---|---|
 | `tss_log` *(default)* | log10(relative abundance + `pseudocount`) |
-| `tss` | relative abundance: count / sample total |
+| `tss` | relative abundance: count / the sample's total (see below for which total) |
 | `tss_clr` | centred log-ratio on the relative abundances |
 | `none` | raw counts |
 
@@ -43,6 +43,26 @@ are logs taken. There is no plain `clr` option: a log-ratio on sparse counts lea
 of the depth effect in the zeros. The settings and the full pre-selection feature
 space are saved next to the models (`normalization.json`, `reference_features.csv`), so
 new data can be aligned later.
+
+### Which total: `preprocessing.relative_to`
+
+Relative abundance is a taxon's reads divided by a total, and after aggregation to a
+rank there are two candidates. `level` *(default)* divides by the sample's reads at the
+modelled level: only the reads named at that rank, so the proportions sum to 1.
+`all_reads` divides by every read of the sample, also those the reference could not name
+at that rank; the proportions then sum to the share of reads kept. At ASV or SGB level
+no read is dropped and the two give the same numbers.
+
+The choice matters when the share of unnamed reads differs between samples. In the
+amplicon demo a healthy root kept 457 of its 52,176 reads at genus level (the abundant
+root symbiont has no genus name) and a diseased root 43,361 of 60,043. Both carry the
+same amount of *Variovorax*, 0.07 % of all reads; under `level` it is 8.1 % of the
+healthy root and 0.09 % of the diseased one, a 90-fold difference made by the divisor
+alone. `level` stays the default because TabFlux usually combines studies whose
+reference databases name different shares of reads: dividing by all reads would let
+that difference reach every feature as a study signal. The report prints the share of
+reads kept per sample and per class, so a class-dependent loss is visible either way.
+With `tss_clr` the choice hardly matters: the log-ratio removes each sample's own scale.
 
 ## Class filter and subsampling
 

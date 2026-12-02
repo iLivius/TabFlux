@@ -21,6 +21,7 @@ suppressMessages({
   library(paradox); library(data.table); library(dplyr)
 })
 lgr::get_logger("mlr3")$set_threshold("off"); lgr::get_logger("bbotk")$set_threshold("off")
+source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_evaluation_helpers.R"))
 source(file.path("R", "tabflux_training_helpers.R"))
 source(file.path("R", "tabflux_selection_helpers.R"))

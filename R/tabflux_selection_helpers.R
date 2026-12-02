@@ -64,7 +64,7 @@ select_features <- function(task_train, task_test = NULL, seed, num_threads, out
 
   # Number of candidate taxa before any prefilter, kept for the messages.
   n_candidates <- task_train$ncol - 1L
-  message("Feature selection starting from ", n_candidates, " candidate features.")
+  report_note("Feature selection starting from ", n_candidates, " candidate features.")
 
   # Reset the random seed here so rerunning just this chunk gives the same
   # resampling splits and the same learner randomness as a full render.
@@ -75,7 +75,7 @@ select_features <- function(task_train, task_test = NULL, seed, num_threads, out
   # of features, because the CV splits inside the elimination differ.
   # Naming the kind makes the result depend only on the data and the seed.
   set.seed(fs_seed, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
-  message("Feature selection RNG seed reset to ", fs_seed)
+  report_note("Feature selection RNG seed reset to ", fs_seed)
   
   # Smallest subset RFE is allowed to reach: 2 taxa for small feature
   # spaces, 10 otherwise.
@@ -91,7 +91,7 @@ select_features <- function(task_train, task_test = NULL, seed, num_threads, out
   } else {
     fs_method = "ensemble" # Ensemble Feature Selection is computationally very demanding
   }
-  message("Feature selection mode: ", fs_method)
+  report_note("Feature selection mode: ", fs_method)
   
   # Callbacks = small add-on routines that mlr3fselect calls at fixed points
   # during the search (after each ranking, at the end)
@@ -167,7 +167,7 @@ select_features <- function(task_train, task_test = NULL, seed, num_threads, out
     fs_class_min <- min(table(task_train$truth()))
     fs_folds <- max(2L, min(5L, if (is.na(fs_group_count)) as.integer(fs_class_min) else fs_group_count))
     if (fs_folds < 5L) {
-      message("Feature-selection resampling reduced to ", fs_folds,
+      report_note("Feature-selection resampling reduced to ", fs_folds,
               " folds (", if (is.na(fs_group_count)) "rarest class" else "number of groups", ").")
     }
     fs_resampling <- rsmp("cv", folds = fs_folds)
@@ -204,7 +204,7 @@ select_features <- function(task_train, task_test = NULL, seed, num_threads, out
       recursive = FALSE
     )
     
-    message(
+    report_note(
       "Applied information-gain prefilter before RFE: keeping ",
       length(prefilter_feats), " of ", n_candidates,
       " features; subset sizes = ",
@@ -282,12 +282,12 @@ select_features <- function(task_train, task_test = NULL, seed, num_threads, out
     kp = efs$knee_points(type = "estimated")
     if (is.na(kp$n_features)) {
       median_feats = median(efs$result$n_features, na.rm = TRUE)
-      message("Estimated knee point is NA; using the median feature count = ",
+      report_note("Estimated knee point is NA; using the median feature count = ",
               median_feats)
       n_feat = median_feats
     } else {
       n_feat = kp$n_features
-      message("Estimated knee point: ", n_feat, " features")
+      report_note("Estimated knee point: ", n_feat, " features")
     }
     
     # Stability: Jaccard overlap between the taxa sets selected in different
@@ -295,7 +295,7 @@ select_features <- function(task_train, task_test = NULL, seed, num_threads, out
     # means the selection is chasing noise; the values are saved to
     # feature_selection_stability.csv for reporting.
     global_stab = efs$stability("jaccard", global = TRUE) # assess the stability across all resampling iterations and learners
-    message("Global stability (Jaccard): ", global_stab)
+    report_note("Global stability (Jaccard): ", global_stab)
     per_learner_stab = efs$stability("jaccard", global = FALSE) # or per each learner separately
     print(per_learner_stab) # Jaccard index -> the higher the better
     readr::write_csv(
@@ -339,7 +339,7 @@ select_features <- function(task_train, task_test = NULL, seed, num_threads, out
     # accuracy; every subset tried is in fs$archive.
     # Fewer taxa at near-equal accuracy generalise better on microbiome data.
     print(as.data.table(fs$result)[, .(features, classif.bacc)])
-    message(
+    report_note(
       "One-SE rule selected ", fs$result$n_features[[1]],
       " features from the smallest subset within one standard error of the best score."
     )

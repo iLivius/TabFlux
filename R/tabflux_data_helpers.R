@@ -418,6 +418,17 @@ find_empty_samples <- function(abundance) {
 #                     On the *proportion* scale, and fixed rather than estimated
 #                     from the data: a data-derived value would depend on which
 #                     samples are present and break the stateless rule above.
+#         totals    – what each sample's counts are divided by. NULL (default)
+#                     = the row sums: the sample's reads in this table, i.e. at
+#                     the modelled level (config preprocessing.relative_to:
+#                     "level"). With relative_to: "all_reads" the notebook
+#                     passes one number per sample: every read of the sample,
+#                     counted before the aggregation to a rank dropped the reads
+#                     not named there. The proportions then sum to the share of
+#                     reads kept instead of to 1, so a sample that lost most of
+#                     its reads to "not named at this rank" no longer has every
+#                     remaining taxon inflated. Still one number per sample,
+#                     taken from that sample alone, so the stateless rule holds.
 #
 # Why TSS always comes first: dividing by the sample total removes sequencing
 # depth exactly. Logs afterwards make a doubling the same size step for rare and
@@ -429,8 +440,9 @@ find_empty_samples <- function(abundance) {
 # geometric mean and most of the depth effect survives.
 #
 # Output: list(data = data.frame, same shape and dimnames as the input;
-#              library_sizes = named numeric, reads per sample — kept for QC,
-#              depth being a sample property worth reporting).
+#              library_sizes = named numeric, what each sample was divided by
+#              (its reads in the table, or the given totals): kept for QC and
+#              for the SHAP export, which shows count / library size).
 #
 # Called twice in the notebook with the same method/pseudocount (both from
 # config preprocessing.*): "normalize" chunk on the training table (the result
@@ -440,13 +452,31 @@ find_empty_samples <- function(abundance) {
 # sample can be transformed identically.
 normalize_abundance <- function(abundance,
                                 method = c("tss_log", "none", "tss", "tss_clr"),
-                                pseudocount = 1e-6) {
+                                pseudocount = 1e-6,
+                                totals = NULL) {
   method <- match.arg(method)
   mat <- as.matrix(abundance)
   if (!is.numeric(mat)) stop("normalize_abundance: abundance table must be numeric.")
   if (any(mat < 0, na.rm = TRUE)) stop("normalize_abundance: negative counts found.")
 
-  library_sizes <- rowSums(mat)
+  # The divisor per sample: the row sums, or the given totals (see above).
+  row_sums <- rowSums(mat)
+  if (is.null(totals)) {
+    library_sizes <- row_sums
+  } else {
+    library_sizes <- as.numeric(totals)
+    if (length(library_sizes) != nrow(mat) || anyNA(library_sizes)) {
+      stop("normalize_abundance: 'totals' needs one number per sample (row), with no missing value.")
+    }
+    # A total must count at least the reads in the row; a smaller one would
+    # give proportions above 1, i.e. it is not the sample's total. (Tolerance
+    # for rounding in tables that store decimal counts.)
+    if (any(library_sizes < row_sums - 1e-8 * pmax(row_sums, 1))) {
+      stop("normalize_abundance: a sample's total is smaller than the reads in its row; ",
+           "'totals' must count every read of the sample.")
+    }
+    names(library_sizes) <- rownames(mat)
+  }
   if (any(library_sizes == 0)) {
     stop("normalize_abundance: sample(s) with zero total reads: ",
          paste(rownames(mat)[library_sizes == 0], collapse = ", "),

@@ -15,8 +15,10 @@
 # table when the samples carry a group.
 #
 # Also here: the fold spread behind the benchmark table, ROC and calibration
-# curve points, and the two plots every prediction set gets (right/wrong per
-# class, train-vs-test dumbbell).
+# curve points, the two plots every prediction set gets (right/wrong per
+# class, train-vs-test dumbbell), and cache_reference_predictions(), which
+# spares the importance chunk the predictions iml repeats for every explained
+# sample.
 #
 # Sourced by analysis/tabflux.qmd. Scoring goes through
 # R/tabflux_scoring_helpers.R (score_prediction_metrics, score_base_metrics,
@@ -493,4 +495,90 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
     ggplot2::labs(title = paste("Benchmark vs", tolower(test_label), "by metric"), y = "Method") +
     ggplot2::theme(panel.border = ggplot2::element_rect(colour = "grey70", fill = NA, linewidth = 0.6))
   list(by_method = by_method, by_metric = by_metric)
+}
+
+
+# ── Reusing predictions on the explained rows (SHAP, permutation importance) ──
+
+# Wrap the prediction function handed to iml so that the predictions on the
+# table iml explains are made once and then reused.
+#
+# Why: for every explained sample, iml's Shapley$new() asks the model for two
+# predictions that it uses only to label its printout, never to compute the
+# Shapley values: the prediction for that one sample, and the predictions for
+# the whole background table (all training rows). Only the third call, on the
+# made-up rows where some taxa are swapped in from other samples, feeds the
+# values. With TabPFN every call starts a fresh R process (the learner runs
+# encapsulated, see prepare_method_learner()), about 10 s each, so these two
+# repeated calls took two thirds of the SHAP step: 52 min for 100 samples in
+# the MetaFlux demo. The background table never changes and each explained
+# sample is one of its rows, so a single prediction of that table answers all
+# of them. Calls on any other data (the made-up rows, permutation importance's
+# shuffled copies) go to the model exactly as before, so the Shapley values
+# and the importance scores do not change.
+#
+# Input:  predict_fun – function(model, newdata) returning a data frame of class
+#                       probabilities, one row per row of newdata (the function
+#                       the importance chunk builds for iml::Predictor);
+#         reference   – data frame of the rows iml explains and samples from
+#                       (temp_tab in the importance chunk, features only).
+# Output: a function(model, newdata) with the same contract. It predicts the
+#         reference once, the first time it is needed, and then answers
+#           * newdata equal to the whole reference -> the stored table;
+#           * one row equal to a reference row     -> that row of the table;
+#           * anything else                         -> predict_fun(model, newdata).
+#         "Equal" means the same numbers in the same feature columns; a row
+#         that differs in anything goes to the model. attr(., "counter") is an
+#         environment with model_calls and reused_calls, which the importance
+#         chunk prints so the saving is visible.
+cache_reference_predictions <- function(predict_fun, reference) {
+  reference <- as.data.frame(reference)
+  feature_cols <- names(reference)
+  reference_matrix <- unname(as.matrix(reference))
+
+  counter <- new.env(parent = emptyenv())
+  counter$model_calls <- 0L
+  counter$reused_calls <- 0L
+  counter$reference_prob <- NULL
+
+  # The reference table's predictions, made on the first request only.
+  reference_predictions <- function(model) {
+    if (is.null(counter$reference_prob)) {
+      counter$reference_prob <- as.data.frame(predict_fun(model, reference))
+      counter$model_calls <- counter$model_calls + 1L
+    }
+    counter$reference_prob
+  }
+
+  function_with_cache <- function(model, newdata) {
+    newdata <- as.data.frame(newdata)[, feature_cols, drop = FALSE]
+    new_matrix <- unname(as.matrix(newdata))
+
+    # The whole background table, as iml passes it for every explained sample.
+    if (nrow(new_matrix) == nrow(reference_matrix) &&
+        isTRUE(all(new_matrix == reference_matrix))) {
+      counter$reused_calls <- counter$reused_calls + 1L
+      return(reference_predictions(model))
+    }
+
+    # One sample that is a row of the reference (the sample being explained).
+    # t(reference_matrix) has one column per reference row; comparing it with
+    # the new row checks every feature of every reference row at once, and a
+    # column whose comparisons are all TRUE is the matching row.
+    if (nrow(new_matrix) == 1L) {
+      same_values <- t(reference_matrix) == as.vector(new_matrix)
+      match_row <- which(colSums(same_values) == ncol(reference_matrix))
+      if (length(match_row) >= 1L) {
+        counter$reused_calls <- counter$reused_calls + 1L
+        return(reference_predictions(model)[match_row[1], , drop = FALSE])
+      }
+    }
+
+    # Anything else is new data for the model.
+    counter$model_calls <- counter$model_calls + 1L
+    as.data.frame(predict_fun(model, newdata))
+  }
+
+  attr(function_with_cache, "counter") <- counter
+  function_with_cache
 }

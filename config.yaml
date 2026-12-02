@@ -177,6 +177,14 @@ preprocessing:
   normalization: "tss_log"
   # Constant added to relative abundances before the log (proportion scale).
   pseudocount: 1e-6
+  # Which total the relative abundances divide by. "level" (default): the
+  # sample's reads at the modelled level; after aggregation to a rank, only the
+  # reads named at that rank. "all_reads": every read of the sample, also those
+  # not named at that rank. Use "all_reads" when the share of unnamed reads
+  # differs between your classes: under "level" a sample that lost many reads
+  # has every remaining taxon inflated. At ASV or SGB level the two are the same.
+  # See docs/workflow/data-preparation.md.
+  relative_to: "level"
   # Binary-task probability calibration applied to the external test set:
   # "platt" (fitted on out-of-fold benchmark predictions, no test data) | "none"
   calibration: "platt"

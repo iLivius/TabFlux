@@ -150,7 +150,7 @@ config_path <- Sys.getenv("TABFLUX_CONFIG", unset = "config.yaml")
 is_absolute_path <- function(path) grepl("^(/|[A-Za-z]:)", path)
 if (!is_absolute_path(config_path)) config_path <- file.path(WORKDIR, config_path)
 tabflux_config <- load_tabflux_config(config_path)
-message("Config source: ", normalizePath(config_path, winslash = "/", mustWork = FALSE))
+report_note("Config source: ", normalizePath(config_path, winslash = "/", mustWork = FALSE))
 
 # ── Method selection ───────────────────────────────────────────────────────────
 # Every classifier this notebook can tune. Names are mlr3's own learner ids
@@ -309,7 +309,7 @@ if (needs_tabpfn) {
     ld_parts <- c(tabpfn_lib_dir, Sys.getenv("LD_LIBRARY_PATH", unset = ""))
     Sys.setenv(LD_LIBRARY_PATH = paste(ld_parts[nzchar(ld_parts)], collapse = .Platform$path.sep))
   }
-  message("Using TabPFN env: ", tabpfn_runtime$env_name)
+  report_note("Using TabPFN env: ", tabpfn_runtime$env_name)
 }
 
 # ── Package loading ────────────────────────────────────────────────────────────
@@ -871,6 +871,20 @@ if (!is.finite(pseudocount) || pseudocount <= 0) {
   stop("preprocessing.pseudocount must be a positive number (got '", pseudocount, "').")
 }
 
+# Which total the relative abundances divide by (preprocessing.relative_to):
+#   "level"     (default) the sample's reads at the modelled level. After
+#               aggregation to a rank these are only the reads named at that
+#               rank, so a sample that lost many reads to "not named here" has
+#               every remaining taxon inflated;
+#   "all_reads" every read of the sample, counted in the import chunk before the
+#               aggregation dropped any. The proportions then sum to the share
+#               of reads kept instead of to 1.
+# At ASV or SGB level no read is dropped and the two are the same.
+relative_to <- as.character(tabflux_config$preprocessing$relative_to[[1]] %||% "level")
+if (!relative_to %in% c("level", "all_reads")) {
+  stop("preprocessing.relative_to must be 'level' or 'all_reads' (got '", relative_to, "').")
+}
+
 # Probability calibration ("platt" | "none"): fitted on out-of-fold benchmark
 # probabilities in the Benchmark chunk, applied to the external test set.
 calibration <- as.character(tabflux_config$preprocessing$calibration[[1]])
@@ -1100,9 +1114,9 @@ metrics_dir <- file.path(save_dir, "metrics")
 if (!dir.exists(save_dir)) {
   dir.create(save_dir, recursive = TRUE)
   if (!dir.exists(save_dir)) stop("Could not create the run folder '", save_dir, "'.")
-  message("Created new directory: ", save_dir)
+  report_note("Created new directory: ", save_dir)
 } else {
-  message("Using existing directory: ", save_dir)
+  report_note("Using existing directory: ", save_dir)
 }
 # Create the metrics folder up front: several chunks before "Save Metrics"
 # already export CSVs into it (selected features, predictions, LODO metrics),
@@ -1184,6 +1198,11 @@ feature_level <- format_tax_level_label(tax_level)
 # Consumers: asv_df here, ext_matrix in the "External Test Set" chunk.
 build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) {
   feature_counts <- as.data.frame(feature_counts)
+  reads_retained_share <- NULL   # filled in below when reads are aggregated to a rank
+  # Every read of each sample, counted BEFORE the aggregation to a rank drops
+  # the reads not named there: the total that preprocessing.relative_to:
+  # "all_reads" divides by (Normalize Abundances chunk). Named by sample.
+  sample_total_reads <- colSums(feature_counts, na.rm = TRUE)
 
   if (aggregate_requested) {
     if (is.null(taxa_info)) {
@@ -1200,11 +1219,26 @@ build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) 
     reads_before <- sum(colSums(feature_counts, na.rm = TRUE))
     aggregated <- aggregate_counts_by_taxon(feature_counts, taxon)
     reads_after <- sum(colSums(aggregated$counts, na.rm = TRUE))
-    message(sprintf(
+    report_note(sprintf(
       "%s data at '%s' level: %d of %d features assigned; %.1f%% of reads retained.",
       label, tax_level_key, aggregated$n_features_used,
       aggregated$n_features_used + aggregated$n_features_dropped,
       100 * reads_after / max(reads_before, 1)
+    ))
+    # The same share per sample. It can differ a lot between samples: one
+    # abundant organism that the reference cannot name at this rank takes most
+    # of a sample's reads with it (in the field pea demo, a root symbiont named
+    # only to family). The relative abundances computed later use the reads
+    # that remain, so a sample that kept few reads has every taxon inflated.
+    # The spread is printed here; the per-sample shares travel with the result
+    # (attribute "reads_retained_share") so the class breakdown can be printed
+    # once the samples are matched to their metadata.
+    reads_retained_share <- colSums(aggregated$counts, na.rm = TRUE) /
+      pmax(colSums(feature_counts, na.rm = TRUE), 1)
+    report_note(sprintf(
+      "  Share of reads kept, per sample: lowest %.1f%%, median %.1f%%, highest %.1f%%.",
+      100 * min(reads_retained_share), 100 * stats::median(reads_retained_share),
+      100 * max(reads_retained_share)
     ))
     counts_out <- aggregated$counts
     feature_names <- rownames(aggregated$counts)
@@ -1226,7 +1260,7 @@ build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) 
 
     if (!is.null(sequences)) {
       feature_names <- sequence_based_feature_ids(sequences)
-      message(sprintf(
+      report_note(sprintf(
         "%s data at ASV level: feature IDs derived from sequences (stable across datasets).",
         label
       ))
@@ -1236,13 +1270,13 @@ build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) 
       # needs warning about here: this is the native resolution of the
       # profiles, and aggregating to a rank would throw it away.
       feature_names <- make.unique(as.character(feature_ids))
-      message(sprintf(
+      report_note(sprintf(
         "%s data at SGB level: %d species-level genome bins, stable identifiers from the MetaPhlAn database.",
         label, length(feature_names)
       ))
     } else {
       feature_names <- make.unique(as.character(feature_ids))
-      warning(sprintf(
+      report_warning(sprintf(
         paste0(
           "%s data at ASV level has no sequences: keeping the input feature IDs. ",
           "These are dataset-local — do NOT combine or compare with other ASV tables."
@@ -1256,6 +1290,11 @@ build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) 
   # Transpose to the modeling layout: rows = samples, cols = features.
   out <- as.data.frame(t(as.matrix(counts_out)), check.names = FALSE)
   colnames(out) <- feature_names
+  # Per-sample share of reads kept at the rank (NULL at ASV/SGB level, where no
+  # read is dropped); read back right after the call, because later subsetting
+  # of the table drops attributes.
+  attr(out, "reads_retained_share") <- reads_retained_share
+  attr(out, "sample_total_reads") <- sample_total_reads
   out
 }
 
@@ -1349,6 +1388,14 @@ if (three_file_input) {
   }
 }
 
+# Per-sample share of reads kept at the rank (set by build_feature_matrix(); NULL
+# at ASV/SGB level and for the sample x feature layout). Read now, because the
+# subsetting below drops the attribute; printed by class at the end of the chunk.
+reads_retained_share <- attr(asv_df, "reads_retained_share")
+# Every read of each sample before aggregation (for relative_to: "all_reads").
+# NULL for the sample x feature layout, which is never aggregated.
+sample_total_reads <- attr(asv_df, "sample_total_reads")
+
 # The outcome column (config dataset.target) must exist in the metadata.
 # Checked now, before anything is built on it.
 if (!exists("target") || length(target) != 1 || !is.character(target)) {
@@ -1409,7 +1456,7 @@ safe_feature_names <- feature_name_map$feature_model
 if (any(feature_name_map$renamed)) {
   colnames(asv_df) <- safe_feature_names
   n_renamed_features <- sum(feature_name_map$renamed)
-  message(
+  report_note(
     "Renamed ",
     n_renamed_features,
     " feature columns to syntactically valid names for modeling and feature selection."
@@ -1425,7 +1472,7 @@ y <- meta_df[[target]]
 y[y == ""] <- NA
 keep <- !is.na(y)
 if (sum(!keep)) {
-  message(sprintf("Dropping %d samples with missing '%s'.", sum(!keep), target))
+  report_note(sprintf("Dropping %d samples with missing '%s'.", sum(!keep), target))
   asv_df  <- asv_df[keep, , drop = FALSE]
   meta_df <- meta_df[keep, , drop = FALSE]
   y <- y[keep]
@@ -1460,11 +1507,26 @@ if (pta_active) {
 }
 
 # Quick report
-message(sprintf("Samples: %d, features: %d, feature level: %s, target: %s",
+report_note(sprintf("Samples: %d, features: %d, feature level: %s, target: %s",
                 nrow(asv_df), ncol(asv_df), feature_level, target))
-if (is.factor(y)) message(sprintf("Levels: %s", paste(levels(y), collapse = ", ")))
-if (grouping_active) message(sprintf("LODO enabled with metadata column: %s", group_col))
-if (pta_active) message(sprintf("PTA enabled with metadata column: %s", pta))
+if (is.factor(y)) report_note(sprintf("Levels: %s", paste(levels(y), collapse = ", ")))
+if (grouping_active) report_note(sprintf("LODO enabled with metadata column: %s", group_col))
+if (pta_active) report_note(sprintf("PTA enabled with metadata column: %s", pta))
+
+# Reads kept at the rank, by class (median share per class). If one class keeps
+# far fewer reads than another, its relative abundances are inflated against
+# the other class (they are computed on the reads that remain), and a taxon can
+# look enriched in that class for that reason alone. Saying it here lets the
+# reader weigh the SHAP directions further down.
+if (!is.null(reads_retained_share) && is.factor(y)) {
+  share_kept <- reads_retained_share[rownames(asv_df)]
+  share_by_class <- tapply(share_kept, y, stats::median)
+  report_note(sprintf(
+    "Median share of reads kept at '%s' level, by class: %s.",
+    tax_level_key,
+    paste(sprintf("%s %.1f%%", names(share_by_class), 100 * share_by_class), collapse = ", ")
+  ))
+}
 ```
 
 #### Preprocess Data
@@ -1493,7 +1555,7 @@ pre_feature_cols <- setdiff(names(tab_raw), c("Sample", "target",
                                               if (pta_active) "pta"))
 pre_sample_reads <- rowSums(tab_raw[, pre_feature_cols, drop = FALSE], na.rm = TRUE)
 if (any(pre_sample_reads == 0)) {
-  message(sprintf(
+  report_note(sprintf(
     "Dropping %d sample(s) with zero reads at the '%s' level: %s",
     sum(pre_sample_reads == 0), feature_level,
     paste(head(tab_raw$Sample[pre_sample_reads == 0], 10), collapse = ", ")
@@ -1635,7 +1697,7 @@ if (dataset_attr == "binary" && pta_active) {
   fairness_active <- TRUE
   fairness_metric_ids <- c("fairness.fpr", "fairness.tpr", "fairness.bacc")
 } else if (pta_active) {
-  message("PTA is set, but fairness metrics are skipped because the target is not binary.")
+  report_note("PTA is set, but fairness metrics are skipped because the target is not binary.")
 }
 
 # msr() turns each measure id into an mlr3 Measure object. bmr = benchmark
@@ -1900,10 +1962,25 @@ if (length(empty_samples)) {
 # tab, which nothing after this point reorders.
 tab_counts <- tab
 
+# The total each sample is divided by (preprocessing.relative_to, Set
+# Parameters chunk): NULL = its reads at the modelled level (the row sums, the
+# default); "all_reads" = every read of the sample, counted in the import chunk
+# before the aggregation to a rank (sample_total_reads, looked up by tab$Sample
+# because the pre-process chunk dropped the row names and reordered the rows).
+abundance_totals <- NULL
+if (relative_to == "all_reads") {
+  if (is.null(sample_total_reads)) {
+    report_note("preprocessing.relative_to = 'all_reads': this input layout is never ",
+                "aggregated to a rank, so all reads and the reads at the modelled level are the same.")
+  } else {
+    abundance_totals <- unname(sample_total_reads[as.character(tab$Sample)])
+  }
+}
 normalized <- normalize_abundance(
   tab[, norm_feat_cols, drop = FALSE],
   method = normalization,
-  pseudocount = pseudocount
+  pseudocount = pseudocount,
+  totals = abundance_totals
 )
 # From here on `tab` holds normalized values → "Define Task" builds the mlr3 task
 # from it. library_sizes = total reads per sample, used by the SHAP export and
@@ -1912,21 +1989,38 @@ normalized <- normalize_abundance(
 # to a sample via tab$Sample at the same position, or via sample_lookup.
 tab[, norm_feat_cols] <- normalized$data
 library_sizes <- normalized$library_sizes
+# The reads each sample has at the modelled level. Equal to library_sizes by
+# default; with relative_to: "all_reads" library_sizes holds the larger totals.
+# The depth printout and the external test set's depth flag use these.
+level_read_totals <- rowSums(as.matrix(tab_counts[, norm_feat_cols, drop = FALSE]))
 
 # Report the depth spread — the size of the problem the normalization removes.
+# These are the reads the samples have AT THE MODELLED LEVEL (the sum of the
+# feature columns), which is what the relative abundances are computed on. After
+# aggregation to a rank they can be far below the sequencing depth: reads not
+# named at that rank were dropped in the import chunk (its "share of reads kept"
+# lines). The label says so, so the numbers are not read as sequencing depth.
 cat(sprintf(
-  "\nNormalization: %s (pseudocount %g)\nLibrary size: min %s | median %s | max %s reads (%.0fx spread)\n",
-  normalization, pseudocount,
-  format(min(library_sizes), big.mark = ","),
-  format(round(stats::median(library_sizes)), big.mark = ","),
-  format(max(library_sizes), big.mark = ","),
-  max(library_sizes) / max(min(library_sizes), 1)
+  "\nNormalization: %s (pseudocount %g)\nReads per sample at the '%s' level (the totals the relative abundances use): min %s | median %s | max %s (%.0fx spread)\n",
+  normalization, pseudocount, feature_level,
+  format(min(level_read_totals), big.mark = ","),
+  format(round(stats::median(level_read_totals)), big.mark = ","),
+  format(max(level_read_totals), big.mark = ","),
+  max(level_read_totals) / max(min(level_read_totals), 1)
 ))
+if (!is.null(abundance_totals)) {
+  cat(sprintf(
+    "Relative abundances divide by ALL reads of each sample (relative_to: all_reads): min %s | median %s | max %s\n",
+    format(min(library_sizes), big.mark = ","),
+    format(round(stats::median(library_sizes)), big.mark = ","),
+    format(max(library_sizes), big.mark = ",")
+  ))
+}
 if (grouping_active) {
   # Median depth per study group: large differences here are exactly the batch
   # signal that would leak into a model trained on raw counts.
-  depth_by_group <- tapply(library_sizes, tab$group, stats::median)
-  cat("Median library size per LODO group:\n")
+  depth_by_group <- tapply(level_read_totals, tab$group, stats::median)
+  cat(sprintf("Median reads at the '%s' level per '%s' group:\n", feature_level, group_col))
   print(round(sort(depth_by_group, decreasing = TRUE)))
 }
 
@@ -1939,6 +2033,7 @@ jsonlite::write_json(
   list(
     normalization = normalization,
     pseudocount = pseudocount,
+    relative_to = relative_to,
     tax_level = tax_level_key,
     n_features = length(norm_feat_cols),
     n_samples = nrow(tab)
@@ -2173,7 +2268,7 @@ task_train_base <- task_train$clone(deep = TRUE)
 # protocol than a fold that kept 125. Resolved here, every fold and the final
 # model tune the same way.
 if (fast_tuning && (length(task_train_base$feature_names) < 25 || task_train_base$nrow < 500)) {
-  message("preprocessing.fast_tuning is off: ", length(task_train_base$feature_names),
+  report_note("preprocessing.fast_tuning is off: ", length(task_train_base$feature_names),
           " features and ", task_train_base$nrow,
           " samples are below the 25 / 500 the shortcuts need to pay off.")
   fast_tuning <- FALSE
@@ -2289,7 +2384,7 @@ if (smote == "") {
   # Automatic: pick the method that suits the target, not only whether to act.
   smote <- if (!apply_smote) "none" else if (dataset_attr == "binary") "smote" else "balance"
 } else if (smote_is_binary_only && dataset_attr != "binary") {
-  message(sprintf(
+  report_note(sprintf(
     "preprocessing.smote = '%s' oversamples towards a single minority class and mis-balances a %s target. Using 'balance' (classbalancing) instead.",
     smote, dataset_attr
   ))
@@ -2310,7 +2405,7 @@ if (!apply_smote) {
 # automatic choice defers to the correction; an explicit choice of both stops.
 if (eval_prior_correction && smote != "none") {
   if (smote_was_auto) {
-    message("Class imbalance ratio ", round(imbalance_ratio, 1), ": class balancing is left off, because ",
+    report_note("Class imbalance ratio ", round(imbalance_ratio, 1), ": class balancing is left off, because ",
             "evaluation.prior_correction already corrects the decision for the class frequencies.")
     smote <- "none"
   } else {
@@ -2348,7 +2443,7 @@ preprocessing_pipe <- NULL
 # Selection chunk runs its learners directly on task_train, and the graph is
 # attached to learners only in Train models, after selection.
 if (selecting && !identical(filtering, "minimal")) {
-  message(sprintf("preprocessing.filtering = '%s' is ignored because selecting is true: wrapper selection replaces filtering (forced to 'minimal').", filtering))
+  report_note(sprintf("preprocessing.filtering = '%s' is ignored because selecting is true: wrapper selection replaces filtering (forced to 'minimal').", filtering))
 }
 if (selecting) filtering <- "minimal"
 
@@ -2404,7 +2499,7 @@ if (!is.null(smote_pipe)) {
   if ("group" %in% names(tab)) {
     preprocessing_pipe <- preprocessing_pipe %>>%
       po("colroles", new_role = list(group = character(0))) %>>% smote_pipe
-    message("Class balancing on a grouped task: the grouping column is dropped inside the learner graph, where it is not a feature.")
+    report_note("Class balancing on a grouped task: the grouping column is dropped inside the learner graph, where it is not a feature.")
   } else {
     preprocessing_pipe <- preprocessing_pipe %>>% smote_pipe
   }
@@ -2904,7 +2999,7 @@ get_final_preproc_summary <- function(graph_learner, after = smote) {
   class_counts <- NULL
   
   if (is.null(po_out) || !("Task" %in% class(po_out))) {
-    warning(
+    report_warning(
       sprintf(
         "The specified pipeop '%s' has no valid Task output. Was the graph learner trained with fallback encapsulation or did training fail? Only filter summary will be shown.",
         after
@@ -3278,16 +3373,37 @@ if ("group" %in% names(tab)) {
   # "LODO" is literally true only when a fold holds out one group. With
   # outer: cv + dataset.group a fold holds out several, so heading, title and
   # axis follow the strategy that was actually configured.
+  # Labels name the grouping column itself ('field', 'study', 'site', ...),
+  # since "dataset" is only right when the groups are datasets.
   is_lodo    <- eval_outer == "lodo"
-  group_unit <- if (is_lodo) "datasets" else "groups"
-  fold_axis  <- if (is_lodo) "Held-out dataset" else "Held-out groups (per fold)"
-  fold_title <- if (is_lodo) "LODO: balanced accuracy per held-out dataset"
+  group_unit <- if (is_lodo) sprintf("'%s' groups", group_col) else "groups"
+  fold_axis  <- if (is_lodo) sprintf("Held-out '%s'", group_col) else "Held-out groups (per fold)"
+  fold_title <- if (is_lodo) sprintf("Balanced accuracy per held-out '%s' (each held out once)", group_col)
                 else sprintf("Balanced accuracy per outer fold (%s grouped by '%s')", eval_outer, group_col)
-  heading    <- if (is_lodo) "LODO performance per held-out dataset:"
+  heading    <- if (is_lodo) sprintf("Performance per held-out '%s' (each held out once):", group_col)
                 else sprintf("Outer-fold performance per held-out group of '%s':", group_col)
 
+  # Print a narrow table that fits the page. The full table (every metric) is
+  # in lodo_metrics.csv; printed as a tibble it was cut to its first columns,
+  # which on balanced groups are accuracy and balanced accuracy, always equal,
+  # while the columns that show HOW a group went wrong were hidden. For a
+  # binary target: recall = share of the positive class called positive,
+  # specificity = share of the other class called correctly; a held-out group
+  # with high AUC but one of the two low has its samples ranked well with the
+  # decision cut-off in the wrong place for that group.
+  per_group_cols <- intersect(c("balanced accuracy", "recall", "specificity", "auc", "logloss"),
+                              names(lodo_metrics))
+  per_group_table <- lodo_metrics %>%
+    select(method, heldout_dataset, n_test, class_counts, all_of(per_group_cols)) %>%
+    mutate(across(all_of(per_group_cols), ~ round(.x, 3)))
+  names(per_group_table)[names(per_group_table) == "heldout_dataset"] <- paste0("held-out ", group_col)
+
   cat("\n", heading, "\n", sep = "")
-  print(lodo_metrics %>% select(-learner_id, -task_id, -resampling_id, -iteration))
+  if (all(c("recall", "specificity") %in% per_group_cols) && exists("positive_class")) {
+    cat(sprintf("(recall: '%s' samples called '%s'; specificity: the other class called correctly)\n",
+                positive_class, positive_class))
+  }
+  print(as.data.frame(per_group_table), row.names = FALSE)
   readr::write_csv(lodo_metrics, file.path(metrics_dir, "lodo_metrics.csv"))
 
   # One panel per method: balanced accuracy per held-out group, with the
@@ -3576,11 +3692,15 @@ if (dataset_attr == "binary" && best_model_id %in% names(oof_preds)) {
 # Per-class tally of the best model's out-of-fold predictions (right / wrong /
 # accuracy), printed for the record. Not used by later chunks: the plots below
 # are built from pred_summary instead.
+# The counts get NEW names (n_correct, n_incorrect): inside summarise(), a
+# column created earlier in the same call replaces the original one for the
+# lines after it, so writing `correct = sum(correct)` first made the later
+# mean(correct) the mean of that count (58), not the share of TRUE values (0.81).
 class_errors <- avg_preds %>%
   group_by(truth) %>%
   summarise(
-    correct = sum(correct),
-    incorrect = n() - sum(correct),
+    n_correct = sum(correct),
+    n_incorrect = sum(!correct),
     accuracy = round(mean(correct), 3),
     .groups = "drop"
   )
@@ -3678,7 +3798,7 @@ test_summary <- NULL
 n_boot <- 1000L   # bootstrap resamples for the test-set intervals (enough for a 95 % interval)
 
 if (is.null(task_test)) {
-  message(
+  report_note(
     "No internal test set (evaluation.test_split = 0): skipping held-out prediction. ",
     "See the outer-fold metrics and, if configured, the external test set."
   )
@@ -3767,7 +3887,7 @@ Benchmark scores (mean over the outer folds, bar of one SD across them) against 
 # figures for the report; the numbers are exported by the Save Metrics chunk.
 # Skipped when there is no internal test set (pred_df NULL).
 if (is.null(pred_df)) {
-  message("No internal test metrics: skipping the benchmark-vs-test comparison plots.")
+  report_note("No internal test metrics: skipping the benchmark-vs-test comparison plots.")
 } else {
   dumbbells <- plot_dumbbell(bench_df, bench_spread, pred_df, pred_ci, test_label = "Internal test")
   print(dumbbells$by_method)
@@ -3874,7 +3994,7 @@ saveRDS(
   file.path(metrics_dir, "performance_metrics.rds")
 )
 
-message("Saved metric exports to: ", metrics_dir)
+report_note("Saved metric exports to: ", metrics_dir)
 print(performance_metrics_wide)
 ```
 
@@ -3909,7 +4029,7 @@ Pushes an independent dataset (`input.test_*`) through the trained models. Its c
 # Aligning first computes both over the training taxa; normalizing before
 # subsetting keeps them independent of which features survived selection.
 if (!external_test_configured) {
-  message("No external test set configured (input.test_counts_path is empty); skipping.")
+  report_note("No external test set configured (input.test_counts_path is empty); skipping.")
 } else {
 
 # ── 1. Read and aggregate ─────────────────────────────────────────────────────
@@ -3962,6 +4082,9 @@ ext_matrix <- build_feature_matrix(
   taxa_info = ext_taxa_df,
   label = "External test"
 )
+# Every read of each external sample before aggregation, for relative_to:
+# "all_reads" (normalized the same way as the training data, step 3 below).
+ext_total_reads <- attr(ext_matrix, "sample_total_reads")
 
 # ── 2. Align to the training feature space ────────────────────────────────────
 # The reference is the full list of taxa the model was trained on, before
@@ -4001,9 +4124,10 @@ ext_qc <- data.frame(
   # however the numbers are scaled, so flag it. Measured on the reads the model
   # can use (inside the reference feature space): a sample full of novel taxa
   # would otherwise look deep enough while the model sees almost none of it.
-  # library_sizes = training per-sample read totals (Normalize Abundances
-  # chunk), so the threshold is the shallowest training sample.
-  below_training_min_depth = alignment$reads_covered < min(library_sizes),
+  # level_read_totals = training reads per sample at the modelled level
+  # (Normalize Abundances chunk), so the threshold is the shallowest training
+  # sample, counted the same way.
+  below_training_min_depth = alignment$reads_covered < min(level_read_totals),
   row.names = NULL
 )
 
@@ -4017,15 +4141,23 @@ ext_qc <- data.frame(
 # predictions rather than vanishing.
 ext_empty <- ext_qc$Sample[ext_qc$reads_in_reference == 0]
 if (length(ext_empty)) {
-  message("External sample(s) with no reads in the model's reference taxa ",
+  report_note("External sample(s) with no reads in the model's reference taxa ",
           "(none at this rank, or only taxa the model never saw); no prediction possible: ",
           paste(ext_empty, collapse = ", "))
 }
 ext_usable <- setdiff(rownames(ext_aligned), ext_empty)
+# Same total as for training (preprocessing.relative_to): the reads in the
+# model's feature space by default, or every read of the external sample.
+ext_totals <- if (relative_to == "all_reads" && !is.null(ext_total_reads)) {
+  unname(ext_total_reads[ext_usable])
+} else {
+  NULL
+}
 ext_norm <- normalize_abundance(
   ext_aligned[ext_usable, , drop = FALSE],
   method = normalization,
-  pseudocount = pseudocount
+  pseudocount = pseudocount,
+  totals = ext_totals
 )$data
 
 # ── 4. Metadata: labels and grouping are both optional ────────────────────────
@@ -4035,7 +4167,7 @@ rownames(ext_meta) <- make.unique(as.character(ext_meta[[1]]))
 
 meta_missing <- setdiff(rownames(ext_aligned), rownames(ext_meta))
 if (length(meta_missing)) {
-  message("External sample(s) without metadata row: ", paste(meta_missing, collapse = ", "))
+  report_note("External sample(s) without metadata row: ", paste(meta_missing, collapse = ", "))
 }
 
 # Labels are optional: with a target column in the external metadata we can
@@ -4046,7 +4178,7 @@ class_levels <- levels(tab$target)
 ext_label <- if (target %in% names(ext_meta)) {
   as.character(ext_meta[rownames(ext_aligned), target])
 } else {
-  message(sprintf("No '%s' column in the external metadata: predictions only, no metrics.", target))
+  report_note(sprintf("No '%s' column in the external metadata: predictions only, no metrics.", target))
   rep(NA_character_, nrow(ext_aligned))
 }
 ext_group <- if (nzchar(test_group) && test_group %in% names(ext_meta)) {
@@ -4054,7 +4186,7 @@ ext_group <- if (nzchar(test_group) && test_group %in% names(ext_meta)) {
 } else {
   if (nzchar(test_group)) {
     # A typo here would otherwise just silently produce no per-group output.
-    warning(sprintf(
+    report_warning(sprintf(
       "input.test_group is '%s' but the external metadata has no such column (available: %s). Per-group metrics are skipped.",
       test_group, paste(names(ext_meta), collapse = ", ")
     ))
@@ -4348,7 +4480,7 @@ Which taxa the best model uses, and in which direction. `importance.method` pick
 # The skip is checked first, before the setup below loads (and, for TabPFN or a
 # disk-loaded learner, retrains) the model and builds the iml Predictor.
 if (importance_method == "none") {
-  message("importance.method = 'none': skipping feature importance.")
+  report_note("importance.method = 'none': skipping feature importance.")
 } else {
 
 # Run feature importance for the best-performing model (chosen in the Benchmark chunk).
@@ -4394,10 +4526,12 @@ if (target %in% colnames(meta_df)) {
   # over to estimate each Shapley value. Larger = less noisy estimates,
   # proportionally slower. Only used in the "shap" branch.
   shap_sample_size <- shap_sample_size_default   # feature combinations per Shapley value
-  # Which training rows to explain. SHAP costs rows x features x classes x
-  # sample_size, so an uncapped training set of a few hundred rows can
-  # dominate the whole run; shap_max_rows caps the rows explained. TabPFN gets
-  # the tighter cap below.
+  # Which training rows to explain. The cost grows with the number of rows
+  # explained: for the R learners each row means features x classes x
+  # sample_size made-up rows to predict, for TabPFN one prediction call of about
+  # 10 s (see below). An uncapped training set of a few hundred rows can
+  # dominate the whole run, so shap_max_rows caps the rows explained. TabPFN
+  # gets its own cap below.
   shap_row_ids <- seq_len(nrow(temp_tab))
   if (length(shap_row_ids) > shap_max_rows) {
     set.seed(seed)
@@ -4414,11 +4548,15 @@ if (target %in% colnames(meta_df)) {
     learner
   }
   
-  # TabPFN SHAP is extremely slow (hundreds of model predictions per sample).
-  # Switch to memory-saving inference, use fewer random feature combinations
-  # per Shapley value (tabpfn_shap_sample_size) and explain at most
-  # tabpfn_shap_max_rows training rows (both in config importance.*) so the
-  # real run time stays manageable. The clone keeps learners_best untouched;
+  # TabPFN SHAP is slow because every prediction call starts a fresh R process
+  # (the learner runs encapsulated, see prepare_method_learner()): about 10 s
+  # per call, almost all of it start-up, whatever the number of rows. With the
+  # repeated calls answered from one stored prediction (cache_reference_
+  # predictions() below), each explained sample costs one call, so the step
+  # takes roughly tabpfn_shap_max_rows x 10-12 s; the number of features,
+  # classes and tabpfn_shap_sample_size barely change that. Memory-saving
+  # inference stays on, and at most tabpfn_shap_max_rows training rows are
+  # explained (config importance.*). The clone keeps learners_best untouched;
   # the changed settings only take effect after the re-train on task_train.
   if (importance_method == "shap" && identical(method, "tabpfn")) {
     imodel <- imodel$clone(deep = TRUE)
@@ -4451,11 +4589,13 @@ if (target %in% colnames(meta_df)) {
   # newdata onto task_template to restore column names, types and factor levels,
   # wraps it in a task, re-applies the original column roles (e.g. "group"), and
   # returns a plain probability data frame.
-  temp_pred = Predictor$new(
-    model = imodel,
-    data = temp_tab,
-    y = temp_targ,
-    predict.function = function(model, newdata) {
+  # The function is wrapped by cache_reference_predictions()
+  # (R/tabflux_prediction_helpers.R): iml asks again, for every explained
+  # sample, for the predictions on temp_tab and on the sample itself, which it
+  # only uses for its printout; those come from one stored prediction of
+  # temp_tab. The values iml computes are unchanged; for TabPFN this removes
+  # two of the three ~10 s calls per sample.
+  predict_probabilities <- function(model, newdata) {
       newdata <- as.data.frame(newdata)[, feature_cols, drop = FALSE]
       # Copy the template row for every new sample so column types and factor
       # levels stay exactly as in training
@@ -4474,7 +4614,13 @@ if (target %in% colnames(meta_df)) {
         }
       }
       as.data.frame(model$predict(pred_task)$prob)
-    },
+  }
+  predict_with_cache <- cache_reference_predictions(predict_probabilities, temp_tab)
+  temp_pred = Predictor$new(
+    model = imodel,
+    data = temp_tab,
+    y = temp_targ,
+    predict.function = predict_with_cache,
     type = "prob"
   )
 
@@ -4544,6 +4690,14 @@ if (target %in% colnames(meta_df)) {
       )
       s$results %>% dplyr::mutate(sample_id = i)
     })
+    # What the step cost in model calls (see cache_reference_predictions()):
+    # one per explained sample plus one for the stored table, instead of three
+    # per sample.
+    shap_calls <- attr(predict_with_cache, "counter")
+    cat(sprintf(
+      "SHAP: %d samples explained with %d model prediction calls (%d repeated requests answered from one stored prediction).\n",
+      length(shap_row_ids), shap_calls$model_calls, shap_calls$reused_calls
+    ))
     
     # Aggregate raw per-sample Shapley values into a global importance score:
     # mean |phi| across all samples and all classes. Higher = feature has a

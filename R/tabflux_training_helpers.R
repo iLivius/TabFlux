@@ -300,8 +300,10 @@ build_training_graph <- function(method, base_learner, preprocessing_pipe, fast_
 #   depends = quote() - a parameter only exists for some values of another
 #                       (SVM gamma only for polynomial/radial kernels).
 #   tabpfn            - single-value ranges: TabPFN has no real
-#                       hyperparameters, so "tuning" it is one fit per fold,
-#                       kept in this code path for uniformity.
+#                       hyperparameters, so train_methods() fits the one
+#                       setting once on the training rows (a check that it
+#                       runs) instead of once per inner fold; it stays in this
+#                       code path for the fallback check, resume and the refit.
 #   ranger num.trees  - the Hyperband budget, 100 to 1000 trees. Hyperband
 #                       starts each bracket at the smallest budget, and forests
 #                       of a few dozen trees give fold scores that are mostly
@@ -336,6 +338,21 @@ tabpfn_search_params <- function(model_version = Sys.getenv("TABPFN_MODEL_VERSIO
       classif.tabpfn.softmax_temperature = p_dbl(lower = 0.9, upper = 0.9)
     )
   }
+}
+
+# Does a search space hold exactly one setting?
+# Input:  a paradox ParamSet (the joint search space train_methods() builds:
+#         preprocessing knobs + the learner's own ranges).
+# Output: TRUE when every parameter can take a single value: a number range
+#         whose lower and upper bound are equal, or a factor with one level
+#         (paradox counts these as nlevels = 1; a real number range counts as
+#         infinitely many). An empty space also counts: there is nothing to
+#         choose. TabPFN's space from tabpfn_search_params() is like that unless
+#         the preprocessing adds ranges of its own.
+# Used by train_methods() to score TabPFN's fixed setting once instead of on
+# every inner fold (see the comment there).
+search_space_has_one_setting <- function(search_space) {
+  all(search_space$nlevels == 1)
 }
 
 # The MLP search space: one architecture family (constant-width stacks, one
@@ -811,6 +828,40 @@ train_methods <- function(methods,
     )
     final_learner <- as_learner(learner_pipe)
 
+    learner_params <- get_learner_search_params(
+      method = method,
+      fast_tuning = fast_tuning_enabled,
+      num_feat = num_feat,
+      num_obs = num_obs,
+      min_count = min_count
+    )
+
+    # One joint search space: preprocessing knobs from the notebook (filter
+    # fractions, SMOTE K) + this learner's own ranges, so e.g. the best
+    # filter fraction is chosen per learner rather than once for all.
+    search_space <- do.call(ps, c(preproc_params, learner_params))
+
+    print(search_space)
+
+    # TabPFN has no real hyperparameters: tabpfn_search_params() gives one
+    # fixed setting, so the inner folds have nothing to choose between.
+    # Scoring that one setting on every inner fold still cost a TabPFN fit and
+    # prediction per fold, about 20 s each in a fresh process: 26 of the 97
+    # minutes of the MetaFlux demo, for a score nothing reads. The setting is
+    # now scored ONCE, trained and predicted on the training rows themselves
+    # (resampling "insample"). That single fit keeps the one job this step
+    # still has for TabPFN: if the Python side fails, the encapsulation scores
+    # the dummy fallback model instead, and the n_err check below stops the run
+    # rather than ship that dummy under TabPFN's name. The in-sample score is
+    # never used or reported. When the preprocessing adds ranges of its own
+    # (preproc_params), there are settings to compare and the inner folds are
+    # used as for every other learner.
+    single_setting <- method == "tabpfn" && search_space_has_one_setting(search_space)
+    if (single_setting) {
+      tuning_resampling <- mlr3::rsmp("insample")
+      cat(" ", method, ": one fixed setting, nothing to tune; fitted once on the training rows to check that it runs.\n", sep = "")
+    }
+
     # A class that sits in few groups can land entirely inside one inner fold,
     # leaving the other folds' TRAINING parts without it. ranger, kknn, svm
     # and xgboost train anyway and never predict that class; glmnet
@@ -829,24 +880,9 @@ train_methods <- function(methods,
       }, logical(1)))
     }, error = function(e) 0L)
     if (isTRUE(inner_missing > 0)) {
-      warning(sprintf("%s: %d of %d inner folds train without at least one class, so settings are ranked on folds that cannot predict it. Lower evaluation.inner_folds, or group by something the classes are spread over.",
+      report_warning(sprintf("%s: %d of %d inner folds train without at least one class, so settings are ranked on folds that cannot predict it. Lower evaluation.inner_folds, or group by something the classes are spread over.",
                       method, inner_missing, tuning_resampling$iters), call. = FALSE)
     }
-
-    learner_params <- get_learner_search_params(
-      method = method,
-      fast_tuning = fast_tuning_enabled,
-      num_feat = num_feat,
-      num_obs = num_obs,
-      min_count = min_count
-    )
-
-    # One joint search space: preprocessing knobs from the notebook (filter
-    # fractions, SMOTE K) + this learner's own ranges, so e.g. the best
-    # filter fraction is chosen per learner rather than once for all.
-    search_space <- do.call(ps, c(preproc_params, learner_params))
-
-    print(search_space)
 
     # ── Parallel plan per method ─────────────────────────────────────────
     # TabPFN must run in one R process: its Python/GPU session cannot be
@@ -935,7 +971,7 @@ train_methods <- function(methods,
         msg <- sprintf("%s: %d of %d tuning evaluations failed and were scored by the fallback (majority-class) learner.",
                        method, n_err, nrow(instance$archive$data))
         if (method == "tabpfn") stop(msg, " TabPFN is the point of this run; fix the Python side rather than reporting a dummy.")
-        warning(msg, call. = FALSE)
+        report_warning(msg, call. = FALSE)
       }
       saveRDS(instance, instance_file)
     }
@@ -964,7 +1000,13 @@ train_methods <- function(methods,
     front <- as.data.frame(instance$archive$best())
     if (nrow(front) > 0) {
       best <- which.max(front$classif.bacc)
-      if (selection_rule == "one_se") {
+      if (single_setting) {
+        # One setting (see the single_setting block above): nothing to choose,
+        # and its score is in-sample, so it is not printed as if it meant
+        # something.
+        chosen <- 1L
+        cat(" One fixed setting: refitting it on all training rows.\n")
+      } else if (selection_rule == "one_se") {
         # The SE must be PAIRED. Taking the between-fold SE of the best
         # setting alone measures how much the FOLDS differ, which on grouped
         # data is far more than the settings differ: nearly every row would

@@ -37,7 +37,7 @@ through `methods.pick`.
 | learner | tuner, default / `fast_tuning: true` |
 |---|---|
 | `glmnet`, `kknn`, `svm` | grid search, resolution 5 / successive halving on row subsamples |
-| `tabpfn` | grid search over single-value ranges, so one setting per model generation, see below |
+| `tabpfn` | one setting per model generation, fitted once as a check, see below |
 | `ranger` | Hyperband with 3 repetitions / 1 repetition |
 | `xgboost`, `mlp` | random search, 80 settings / 40 settings |
 
@@ -63,7 +63,11 @@ each fit early-stops on log-loss over a 20 % validation slice of whole groups, a
 final model is refit on every row for the mean of the inner folds' stopping epochs.
 
 **TabPFN** has nothing to search: every range holds a single value, so the grid collapses
-to one setting and tuning is one fit per inner fold. Which setting depends on the model
+to one setting. That setting is fitted once on the training rows, only to check that
+TabPFN runs (a failure stops the run, see below), instead of once per inner fold, which
+cost about 20 seconds per fold for a score nothing used. If the preprocessing adds
+ranges of its own, there are settings to compare and the inner folds are used as for
+every other learner. Which setting depends on the model
 generation (`runtime.tabpfn.model_version`): four estimators and a softmax temperature of
 0.9 for v2.x; for 3.x, eight estimators (the count stored in the 3.5 checkpoint) with the
 temperature left unset, so the library reads it from the checkpoint (1.0 for 3.5).

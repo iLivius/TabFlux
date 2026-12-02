@@ -5,6 +5,7 @@
 # mean row is the plain average over sites, that a site missing at one rank
 # gives NA rather than a shifted value, that the figure's subtitle follows the
 # nested flag, and that the wrapper creates a missing output.dir.
+source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_summary_helpers.R"))
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
 

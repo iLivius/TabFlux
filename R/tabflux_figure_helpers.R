@@ -64,7 +64,7 @@ save_report_figure <- function(plot, name, save_dir, width = 10, height = 6.5, d
     if (!inherits(ok, "try-error")) written <- c(written, paste0(stem, ".svg"))
   }
 
-  if (!length(written)) message("Could not export the figure '", name, "'; the report copy is unaffected.")
+  if (!length(written)) report_note("Could not export the figure '", name, "'; the report copy is unaffected.")
   invisible(written)
 }
 
@@ -221,7 +221,7 @@ shap_class_summary <- function(shap_long) {
 #         show_and_save_figure().
 plot_shap_by_class <- function(summary, method_label, top_n = NULL, positive_class = NULL) {
   if (is.null(summary) || nrow(summary) == 0) {
-    message("plot_shap_by_class(): no SHAP values to draw.")
+    report_note("plot_shap_by_class(): no SHAP values to draw.")
     return(NULL)
   }
 

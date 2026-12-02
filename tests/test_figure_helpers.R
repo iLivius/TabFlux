@@ -9,6 +9,7 @@
 # changes), that the two means equal hand computations, and that
 # plot_shap_by_class() draws one panel per class with at most top_n bars, or
 # one panel for the positive class of a binary target.
+source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_figure_helpers.R"))
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
 

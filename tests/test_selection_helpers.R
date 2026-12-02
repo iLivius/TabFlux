@@ -17,6 +17,7 @@ suppressMessages({
   library(mlr3fselect); library(mlr3filters); library(paradox); library(data.table); library(future)
 })
 lgr::get_logger("mlr3")$set_threshold("off"); lgr::get_logger("bbotk")$set_threshold("off")
+source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_selection_helpers.R"))
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
 
