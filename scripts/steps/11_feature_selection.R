@@ -3,7 +3,8 @@
 # =============================================================================
 # Report section "Feature Selection". This code was the chunk "feature
 # selection" of the former notebook analysis/tabflux.qmd; it is copied below
-# unchanged.
+# unchanged, apart from one message, reworded so it no longer speaks of the
+# notebook or of rendering.
 #
 # What it is for
 #   Optional (preprocessing.selecting): shrinks the taxa of the final models to a
@@ -77,7 +78,7 @@
 #         task_train is what the final tuning then works on.
 if (selecting) {
   if (!exists("task_train_base")) {
-    stop("Feature selection requires saved base tasks. Rerun the task-definition chunk first.")
+    stop("Feature selection requires saved base tasks. Run step 09 (Define Task) first.")
   }
 
   # Always restart from the frozen copies, so rerunning this chunk does not

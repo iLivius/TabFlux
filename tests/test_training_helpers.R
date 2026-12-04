@@ -147,18 +147,18 @@ cat("PASS: a real range (number, integer or yes/no) makes it more than one setti
 
 # ── one random stream per learner ────────────────────────────────────────────
 # Every learner tunes and refits from its own seed (learner_seed()), derived
-# from the step's seed and the learner's NAME. Checked here: the seeds are
-# distinct and fixed, every learner the notebook offers has one, the generator
+# from the stage's seed and the learner's NAME. Checked here: the seeds are
+# distinct and fixed, every learner TabFlux offers has one, the generator
 # kind is pinned, and - the point of it all - a learner's tuning and refit come
 # out identical whether or not another learner was tuned before it in the same
-# step, and whether its tuning ran in this call or was read back from disk.
+# stage, and whether its tuning ran in this call or was read back from disk.
 all_seeds <- unlist(lapply(names(learner_seed_numbers), function(m)
   c(learner_seed(242L, m, "tune"), learner_seed(242L, m, "refit"))))
 stopifnot(!anyDuplicated(all_seeds), all(all_seeds > 242L), all(all_seeds - 242L < 100L))
-cat("PASS: every learner gets two distinct seeds, all within 100 of the step seed\n")
+cat("PASS: every learner gets two distinct seeds, all within 100 of the stage seed\n")
 stopifnot(identical(learner_seed(242L, "ranger", "tune"), 282L),
           identical(learner_seed(242L, "ranger", "refit"), 283L))
-cat("PASS: a learner's seed is fixed by its name (ranger: step + 40, refit step + 41)\n")
+cat("PASS: a learner's seed is fixed by its name (ranger: stage + 40, refit stage + 41)\n")
 # The list of offered learners (all_methods) is defined in step 02 of the run
 # (scripts/steps/02_methods_and_libraries.R; it was the notebook's "sourcing
 # pkgs" chunk). Read it from there.

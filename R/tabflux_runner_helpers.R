@@ -24,8 +24,9 @@
 # chunk's (with the same package, evaluate; the few settings that differ are
 # listed in run_step() and do not change what the report shows), saves it in
 # the run folder, and writes it back into the report in the markup Quarto
-# writes for a chunk. The report stays identical and the computing code stays
-# untouched.
+# writes for a chunk. Each step's output then looks in the report as a chunk's
+# output did, and the computing code stays as it was, apart from a few messages
+# and one comment (each step header says which).
 #
 # The pieces, in the order a run uses them
 # ----------------------------------------

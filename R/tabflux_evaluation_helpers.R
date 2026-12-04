@@ -203,7 +203,7 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
 
     # The fold's seed, from its index. Selection and tuning draw random
     # numbers (RFE splits, random forests, Hyperband settings), and none of
-    # them may depend on what earlier folds drew. fold_seed is the step seed
+    # them may depend on what earlier folds drew. fold_seed is the stage seed
     # of this fold's learners: each learner restarts the generator from its
     # own seed derived from it, before its tuning and before its refit
     # (learner_seed(), R/tabflux_training_helpers.R), so a learner's fold
@@ -375,10 +375,10 @@ call_by_name <- function(fun, args) {
 moved_fold_message <- function(fold_index, saved_what, fold_dir) {
   sprintf(paste(
     "Outer fold %d: the %s saved in %s were made for other samples than this fold uses now.",
-    "This happens when the run folder was written by TabFlux 1.6.0 or earlier, or rendered",
+    "This happens when the run folder was written by TabFlux 1.6.0 or earlier, or",
     "before a change that moves samples between the folds (execution.seed, evaluation.outer,",
     "evaluation.outer_folds, evaluation.test_split, dataset.group, or samples added or removed).",
-    "Render into a new run folder: change dataset.version and render again."
+    "Use a new run folder: change dataset.version and run again."
   ), fold_index, saved_what, fold_dir)
 }
 

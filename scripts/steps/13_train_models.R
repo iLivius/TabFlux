@@ -2,7 +2,8 @@
 # Step 13 of 19: Train models
 # =============================================================================
 # Report section "Train models". This code was the chunk "classification" of
-# the former notebook analysis/tabflux.qmd; it is copied below unchanged.
+# the former notebook analysis/tabflux.qmd; it is copied below unchanged, apart
+# from one comment, which now says "stage seed" instead of "step seed".
 #
 # What it is for
 #   Tunes and fits the final model of every picked method on all training samples.
@@ -189,6 +190,6 @@ learners_best <- train_methods(
   num_feat = num_feat,
   num_obs = num_obs,
   assign_env = .GlobalEnv,
-  seed = seed + 200L                   # step seed of the final models; each learner derives its own from it
+  seed = seed + 200L                   # stage seed of the final models; each learner derives its own from it
 )
 # ---- End of step code ----

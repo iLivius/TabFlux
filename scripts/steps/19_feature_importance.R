@@ -2,7 +2,8 @@
 # Step 19 of 19: Feature Importance
 # =============================================================================
 # Report section "Feature Importance". This code was the chunk "importance" of
-# the former notebook analysis/tabflux.qmd; it is copied below unchanged.
+# the former notebook analysis/tabflux.qmd; it is copied below unchanged, apart
+# from one warning, reworded so it no longer speaks of renders.
 #
 # What it is for
 #   Finds the taxa the best model relies on to tell the classes apart (on its
@@ -445,7 +446,7 @@ if (target %in% colnames(meta_df)) {
       }
       if (n_flat_samples > 0) {
         report_warning(sprintf(
-          "SHAP (%s): %d of the %d explained samples got 0 for every taxon: the model gave the same answer however their taxa were changed. Prediction calls that failed and were answered by the stand-in model (which ignores the taxa) do this; so does a model that is certain about those samples. None of this render's SHAP values were saved, so the next render computes them all again.",
+          "SHAP (%s): %d of the %d explained samples got 0 for every taxon: the model gave the same answer however their taxa were changed. Prediction calls that failed and were answered by the stand-in model (which ignores the taxa) do this; so does a model that is certain about those samples. None of this run's SHAP values were saved, so the next run computes them all again.",
           methods[[method]], n_flat_samples, length(shap_row_ids)
         ))
       } else {

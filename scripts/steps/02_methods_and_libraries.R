@@ -2,7 +2,9 @@
 # Step 02 of 19: Methods and Libraries
 # =============================================================================
 # Report section "Methods and Libraries". This code was the chunk "sourcing pkgs"
-# of the former notebook analysis/tabflux.qmd; it is copied below unchanged.
+# of the former notebook analysis/tabflux.qmd; it is copied below unchanged,
+# apart from two messages, reworded so they no longer speak of the notebook or
+# of rendering.
 #
 # What it is for
 #   Gets the R session ready for modelling: reads the config, keeps the classifiers
@@ -404,7 +406,7 @@ if (needs_tabpfn) {
       stop(sprintf(
         paste(
           "reticulate is already initialized to '%s' instead of '%s'.",
-          "Restart the R session and rerun the notebook from the first setup chunk."
+          "Restart R and run the steps again from step 01."
         ),
         current_python,
         requested_python
@@ -421,7 +423,7 @@ if (needs_tabpfn) {
     stop(sprintf(
       paste(
         "reticulate bound to '%s' instead of '%s'.",
-        "Restart the R session and rerun the notebook from the first setup chunk."
+        "Restart R and run the steps again from step 01."
       ),
       bound_python,
       requested_python

@@ -2,7 +2,9 @@
 # Step 08 of 19: Normalize Abundances
 # =============================================================================
 # Report section "Normalize Abundances". This code was the chunk "normalize" of
-# the former notebook analysis/tabflux.qmd; it is copied below unchanged.
+# the former notebook analysis/tabflux.qmd; it is copied below unchanged, apart
+# from one message, reworded so it no longer speaks of the notebook or of
+# rendering.
 #
 # What it is for
 #   Corrects the counts in `tab` for sequencing depth before step 09 builds the
@@ -94,7 +96,7 @@ empty_samples <- find_empty_samples(tab[, norm_feat_cols, drop = FALSE])
 if (length(empty_samples)) {
   stop("Sample(s) with zero reads reached the normalization step: ",
        paste(empty_samples, collapse = ", "),
-       ". Rerun the notebook from the pre-process chunk onward.")
+       ". Start again from step 03.")
 }
 
 # Keep the raw counts: the importance chunk's SHAP export reports the raw

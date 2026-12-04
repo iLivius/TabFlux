@@ -1,19 +1,28 @@
 ---
-# Title, subtitle and author are placeholders: the "report title" chunk after
-# Set Parameters replaces them with values from config.yaml (output.report_title,
-# output.report_author, dataset.id/version/target and the taxonomic level), so a
-# report is named after what it actually models, whatever the data.
+# Only the title is a placeholder: the "report title" chunk after Set Parameters
+# replaces it with the title block (title, subtitle, author) that step 04 built
+# during the run from config.yaml (output.report_title, output.report_author,
+# dataset.id/version/target and the taxonomic level) and saved in the run folder,
+# so a report is named after what it actually models, whatever the data. A report
+# rebuilt later keeps that title, even if config.yaml has changed since.
 title: "TabFlux report"
-date: today   # resolved by Quarto at render time, so every report carries its own run date
+# The day Quarto renders the report: normally the day its run finished; a
+# report rebuilt later from its run folder shows the day it was rebuilt.
+date: today
 format:
   html:
     embed-resources: true
+    # Figures are drawn during the run, at tabflux_figure_size in
+    # R/tabflux_runner_helpers.R. These three lines must match it (fig-dpi = half
+    # its dpi; tests/test_runner_helpers.R checks): changed here alone, they
+    # resize nothing.
     fig-width: 10
     fig-height: 7
     fig-dpi: 150
     out-width: "100%"
-# Open as plain text in VS Code, Positron and RStudio: each cell then has its
-# Run Cell controls. The visual editor also rewrites this commented header.
+# Open as plain text: the visual editor rewrites this commented header. The
+# chunks only show a finished run's saved output; to run the analysis step by
+# step, use the files in scripts/steps/.
 editor: source
 always_allow_html: yes
 editor_options: 
@@ -23,11 +32,11 @@ editor_options:
 ```{r reader setup, include = FALSE}
 # This report only SHOWS a finished run; it computes nothing. The computing
 # happens before the render: scripts/tabflux_run_level.R runs the step files in
-# scripts/steps/ one after another (one step per section below) and saves what
-# each step printed and drew in <run folder>/report_parts/<step>/. Each chunk
-# below prints one step's saved output with show_step_output()
-# (R/tabflux_runner_helpers.R), in the layout Quarto itself gives a chunk's
-# output, so the report looks exactly as when the notebook computed it.
+# scripts/steps/ one after another and saves what each step printed and drew in
+# <run folder>/report_parts/<step>/. Each chunk below prints one step's saved
+# output with show_step_output() (R/tabflux_runner_helpers.R), in the layout
+# Quarto itself gives a chunk's output; tests/test_runner_fidelity.R checks on
+# toy code that this gives the same HTML as when Quarto ran the code itself.
 #
 # Which run: the folder named in the TABFLUX_RUN_DIR environment variable.
 # scripts/run_multi_tax_levels.R sets it for each taxonomic level. To rebuild a
@@ -52,20 +61,22 @@ if (!nzchar(run_dir)) {
        "in the shell before quarto render.", call. = FALSE)
 }
 # A folder without report_parts/ (a mistyped path, a relative path meant from
-# another folder, or a run that stopped before step 03) would give a report
-# saying "not run yet" for every step, and Quarto would still report success.
+# another folder, a run that stopped before step 03, or a run folder made by
+# TabFlux 1.6.0 or earlier) would give a report saying "not run yet" for every
+# step, and Quarto would still report success.
 # Stop instead, naming the folder and the folder a relative path is read from
 # (getwd(), i.e. analysis/).
 if (!dir.exists(file.path(run_dir, "report_parts"))) {
   stop("No report_parts/ folder in '", run_dir, "' (a relative path is read ",
        "from ", getwd(), "). TABFLUX_RUN_DIR must name the run folder of a ",
-       "finished run: give its full path.", call. = FALSE)
+       "finished run: give its full path. A run folder made by TabFlux 1.6.0 ",
+       "or earlier has no report_parts/ and cannot be shown.", call. = FALSE)
 }
 ```
 
 #### Project Setup
 
-Locates the repository root and stores it as `WORKDIR`: config.yaml, `R/` and `input/` live there, the notebook one level down in `analysis/`. Works under `quarto render`, in an IDE, and under `scripts/run_multi_tax_levels.R`. Every later chunk builds its paths from `WORKDIR`. No data is read here.
+Locates the repository root and stores it as `WORKDIR`: config.yaml, `R/` and `input/` live there, the report template (`tabflux.qmd`) one level down in `analysis/`. Works under `scripts/tabflux_run_level.R`, which `scripts/run_multi_tax_levels.R` starts for each level, and when `scripts/steps/01_project_setup.R` is run by hand in an editor such as RStudio, Positron or VS Code. Only the next two sections use `WORKDIR` directly: they build from it the paths to the config, the helpers, the input files and the output folder. No data is read here.
 
 ```{r setting wd, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
@@ -77,7 +88,7 @@ show_step_output(run_dir, "01_project_setup")
 
 Reads config.yaml, loads the R packages and the helpers in `R/`, and binds the Python runtime when TabPFN is picked.
 
-TabPFN is a transformer pre-trained on synthetic tables. Its weights are not updated on your data: the training samples are passed as context at prediction time, and each prediction averages several forward passes (eight for TabPFN-3.5). It exists only as a Python package, so R must be pointed at its environment before any Python call, and the weights download on first use. The checks below fail early, with a readable message, when that setup is wrong.
+TabPFN is a transformer pre-trained on synthetic tables. Its weights are not updated on your data: the training samples are passed as context at prediction time, and each prediction averages several forward passes (eight for TabPFN-3.5). It exists only as a Python package, so R must be pointed at its environment before any Python call, and the weights download on first use. The checks of this section stop the run early, with a readable message in the terminal, when that setup is wrong.
 
 No data is read here.
 
@@ -89,7 +100,7 @@ show_step_output(run_dir, "02_methods_and_libraries")
 
 #### Set Parameters
 
-Turns every config value into a validated R variable. Validation happens here on purpose: a typo should stop the run now, not after hours of tuning. This chunk also builds the run-folder name (date, id, version, target, taxonomic level) and the report title, so runs never overwrite each other and an interrupted one can be resumed.
+Turns every config value into a validated R variable. Validation happens here on purpose: a typo should stop the run now, not after hours of tuning. This section also builds the run-folder name (date, id, version, target, taxonomic level) and the report title, so runs never overwrite each other and an interrupted one can be resumed.
 
 ```{r settings, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
@@ -115,7 +126,7 @@ show_step_output(run_dir, "05_import_data")
 
 #### Preprocess Data
 
-Builds the working table `tab`: drops samples with no reads at this rank and classes below `min_samples_per_class`, optionally keeps a fraction of samples and features for quick runs, and shuffles the sample order. Fixes, once, the metric set (binary or multi-class) and the positive class. The printed diagnostics say which steps changed anything.
+Builds the working table `tab`: drops samples with no reads at this rank and classes below `min_samples_per_class`, optionally keeps a fraction of samples and features for quick runs, and shuffles the sample order. Fixes, once, the metric set (binary or multi-class) and the positive class. The printed diagnostics say which of these operations changed anything.
 
 ```{r pre-process, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
@@ -155,7 +166,7 @@ show_step_output(run_dir, "09_define_task")
 
 #### Prepare Modeling Inputs
 
-Defines the preprocessing in front of every learner: drop constant and redundant taxa, scale, and oversample the minority class when the imbalance rule asks for it. Packaged as an mlr3 graph and attached to each learner, so every step is refitted inside each fold instead of once on all the data.
+Defines the preprocessing in front of every learner: drop constant and redundant taxa, scale, and oversample the minority class when the imbalance rule asks for it. Packaged as an mlr3 graph and attached to each learner, so every preprocessing step is refitted inside each fold instead of once on all the data.
 
 ```{r preprocess, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
@@ -173,7 +184,7 @@ Optional (`preprocessing.selecting`). A random forest is refit on shrinking subs
 show_step_output(run_dir, "11_feature_selection")
 ```
 
-#### Visualize Model Results
+#### Inspect Selected Taxa
 
 Runs only when feature selection was on: the PCA and t-SNE of the Inspect Data section, repeated on the selected taxa alone. A visual check of whether the reduced set separates the classes better than the full table did. Nothing here feeds the models.
 
@@ -189,7 +200,7 @@ Each picked method gets a graph — the preprocessing above, then the learner �
 
 The tuner depends on the learner: grid search for glmnet, kknn and SVM, Hyperband for the random forest, random search for XGBoost and the MLP, one fixed setting for TabPFN. `fast_tuning` switches glmnet, kknn and SVM to successive halving, runs one Hyperband round instead of three and halves the random searches; the Define Task section turns it off below 25 features or 500 samples. Under a grouping column, inner resampling is leave-one-group-out up to max(inner_folds, 10) groups and k-fold over the groups above that; without one, it is k-fold or repeated k-fold.
 
-Tuned learners are saved as `<method>_tuned_learner.rds` and reused on a re-render. Details in `R/tabflux_training_helpers.R`.
+Tuned learners are saved as `<method>_tuned_learner.rds` and reused by a rerun into the same run folder. Details in `R/tabflux_training_helpers.R`.
 
 **Reading the printouts below:** the scores in this section are each learner's *internal* search results — its own settings on its own tuning folds. They are not comparable between learners (one learner's search maximum against another's single fixed setting), and the printed values are inflated the way any best-of-many is. The fair model-to-model comparison is the Benchmark section, where all learners face the same folds.
 

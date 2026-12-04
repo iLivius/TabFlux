@@ -120,8 +120,9 @@ find_project_root <- function() {
   }
 
   stop(
-    "Could not resolve the project root. Run this script from the repository root ",
-    "or pass absolute paths for the config and notebook."
+    "Could not find the project root (a folder holding config.yaml, R/, input/ ",
+    "and analysis/). Run this script from the repository root, or by its path ",
+    "inside the repository."
   )
 }
 
@@ -323,11 +324,11 @@ if ("tabpfn" %in% unlist(tabflux_config$methods$pick)) {
     if (!grepl(env_lib, ld_now, fixed = TRUE)) {
       Sys.setenv(LD_LIBRARY_PATH = paste(c(if (nzchar(ld_now)) ld_now, env_lib), collapse = .Platform$path.sep))
     }
-    message("TabPFN environment libraries appended to LD_LIBRARY_PATH for the renders: ", env_lib)
+    message("TabPFN environment libraries appended to LD_LIBRARY_PATH for the step runner: ", env_lib)
   } else if (!nzchar(python_given)) {
     # Conda route, but no environment where env_name points: say so now;
     # step 02 stops with the exact problem if the TabPFN import then fails.
-    message("TabPFN Conda environment not found (", env_dir, "); the notebook will report the exact problem if the import fails.")
+    message("TabPFN Conda environment not found (", env_dir, "); step 02 will report the exact problem if the import fails.")
   }
 }
 
@@ -382,11 +383,9 @@ output_dir <- normalizePath(output_dir, winslash = "/", mustWork = TRUE)
 combined_dir <- file.path(output_dir, paste(run_date, ds, ver, "multi_tax_results", sep = "_"))
 dir.create(combined_dir, recursive = TRUE, showWarnings = FALSE)
 
-# Print a short summary before the runs start. "Notebook" is the report
-# template (argument 2), which only shows the results; the computing is done
-# by the step files in scripts/steps/.
+# Print a short summary before the runs start.
 message("Wrapper config: ", config_path)
-message("Notebook: ", qmd_path)
+message("Report template: ", qmd_path)
 message("Taxonomic levels: ", paste(vapply(tax_levels, format_tax_level_label, character(1)), collapse = ", "))
 
 # Two collectors, one slot per level, filled inside the loop:
@@ -582,9 +581,7 @@ for (i in seq_along(tax_levels)) {
     stop(
       sprintf("Child run failed for taxonomic level '%s': the step runner stopped with status %s.\n",
               tax_level_i_label, status$run),
-      "Its last lines above say why. When a step failed after step 03 had set up the run folder, ",
-      sprintf("that step's output, error included, is also in report_parts/<step>/output.txt inside %s.",
-              child_save_dir)
+      "Its last lines above say why and, when the failed step's output was saved, where."
     )
   }
   if (!identical(status$render, 0L)) {

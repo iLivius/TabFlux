@@ -1,15 +1,14 @@
 # =============================================================================
-# Step 12 of 19: Visualize Model Results
+# Step 12 of 19: Inspect Selected Taxa
 # =============================================================================
-# Report section "Visualize Model Results". This code was the chunk "final look"
+# Report section "Inspect Selected Taxa". This code was the chunk "final look"
 # of the former notebook analysis/tabflux.qmd; it is copied below unchanged.
 #
 # What it is for
 #   A visual check after feature selection, run only when selection was on: the
 #   PCA and t-SNE of step 07 Inspect Data, repeated on the selected taxa alone,
 #   to see whether the reduced set separates the classes better than the full
-#   table did. Despite the report heading it shows no model results, and
-#   nothing here feeds the models.
+#   table did. It shows no model results, and nothing here feeds the models.
 #
 # Takes in
 #   - task_train (made by step 09 Define Task, reduced to the selected taxa by

@@ -2,7 +2,8 @@
 # Step 03 of 19: Set Parameters
 # =============================================================================
 # Report section "Set Parameters". This code was the chunk "settings" of the
-# former notebook analysis/tabflux.qmd; it is copied below unchanged.
+# former notebook analysis/tabflux.qmd; it is copied below unchanged, apart from
+# two messages, reworded so they no longer speak of the notebook or of rendering.
 #
 # What it is for
 #   Turns the config into plain R variables for the later steps: which samples and
@@ -154,7 +155,7 @@ enable_progress_handlers <- function() {
     invisible(TRUE)
   }, error = function(e) {
     message(
-      "Skipping global progressr handlers in this render context: ",
+      "Skipping global progressr handlers in this run: ",
       conditionMessage(e)
     )
     tryCatch({
@@ -489,7 +490,8 @@ tax_levels <- normalize_tax_levels_input(tabflux_config$dataset$tax_level)
 if (length(tax_levels) > 1) {
   stop(
     "Multiple taxonomic levels detected in 'dataset.tax_level'. ",
-    "Run 'Rscript scripts/run_multi_tax_levels.R' instead of rendering this notebook directly."
+    "Run 'Rscript scripts/run_multi_tax_levels.R', which runs the levels one at a time, ",
+    "or keep a single level in the config."
   )
 }
 # Three spellings of the same setting. The display label ("ASV", "SGB" or the

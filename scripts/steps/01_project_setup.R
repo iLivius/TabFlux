@@ -2,7 +2,8 @@
 # Step 01 of 19: Project Setup
 # =============================================================================
 # Report section "Project Setup". This code was the chunk "setting wd" of the
-# former notebook analysis/tabflux.qmd; it is copied below unchanged.
+# former notebook analysis/tabflux.qmd; it is copied below unchanged, apart from
+# one message, reworded so it no longer speaks of the notebook or of rendering.
 #
 # What it is for
 #   Finds the project folder: the one that holds config.yaml, the helper functions
@@ -143,7 +144,7 @@ resolve_project_root <- function() {
     }
   }
 
-  stop("Could not resolve the project root. Set TABFLUX_WORKDIR before rendering.")
+  stop("Could not resolve the project root. Set TABFLUX_WORKDIR before running the steps.")
 }
 
 # setwd() only holds for this chunk under knitr, which restores the directory

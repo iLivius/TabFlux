@@ -731,9 +731,9 @@ get_terminator_for_method <- function(method, term_min, fast_tuning = TRUE) {
 # Tuning and fitting draw random numbers: the inner folds, the settings a
 # tuner tries, the trees of a forest, the synthetic samples of SMOTE, the 20 %
 # of rows mlp and xgboost hold back to decide when to stop.
-# Each step that tunes several learners (every outer fold, and the final
+# Each stage that tunes several learners (every outer fold, and the final
 # models) starts from one seed of its own. Up to TabFlux 1.6.0 all learners of
-# a step then drew from that one stream in turn, so a learner's results
+# a stage then drew from that one stream in turn, so a learner's results
 # depended on what the learners before it had drawn: when TabPFN stopped
 # being tuned (it now fits its single setting once), the random forest's
 # results changed, on the same data and settings. A re-render that skipped
@@ -744,14 +744,14 @@ get_terminator_for_method <- function(method, term_min, fast_tuning = TRUE) {
 #   "tune"  - building the inner folds, the settings tried, the fits scored;
 #   "refit" - the final fit of the chosen setting on all training rows. Its
 #             own seed means the refit is the same model whether the tuning
-#             ran in this render or was read back from disk.
-# learner seed = step seed + 10 x the learner's number below (+ 1 for the
+#             ran in this run or was read back from disk.
+# learner seed = stage seed + 10 x the learner's number below (+ 1 for the
 # refit). The number belongs to the learner's NAME, not to its place in
 # methods.pick, so adding, removing or reordering learners leaves the others'
 # results unchanged. Never renumber a learner (that changes its results); a new
-# learner gets the next free number. The step seeds are seed + 200 for the
+# learner gets the next free number. The stage seeds are seed + 200 for the
 # final models and seed + 1000 x i for outer fold i, so the learner seeds of
-# one step (step + 10 ... step + 81) never reach another step's.
+# one stage (stage + 10 ... stage + 81) never reach another stage's.
 learner_seed_numbers <- c(
   glmnet  = 1L,
   kknn    = 2L,
@@ -766,8 +766,8 @@ learner_seed_numbers <- c(
   featureless = 8L
 )
 
-# The seed of one learner's tuning or refit within a step.
-# Input:  step_seed – the step's seed (seed + 200, or seed + 1000 x fold);
+# The seed of one learner's tuning or refit within a stage.
+# Input:  step_seed – the stage's seed (seed + 200, or seed + 1000 x fold);
 #         method    – the learner's short name ("ranger");
 #         purpose   – "tune" or "refit".
 # Output: one integer seed.
@@ -845,7 +845,7 @@ train_methods <- function(methods,
                           inner_resampling = NULL,
                           prior_correction = FALSE,
                           seed = NULL) {
-  # seed: the step's seed - seed + 200 for the final models (Train models
+  # seed: the stage's seed - seed + 200 for the final models (Train models
   # chunk), seed + 1000 x i for outer fold i (run_outer_evaluation()). Each
   # method's tuning and refit restart the generator from a seed derived from
   # it and the method's name (learner_seed()). NULL = no restart: the methods
