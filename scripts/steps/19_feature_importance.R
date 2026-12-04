@@ -1,0 +1,562 @@
+# =============================================================================
+# Step 19 of 19: Feature Importance
+# =============================================================================
+# Report section "Feature Importance". This code was the chunk "importance" of
+# the former notebook analysis/tabflux.qmd; it is copied below unchanged.
+#
+# What it is for
+#   Finds the taxa the best model relies on to tell the classes apart (on its
+#   training samples). importance.method picks how: "perm" (shuffle one taxon,
+#   see how much the classification error rises), "shap" (Shapley values, phi:
+#   per sample, how far each taxon moved each class's probability from the
+#   average prediction, so also its direction) or "none" (skip; set for levels
+#   missing from a non-empty importance.levels by scripts/run_multi_tax_levels.R).
+#
+# Takes in
+#   - best_model_id (made by step 14 Benchmark): the learner with the best
+#     cross-validated balanced accuracy. Its model: learners_best[[best_model_id]]
+#     (step 14), else the <method>_tuned_learner object (step 13 Train models),
+#     else the file <method>_tuned_learner.rds (written by step 13).
+#   - task_train (made by step 09 Define Task; cut to the selected taxa by step
+#     11 Feature Selection when preprocessing.selecting is on): the mlr3 task
+#     (the samples x taxa table plus which column is the target): training
+#     table, labels, row ids, column roles.
+#   - tab (the sample table made by step 06 Preprocess Data, normalised by step
+#     08 Normalize Abundances), tab_counts, library_sizes, norm_feat_cols (made
+#     by step 08), row_ids, sample_lookup (made by step 09): normalised values,
+#     raw counts, read totals, taxon columns and sample names for the
+#     per-sample SHAP table.
+#   - feature_name_map (made by step 05 Import Data): taxon names for the axes;
+#     meta_df (step 05) and target (step 03) only for a guard check.
+#   - dataset_attr (made by step 06 Preprocess Data); positive_class (from the
+#     config in step 03, or the minority class picked in step 06); methods (made
+#     by step 02 Methods and Libraries): learner names for the titles.
+#   - settings from step 03 Set Parameters: importance_method, shap_max_rows,
+#     shap_sample_size_default, tabpfn_shap_max_rows, tabpfn_shap_sample_size,
+#     learner_fallback, num_threads, seed, save_dir, metrics_dir.
+#   - files: <method>_shap_values.rds in the run folder (SHAP), if an earlier run
+#     there saved it; <method>_tuned_learner.rds only when no in-memory copy exists.
+#
+# What it does
+#   1. Takes the training table (task_train's taxa) and labels from task_train
+#      and finds the model; of its three sources only the .rds copy is
+#      re-trained at this point (a TabPFN copy is re-trained in 3).
+#   2. Picks the samples SHAP explains: all, or shap_max_rows drawn at random.
+#   3. TabPFN with SHAP only: a copy of the model gets memory-saving settings and
+#      is re-trained on task_train. SHAP explains this copy, on at most
+#      tabpfn_shap_max_rows samples, tabpfn_shap_sample_size draws each.
+#   4. Wraps the model for iml (an R package that explains a model by querying
+#      it): a function that turns iml's table into an mlr3 task and returns class
+#      probabilities, behind cache_reference_predictions(), which answers iml's
+#      repeated requests on the training table from one stored prediction.
+#   5. Sets how iml's permutation importance spreads its work (future package;
+#      SHAP does not use it): over num_threads background R processes, or
+#      "sequential" (one at a time in this R session) for mlp and TabPFN, which
+#      already use several cores or the GPU. Set back to sequential at the end.
+#   6. perm: iml FeatureImp shuffles each taxon 100 times; bar chart and CSV of the
+#      median rise in classification error, with 5th-95th percentile bars.
+#   7. shap: reads the values back if <method>_shap_values.rds matches the model,
+#      samples and settings (saved_shap_matches()); else iml Shapley computes
+#      them sample by sample, prints the model-call count and saves them, unless
+#      a sample got 0 for every taxon from a learner backed by the dummy stand-in
+#      model for failed calls (TabPFN, or any with preprocessing.learner_fallback):
+#      then a warning and no save. Then a global ranking (mean |phi| per taxon, bar
+#      chart); a per-sample table with raw count, proportion and the value the
+#      model saw; per taxon x class the strength (mean |phi|) and direction
+#      (Spearman correlation, a correlation on ranks, of that value with phi;
+#      shap_class_summary()), one panel per class (binary: the positive class).
+#
+# Produces
+#   - objects (shap_all, shap_agg, shap_export, ...): not used later (last step).
+#   - files in the run folder. SHAP: metrics/shap_values.csv, shap_importance.csv,
+#     shap_class_contributions.csv; figures/importance_shap.png,
+#     importance_by_class.png; <method>_shap_values.rds (if saved, see 7). perm:
+#     metrics/permutation_importance.csv, figures/importance_perm.png. Figures
+#     also as .svg when svglite is installed. -> read by the user
+#     (docs/workflow/importance.md); the .rds by this step in a later run.
+#   - in the report: the skip note, or the bar charts, the SHAP read-back or
+#     recompute note and model-call count, and any all-zero warning.
+#
+# Random numbers
+#   - Model read from the .rds only: set_learner_seed(seed + 200, method, "refit")
+#     (R/tabflux_training_helpers.R): step 14's refit seed, with R's generator
+#     kind (its random-number algorithm) named too.
+#   - Samples to explain, only if task_train has more rows than shap_max_rows:
+#     set.seed(seed) (kind not named), then sample(); also runs, unused, for perm.
+#   - TabPFN + SHAP: set_learner_seed(seed + 200, "tabpfn", "refit") before the
+#     re-train; set.seed(seed) and sample() again above tabpfn_shap_max_rows rows.
+#   - perm: set.seed(seed + 400, kind named) right before FeatureImp; future then
+#     gives each taxon its own random stream for its shuffles.
+#   - shap: per explained sample set.seed(seed + 400 + its task row id, kind
+#     named); iml Shapley then draws which samples to mix in and the taxon order.
+#     No model call (ranger draws one number per call) falls in between: the
+#     stored prediction is made before the loop and answers iml's earlier requests.
+#   - The figures draw no random numbers.
+#
+# To run it by hand: run steps 01 to 18 first in the same R session;
+# normally scripts/tabflux_run_level.R runs all 19 steps (see
+# docs/getting-started/interactive.md).
+# =============================================================================
+
+# ---- Step code (moved from the notebook chunk "importance") ----
+# Which taxa drive the best model's call, and in which direction? The model is
+# best_model_id, picked in the Benchmark chunk from the cross-validated scores,
+# never from the test split.
+# Method from importance.method in the config (Set Parameters chunk):
+#   "perm" – permutation importance: shuffle one feature, measure the loss
+#   "shap" – Shapley values via the iml package, per sample and per class
+#   "none" – skip
+# Input: task_train (training samples, selected features) and the fitted learner
+# (learners_best, or the .rds saved by the Train models chunk).
+# Output: plots in the report and CSVs in metrics_dir —
+# permutation_importance.csv, or shap_values.csv (per sample x feature x class),
+# shap_importance.csv (global ranking) and shap_class_contributions.csv (per
+# taxon and class: strength as mean |phi|, and direction, i.e. whether more of
+# the taxon goes with a higher or lower probability of the class). Nothing here
+# reads them back; they feed downstream interpretation. The raw Shapley values
+# are also saved in save_dir as <method>_shap_values.rds, which a re-render
+# reads back when model, samples and settings are unchanged (SHAP branch).
+# Random draws (rows explained, permutations, shuffles) are seeded from the
+# run seed, so a re-render gives the same values.
+#
+# The skip is checked first, before the setup below loads (and, for TabPFN or a
+# disk-loaded learner, retrains) the model and builds the iml Predictor.
+if (importance_method == "none") {
+  report_note("importance.method = 'none': skipping feature importance.")
+} else {
+
+# Run feature importance for the best-performing model (chosen in the Benchmark chunk).
+method = best_model_id
+
+# Axis labels of the figures below: model column name -> feature_label from
+# feature_name_map (Import Data chunk), i.e. the original taxon name, and at
+# ASV level the ID with the last two named ranks of its taxonomy. Read with
+# label_features() (R/tabflux_figure_helpers.R). The CSV files keep the model
+# column names; feature_name_map.csv links them to the labels.
+figure_labels <- stats::setNames(feature_name_map$feature_label, feature_name_map$feature_model)
+
+# Belt-and-braces guard: the Import Data chunk already stops the run when
+# `target` is missing from meta_df, so this branch cannot be skipped in a
+# normal render. Kept for interactive runs where the import chunk was not
+# executed; in that case the chunk silently does nothing.
+if (target %in% colnames(meta_df)) {
+  # Extract the training features and labels as plain data frames so the iml
+  # Predictor can query the model freely without needing the mlr3 task wrapper.
+  feature_cols <- task_train$feature_names
+  temp_tab  <- task_train$data(cols = feature_cols) %>% as.data.frame()
+  temp_tab  <- temp_tab[, feature_cols, drop = FALSE]
+  temp_targ <- task_train$data(cols = "target")[["target"]]
+
+  # Load the best learner, in this order: (1) the fitted object in
+  # learners_best (Benchmark chunk), (2) the <method>_tuned_learner object the
+  # Train models chunk left in the workspace, (3) the saved .rds file. Only
+  # the .rds copy is re-trained on task_train here — it may carry the tuned
+  # settings without a fitted model; the two in-memory objects are used as
+  # they are. (TabPFN is re-trained further down after its settings change.)
+  obj_name     <- paste(method, "tuned", "learner", sep = "_")
+  learner_path <- file.path(save_dir, paste0(method, "_tuned_learner.rds"))
+  imodel <- if (exists("learners_best")) learners_best[[method]] else NULL
+  if (is.null(imodel) && exists(obj_name, envir = .GlobalEnv)) {
+    imodel <- get(obj_name, envir = .GlobalEnv)
+  }
+  if (is.null(imodel) && file.exists(learner_path)) {
+    imodel <- readRDS(learner_path)
+    if ("unmarshal" %in% names(imodel)) {
+      try(imodel$unmarshal(), silent = TRUE)
+    }
+    set_learner_seed(seed + 200L, method, "refit")   # same model as the Benchmark chunk's refit
+    imodel$train(task_train)
+  }
+  if (is.null(imodel)) {
+    stop("No tuned learner available for feature importance: ", method)
+  }
+
+  # shap_sample_size (config importance.shap_sample_size, Set Parameters
+  # chunk): how many random combinations of the other features iml averages
+  # over to estimate each Shapley value. Larger = less noisy estimates,
+  # proportionally slower. Only used in the "shap" branch.
+  shap_sample_size <- shap_sample_size_default   # feature combinations per Shapley value
+  # Which training rows to explain. The cost grows with the number of rows
+  # explained: for the R learners each row means features x classes x
+  # sample_size made-up rows to predict, for TabPFN one prediction call of about
+  # 10 s (see below). An uncapped training set of a few hundred rows can
+  # dominate the whole run, so shap_max_rows caps the rows explained. TabPFN
+  # gets its own cap below.
+  shap_row_ids <- seq_len(nrow(temp_tab))
+  if (length(shap_row_ids) > shap_max_rows) {
+    set.seed(seed)
+    shap_row_ids <- sort(sample(shap_row_ids, size = shap_max_rows))
+  }
+  # Set a learner setting only if the learner has it. Works for both plain
+  # learners and pipeline learners, where each setting is named after its
+  # step (e.g. classif.tabpfn.device instead of device).
+  set_param_if_present <- function(learner, ids, value) {
+    hit <- ids[ids %in% learner$param_set$ids()]
+    if (length(hit)) {
+      learner$param_set$values[[hit[1]]] <- value
+    }
+    learner
+  }
+  
+  # TabPFN SHAP is slow because every prediction call starts a fresh R process
+  # (the learner runs encapsulated, see prepare_method_learner()): about 10 s
+  # per call, almost all of it start-up, whatever the number of rows. With the
+  # repeated calls answered from one stored prediction (cache_reference_
+  # predictions() below), each explained sample costs one call, so the step
+  # takes roughly tabpfn_shap_max_rows x 10-12 s; the number of features,
+  # classes and tabpfn_shap_sample_size barely change that. Memory-saving
+  # inference stays on, and at most tabpfn_shap_max_rows training rows are
+  # explained (config importance.*). The clone keeps learners_best untouched;
+  # the changed settings only take effect after the re-train on task_train.
+  if (importance_method == "shap" && identical(method, "tabpfn")) {
+    imodel <- imodel$clone(deep = TRUE)
+    imodel <- set_param_if_present(imodel, c("device", "classif.tabpfn.device"), "auto")
+    imodel <- set_param_if_present(imodel, c("n_jobs", "classif.tabpfn.n_jobs"), 1L)
+    imodel <- set_param_if_present(imodel, c("fit_mode", "classif.tabpfn.fit_mode"), "low_memory")
+    imodel <- set_param_if_present(imodel, c("inference_precision", "classif.tabpfn.inference_precision"), "auto")
+    imodel <- set_param_if_present(imodel, c("memory_saving_mode", "classif.tabpfn.memory_saving_mode"), "auto")
+    # Seeded like the Benchmark chunk's refit of TabPFN. TabPFN itself draws
+    # no random numbers from R, but the steps in front of it can (class
+    # balancing or SMOTE when prior_correction is off, ties in a feature
+    # filter). Without this seed the model explained here would change
+    # between a fresh render and a re-render, or when another learner is
+    # added to methods.pick.
+    set_learner_seed(seed + 200L, method, "refit")
+    imodel$train(task_train)
+    shap_sample_size <- tabpfn_shap_sample_size
+    if (length(shap_row_ids) > tabpfn_shap_max_rows) {
+      set.seed(seed)
+      shap_row_ids <- sort(sample(shap_row_ids, size = tabpfn_shap_max_rows))
+    }
+  }
+
+  # A single-row data frame with the same column names, column types and
+  # factor levels the training task had; used as a template to rebuild a
+  # valid mlr3 task inside the prediction function.
+  task_template <- as.data.frame(task_train$data()[1, , drop = FALSE])
+  if ("target" %in% names(task_template)) {
+    task_template$target <- factor(task_template$target, levels = levels(temp_targ))
+  }
+  task_roles <- task_train$col_roles  # preserve group/stratum roles when rebuilding tasks
+
+  # iml (behind FeatureImp and Shapley below) treats the model as a black box it
+  # queries through a Predictor object: data + labels + a function returning
+  # class probabilities for any data frame. iml hands over plain data frames but
+  # our learner expects an mlr3 task, so predict.function below stamps iml's
+  # newdata onto task_template to restore column names, types and factor levels,
+  # wraps it in a task, re-applies the original column roles (e.g. "group"), and
+  # returns a plain probability data frame.
+  # The function is wrapped by cache_reference_predictions()
+  # (R/tabflux_prediction_helpers.R): iml asks again, for every explained
+  # sample, for the predictions on temp_tab and on the sample itself, which it
+  # only uses for its printout; those come from one stored prediction of
+  # temp_tab. The values iml computes are unchanged; for TabPFN this removes
+  # two of the three ~10 s calls per sample.
+  predict_probabilities <- function(model, newdata) {
+      newdata <- as.data.frame(newdata)[, feature_cols, drop = FALSE]
+      # Copy the template row for every new sample so column types and factor
+      # levels stay exactly as in training
+      pred_data <- task_template[rep(1, nrow(newdata)), , drop = FALSE]
+      pred_data[, feature_cols] <- newdata
+      if ("target" %in% names(pred_data)) {
+        # Fill target with a dummy level; the actual value is not used during prediction
+        pred_data$target <- factor(rep(levels(temp_targ)[1], nrow(pred_data)), levels = levels(temp_targ))
+      }
+      pred_task <- mlr3::as_task_classif(pred_data, target = "target")
+      # Restore non-feature roles (group, stratum, etc.) so the learner doesn't complain
+      for (role_name in setdiff(names(task_roles), c("feature", "target"))) {
+        role_cols <- setdiff(intersect(task_roles[[role_name]], names(pred_data)), "target")
+        if (length(role_cols)) {
+          pred_task$set_col_roles(role_cols, role_name)
+        }
+      }
+      as.data.frame(model$predict(pred_task)$prob)
+  }
+  predict_with_cache <- cache_reference_predictions(predict_probabilities, temp_tab)
+  temp_pred = Predictor$new(
+    model = imodel,
+    data = temp_tab,
+    y = temp_targ,
+    predict.function = predict_with_cache,
+    type = "prob"
+  )
+
+  # Parallelise the permutation/SHAP model queries over num_threads background
+  # R processes ("multisession"), but keep mlp and tabpfn sequential: they
+  # already run multi-threaded (or on the GPU) internally, and adding R
+  # workers on top would start more jobs than there are cores and slow
+  # everything down.
+  future::plan(sequential)
+  if (!method %in% c("mlp", "tabpfn"))
+    future::plan(future::multisession, workers = num_threads)
+  
+  if (importance_method == "perm") {
+    # Permutation importance: shuffle one feature column at a time, breaking its
+    # link to the labels, and measure how much the model's error rises. A large
+    # increase = the feature matters. loss = "ce" is iml's classification error
+    # (share of misclassified samples, Metrics::ce), NOT cross-entropy: iml
+    # turns the probabilities into the most likely class before scoring.
+    # compare = "difference" reports shuffled error minus original error.
+    # n.repetitions = 100: each feature is shuffled 100 times, importance is the
+    # median increase, importance.05/.95 the 5th and 95th percentile (error bars
+    # below). Hard-coded, not in the config; lower it if this step is too slow.
+    # The shuffles are random draws (one stream per feature, through future,
+    # taken from the generator at this point): seeded here, the scores are the
+    # same on every render instead of depending on what ran before.
+    set.seed(seed + 400L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+    feat_imp = FeatureImp$new(
+      temp_pred,
+      loss = "ce",
+      n.repetitions = 100,
+      compare = "difference"
+    )
+    
+    # One row per feature; nothing limits how many features are ranked or
+    # plotted. distinct() is only a safety net against duplicated feature
+    # rows in iml's results table.
+    feat_imp_results <- feat_imp$results %>%
+      dplyr::distinct(feature, .keep_all = TRUE)
+
+    # Plot data: the results plus a readable axis label per feature
+    # (figure_labels, top of this chunk). A copy, so the CSV written below
+    # keeps iml's columns only, with the model names in 'feature'.
+    perm_plot_data <- feat_imp_results
+    perm_plot_data$label <- label_features(perm_plot_data$feature, figure_labels)
+    feat_imp_plot <- ggplot(perm_plot_data, aes(x = reorder(label, importance), y = importance)) +
+      geom_bar(stat = "identity", fill = "mediumseagreen") +
+      geom_errorbar(aes(ymin = importance.05, ymax = importance.95), width = 0.4) +
+      coord_flip() +
+      labs(
+        title = paste("Permutation importance of", methods[[method]], "model"),
+        x = "Feature",
+        y = "Importance (increase in classification error)"
+      ) +
+      theme_minimal() +
+      theme(
+        axis.text.y = element_text(size = 10),
+        plot.title  = element_text(size = 14, face = "bold"),
+        axis.title  = element_text(size = 12)
+      )
+    
+    show_and_save_figure(feat_imp_plot, paste0("importance_", importance_method), save_dir)
+    readr::write_csv(feat_imp_results, file.path(metrics_dir, "permutation_importance.csv"))
+
+  } else if (importance_method == "shap") {
+    # Shapley values: phi = how far a feature's value in one sample moved the
+    # predicted probability of a class away from the average prediction
+    # (positive = towards that class). iml does one sample at a time, hence the
+    # loop; mean |phi| per feature then gives a global ranking.
+    # shap_row_ids = at most shap_max_rows training rows (tabpfn_shap_max_rows
+    # for TabPFN, which is very slow per prediction), chosen above.
+    #
+    # Same values on every render, computed once:
+    #  * The model's probabilities on the background table (temp_tab) are made
+    #    first (stored_reference_prediction(), R/tabflux_prediction_helpers.R).
+    #    iml reuses them for every explained sample, and they identify the
+    #    model in the check below. Made before the loop, they do not fall
+    #    between the first sample's seed and its random draws.
+    #  * Each explained sample draws from its own seed: the run seed + 400 +
+    #    its row id. Its values then depend on the model, the data and that
+    #    sample only: not on which other samples are explained, in which
+    #    order, or on what ran earlier in the render.
+    #  * The values are saved in the run folder (<method>_shap_values.rds),
+    #    together with what they depend on (shap_inputs below: the training
+    #    samples and their classes, the samples explained, the SHAP settings,
+    #    the seed, the model's settings and package versions) and the model's
+    #    probabilities on the training samples. A re-render that finds all of
+    #    it unchanged reads the values back instead of computing them again
+    #    (saved_shap_matches()); any difference, and they are computed anew.
+    #    For TabPFN that saves about 10 s per sample.
+    reference_prob <- stored_reference_prediction(predict_with_cache, imodel)
+    shap_inputs <- list(
+      shap_code_version = 1L,   # raise it when the computation below changes, so older saved values are not reused
+      method            = method,
+      iml_version       = as.character(utils::packageVersion("iml")),
+      background        = as.matrix(temp_tab),               # the training rows iml takes the swapped-in values from
+      training_classes  = as.character(temp_targ),           # the class of each of those rows
+      explained_rows    = task_train$row_ids[shap_row_ids],  # the samples explained, as task row ids
+      sample_size       = shap_sample_size,
+      seed              = seed,
+      # The model's settings and package versions. Its probabilities alone
+      # cannot tell apart two models that both predict every training
+      # sample with certainty (a kknn with k = 1, a large network), see
+      # shap_model_identity() in R/tabflux_prediction_helpers.R.
+      model_identity    = shap_model_identity(imodel)
+    )
+    shap_file  <- file.path(save_dir, paste0(method, "_shap_values.rds"))
+    # The file is only a shortcut: one that cannot be read (a render stopped
+    # while writing it, a full disk) is ignored, and the values are computed
+    # again and the file written anew.
+    saved_shap <- NULL
+    if (file.exists(shap_file)) {
+      saved_shap <- tryCatch(readRDS(shap_file), error = function(e) NULL)
+    }
+    if (saved_shap_matches(saved_shap, shap_inputs, reference_prob)) {
+      shap_all <- saved_shap$shap_all
+      report_note(sprintf(
+        "SHAP: the values of the %d explained samples were read back from %s (same model, samples and settings as when they were computed).",
+        length(shap_row_ids), basename(shap_file)
+      ))
+    } else {
+      if (file.exists(shap_file)) {
+        report_note(sprintf(
+          "SHAP: the values saved in %s were not reused (the file could not be read; the model, the samples or a setting changed; or, for TabPFN, the GPU gave slightly different probabilities); they are computed again.",
+          basename(shap_file)
+        ))
+      }
+      shap_all <- purrr::map_dfr(shap_row_ids, function(i) {
+        set.seed(seed + 400L + task_train$row_ids[i],
+                 kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+        s <- Shapley$new(
+          temp_pred,
+          x.interest = temp_tab[i, , drop = FALSE],
+          sample.size = shap_sample_size
+        )
+        s$results %>% dplyr::mutate(sample_id = i)
+      })
+      # What the step cost in model calls (see cache_reference_predictions()):
+      # one per explained sample plus one for the stored table, instead of three
+      # per sample.
+      shap_calls <- attr(predict_with_cache, "counter")
+      cat(sprintf(
+        "SHAP: %d samples explained with %d model prediction calls (%d repeated requests answered from one stored prediction).\n",
+        length(shap_row_ids), shap_calls$model_calls, shap_calls$reused_calls
+      ))
+      # A sample whose values are all exactly 0 got the same prediction in
+      # every draw, however its taxa were changed. Two causes:
+      #  * failed prediction calls answered by the stand-in (dummy) model,
+      #    which ignores the taxa. Only a learner with the stand-in behind it
+      #    can do this: TabPFN always, every other learner only when
+      #    preprocessing.learner_fallback is true (prepare_method_learner()
+      #    and configure_final_learner(), R/tabflux_training_helpers.R).
+      #    Without it, a failed call stops the render instead;
+      #  * a model that is certain about the sample whichever partner sample
+      #    iml mixes in, e.g. a kknn on a table where one class dominates.
+      #    These zeros are a real result.
+      # So the check runs only for learners with the stand-in. A flagged
+      # sample is shown in this report, but the values are not saved, so the
+      # next render computes them again instead of reading the zeros back.
+      # Every other learner's values are saved as they are.
+      has_stand_in <- identical(method, "tabpfn") || isTRUE(learner_fallback)
+      n_flat_samples <- 0L
+      if (has_stand_in) {
+        flat_sample <- tapply(shap_all$phi, shap_all$sample_id, function(phi) all(phi == 0, na.rm = TRUE))
+        n_flat_samples <- sum(flat_sample)
+      }
+      if (n_flat_samples > 0) {
+        report_warning(sprintf(
+          "SHAP (%s): %d of the %d explained samples got 0 for every taxon: the model gave the same answer however their taxa were changed. Prediction calls that failed and were answered by the stand-in model (which ignores the taxa) do this; so does a model that is certain about those samples. None of this render's SHAP values were saved, so the next render computes them all again.",
+          methods[[method]], n_flat_samples, length(shap_row_ids)
+        ))
+      } else {
+        saveRDS(list(inputs = shap_inputs, reference_prob = reference_prob, shap_all = shap_all), shap_file)
+      }
+    }
+    
+    # Aggregate raw per-sample Shapley values into a global importance score:
+    # mean |phi| across all samples and all classes. Higher = feature has a
+    # larger average impact on model predictions regardless of direction.
+    shap_agg <- shap_all %>%
+      dplyr::group_by(feature) %>%
+      dplyr::summarise(mean_abs_phi = mean(abs(phi)), .groups = "drop") %>%
+      dplyr::arrange(dplyr::desc(mean_abs_phi))
+    # (group_by(feature) already collapses samples and classes into one row
+    # per feature, so nothing limits how many features are ranked)
+
+    # Plot data: the ranking plus a readable axis label per feature
+    # (figure_labels, top of this chunk). A copy, so shap_importance.csv below
+    # keeps its two columns, with the model names in 'feature'.
+    shap_plot_data <- shap_agg
+    shap_plot_data$label <- label_features(shap_plot_data$feature, figure_labels)
+    feat_imp_plot <- ggplot(shap_plot_data, aes(x = reorder(label, mean_abs_phi), y = mean_abs_phi)) +
+      geom_bar(stat = "identity", fill = "royalblue3") +
+      coord_flip() +
+      labs(
+        title = paste("Mean |Shapley values| of", methods[[method]], "model"),
+        x = "Feature",
+        y = "Mean |Shapley value|"
+      ) +
+      theme_minimal() +
+      theme(
+        axis.text.y = element_text(size = 10),
+        plot.title  = element_text(size = 14, face = "bold"),
+        axis.title  = element_text(size = 12)
+      )
+    
+    show_and_save_figure(feat_imp_plot, paste0("importance_", importance_method), save_dir)
+
+    # Per-sample SHAP export. Two fixes over the plain iml output:
+    #  * sample_id from the SHAP loop is a POSITION in the training subset, not
+    #    a task row id — translate through task_train$row_ids before joining
+    #    sample names, or they are misaligned whenever the training task is a
+    #    filtered subset of the full table.
+    #  * iml's feature.value shows the value the MODEL saw (normalized), so the
+    #    raw read count and the relative abundance are attached as well.
+    shap_export <- shap_all %>%
+      dplyr::mutate(row_id = task_train$row_ids[sample_id]) %>%
+      dplyr::left_join(sample_lookup, by = "row_id")
+
+    # tab_counts = raw counts kept aside in the Normalize Abundances chunk;
+    # tab = the normalized table the models were trained on; library_sizes =
+    # per-sample read totals from the same chunk. row_ids and sample_lookup
+    # (Define Task chunk) translate task row ids back to sample names.
+    counts_matrix <- as.matrix(tab_counts[, norm_feat_cols, drop = FALSE])
+    model_matrix  <- as.matrix(tab[, norm_feat_cols, drop = FALSE])
+    row_pos  <- match(shap_export$row_id, row_ids)                 # row in tab/tab_counts
+    feat_pos <- match(shap_export$feature, norm_feat_cols)         # feature column
+    shap_export$raw_count   <- counts_matrix[cbind(row_pos, feat_pos)]
+    shap_export$proportion  <- shap_export$raw_count / library_sizes[row_pos]
+    shap_export$value_model <- model_matrix[cbind(row_pos, feat_pos)]  # what the model saw (normalization applied)
+
+    # ── Which taxa drive each class ─────────────────────────────────────────
+    # One row per taxon x class, from the per-sample SHAP values above
+    # (shap_class_summary(), R/tabflux_figure_helpers.R):
+    #   mean_phi      – signed mean of phi, kept in the table for reference;
+    #   mean_abs_phi  – mean |phi|: how far the taxon moves P(class), up or down
+    #                   (the strength, and the bar length in the figure);
+    #   direction_rho – Spearman correlation (a correlation on ranks) between
+    #                   the taxon's value the model saw (value_model) and its
+    #                   phi, across the explained samples; NA when either does
+    #                   not vary;
+    #   direction     – its sign in words: "more of it: higher P(class)",
+    #                   "more of it: lower P(class)" or "no variation".
+    # Why not the signed mean as the direction: SHAP values are measured
+    # against the average prediction, so over the explained samples a taxon's
+    # pushes up and down largely cancel. The signed mean is not a direction
+    # and hides strong taxa: on the cFMD category run, S. thermophilus on dairy
+    # has a signed mean of -0.001 but a mean |phi| of 0.114.
+    shap_class_table <- shap_class_summary(shap_export)
+
+    # The figure: the strongest taxa of each class by mean |phi|, coloured by
+    # direction. Multi-class: one panel per class. Binary: one panel for the
+    # positive class (set in the Preprocess Data chunk), so the colours point
+    # the same way as every binary metric.
+    class_imp_plot <- plot_shap_by_class(
+      shap_class_table,
+      method_label = methods[[method]],
+      positive_class = if (dataset_attr == "binary") positive_class else NULL,
+      feature_labels = figure_labels
+    )
+    # Export size grows with the number of panels, two per row: the seven cFMD
+    # categories make four rows (10.8 in tall), a binary target one (4.2 in).
+    # The default 10 x 6.5 in would squeeze a multi-class figure.
+    n_panels <- if (dataset_attr == "binary") 1L else length(unique(shap_class_table$class))
+    show_and_save_figure(class_imp_plot, "importance_by_class", save_dir,
+                         width = 11, height = 2 + 2.2 * ceiling(n_panels / 2))
+
+    # Exports: per sample (shap_values.csv), global ranking
+    # (shap_importance.csv) and per taxon x class (shap_class_contributions.csv,
+    # columns feature, class, mean_phi, mean_abs_phi, direction_rho, direction).
+    readr::write_csv(shap_export,      file.path(metrics_dir, "shap_values.csv"))
+    readr::write_csv(shap_agg,         file.path(metrics_dir, "shap_importance.csv"))
+    readr::write_csv(shap_class_table, file.path(metrics_dir, "shap_class_contributions.csv"))
+  }
+}
+
+# Shut down the worker processes started for the importance calculation, so
+# they do not linger after the render (or keep running in an interactive
+# session and slow down whatever comes next).
+future::plan(sequential)
+
+}  # end of the if-block skipped when importance.method = "none"
+# ---- End of step code ----

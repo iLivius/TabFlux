@@ -1,0 +1,194 @@
+# =============================================================================
+# Step 13 of 19: Train models
+# =============================================================================
+# Report section "Train models". This code was the chunk "classification" of
+# the former notebook analysis/tabflux.qmd; it is copied below unchanged.
+#
+# What it is for
+#   Tunes and fits the final model of every picked method on all training samples.
+#   Each learner gets step 10's preprocessing graph in front of it, and both are
+#   tuned together on inner resampling (splits inside the training data, used only
+#   to choose settings). Step 14 reloads these final models; steps 15 and 18 score
+#   them on the test sets and step 19 explains them.
+#
+# Takes in
+#   - task_train (made by step 09 Define Task; only the selected taxa when step 11
+#     ran) and training_preprocessing_pipe, training_preproc_params (step 10).
+#   - methods (step 02: methods.pick); dataset_attr (binary or multi-class) and
+#     train_measures (balanced accuracy, log-loss) from step 06; tab (step 06,
+#     normalized by step 08), read only for its group column.
+#   - num_jobs and fast_tuning (step 03, resolved in step 09); also from step 03:
+#     seed, num_threads, learner_fallback, term_min, tuning_selection,
+#     eval_inner_folds, eval_inner_repeats, eval_prior_correction, save_dir.
+#   - helpers from R/tabflux_training_helpers.R (sourced in step 02).
+#   - session settings made earlier: step 02's TabPFN Python setup (its
+#     TABPFN_MODEL_VERSION environment variable picks TabPFN's one fixed
+#     setting) and step 03's future.globals.maxSize (how much data a parallel
+#     worker may be sent).
+#   - files: <method>_tuned_instance.rds / _tuned_learner.rds from an earlier run in
+#     the same folder: a method with a finished search and a saved model is
+#     skipped (nothing is loaded); one with only the archive, or an unfinished
+#     one, has its best saved setting refit without a new search. Neither file is
+#     checked against the current data.
+#
+# What it does
+#   1. Builds the untuned learners, all predicting class probabilities. With TabPFN
+#      in the run, num_jobs becomes 1, while tuning_workers keeps the value asked for
+#      (the R processes that tune each R learner in parallel).
+#   2. Sets R's parallel back end (future), picks xgboost's early-stopping metrics
+#      and counts the training data (smallest class, taxa, samples).
+#   3. train_methods(), method by method: joins graph and learner, builds one search
+#      space (preprocessing ranges + the learner's own settings), picks the inner
+#      resampling itself (whole groups when there is a group column; step 09's
+#      inner_resampling, set by an explicit evaluation.inner, is not passed here)
+#      and the tuner (grid search, Hyperband = many settings cheaply, the best with
+#      more budget, or random search; TabPFN has one fixed setting and, unless the
+#      preprocessing adds ranges, is fitted once on the training rows only to
+#      check that it runs), tunes on balanced accuracy (class-prior corrected
+#      when evaluation.prior_correction is on) and log-loss, takes one setting
+#      from the Pareto front (settings no other beats on both) by
+#      execution.tuning_selection, refits it on all of task_train, saves it.
+#
+# Produces
+#   - <method>_tuned_learner, for each method fitted in this run -> step 14 (looked
+#     for before the .rds file) and step 19 (a fallback).
+#   - learners_best (the learners fitted now) -> none: step 14 builds its own.
+#   - learners, tuning_workers, eval_metrics -> step 14 (nested folds); num_jobs
+#     (1 with TabPFN) -> step 14's parallel back end.
+#   - files in the run folder: <method>_tuned_instance.rds (every setting tried, with
+#     scores) -> this step on a later run; <method>_tuned_learner.rds (the refit
+#     model) -> steps 14, 15, 19 when not in memory; timings.csv (time per learner
+#     fitted now) -> step 14, into metrics/timings.csv.
+#   - in the report: per method the search space, workers, Pareto-front summary (its
+#     own tuning scores, not comparable between learners), refit and time.
+#
+# Random numbers
+#   set.seed(seed + 200), generator type named, before train_methods(). Inside, each
+#   learner restarts the generator from its own seed (seed + 200 + 10 x a number
+#   tied to the method's name, not to its place in methods.pick; learner_seed())
+#   before tuning and from that seed + 1 before its refit, so other learners do not
+#   change its results. Tuning draws the inner folds, the settings tried and each
+#   fit's randomness (trees, SMOTE, xgboost / mlp validation rows).
+#   The MLP seeds torch with seed itself; TabPFN draws in Python, outside these seeds.
+#
+# To run it by hand: run steps 01 to 12 first in the same R session;
+# normally scripts/tabflux_run_level.R runs all 19 steps (see
+# docs/getting-started/interactive.md).
+# =============================================================================
+
+# ---- Step code (moved from the notebook chunk "classification") ----
+# Tune and fit one model per selected method (config `methods`: random forest,
+# xgboost, TabPFN, ...).
+#
+# Input:  task_train (reduced by feature selection if it ran),
+#         training_preprocessing_pipe + training_preproc_params from the
+#         "Prepare Modeling Inputs" chunk, and the execution settings.
+# Per method, train_methods() (R/tabflux_training_helpers.R) joins the
+# preprocessing graph and the learner into one graph learner and searches its
+# hyperparameters — filter fractions, SMOTE K, the learner's own. The tuner
+# comes from get_tuner_for_method(): grid search for glmnet, kknn and svm;
+# Hyperband (many configurations get a small budget, the promising ones get
+# more) for ranger; random search (80 settings) for xgboost and mlp; a grid of
+# one fixed setting for tabpfn. fast_tuning switches glmnet/kknn/svm to
+# successive halving (one Hyperband round), ranger to 1 Hyperband repetition
+# instead of 3, and xgboost/mlp to 40 settings. The Define Task chunk already
+# turned it off below 25 features or 500 samples.
+# Inner resampling per configuration (choose_tuning_resampling()):
+# with a grouping column, leave-one-group-out up to max(inner_folds, 10)
+# groups and k-fold over the groups above that; otherwise CV with as many folds
+# as the rarest class has samples (at least 2) when that class is no bigger
+# than inner_folds; plain k-fold for >= 500 samples or for mlp / tabpfn /
+# xgboost; repeated k-fold (inner_repeats x inner_folds) otherwise. Measures:
+# balanced accuracy and log-loss (train_measures; log-loss penalises confident
+# wrong probabilities).
+# Output: <method>_tuned_learner.rds in save_dir, a <method>_tuned_learner
+#         object in the global environment, and the list learners_best, which
+#         the benchmark chunk reloads so a re-render skips finished methods.
+
+# future = R's parallel backend. Reset to sequential first; below we switch
+# to multisession (separate R processes) only when num_jobs > 1.
+future::plan(sequential)
+
+# Base learner objects for every method (untuned, predict_type = "prob").
+# The helper also decides whether parallel tuning is allowed: TabPFN runs
+# through Python (reticulate) and is forced to a single process.
+learner_setup <- build_classification_learners(
+  methods = methods,
+  seed = seed,
+  num_jobs = num_jobs
+)
+learners <- learner_setup$learners
+# Workers for tuning the R learners inside train_methods(): the value asked
+# for in the config, kept BEFORE the TabPFN override on the next line, which
+# only concerns this notebook's own plan and TabPFN itself.
+tuning_workers <- num_jobs
+num_jobs <- learner_setup$num_jobs
+
+if (learner_setup$force_sequential || num_jobs <= 1) {
+  future::plan(sequential)
+} else {
+  future::plan(multisession, workers = num_jobs)
+}
+
+# Metrics xgboost watches for early stopping: error/logloss for binary,
+# merror/mlogloss for multi-class.
+eval_metrics <- get_eval_metrics(dataset_attr)
+
+# Training-set numbers the helpers use. min_count (smallest class size) decides
+# the inner CV fold count in choose_tuning_resampling(). num_feat and num_obs
+# size the hyperparameter ranges, and num_obs >= 500 also picks plain k-fold
+# over repeated k-fold. The SMOTE K cap came from class_counts in the
+# preprocess chunk.
+training_stats <- get_training_task_stats(task_train)
+min_count <- training_stats$min_count
+num_feat <- training_stats$num_feat
+num_obs <- training_stats$num_obs
+
+# Run the tuning loop. assign_env = .GlobalEnv puts each <method>_tuned_learner
+# into the workspace for the benchmark chunk to find.
+# Arguments not covered above:
+#   tab              – read only to check for a "group" column and switch the
+#                      inner resampling to whole groups (leave-one-group-out,
+#                      or k-fold over the groups when there are many).
+#   term_min         – wall-clock tuning cap in minutes, SVM only; the random
+#                      searches stop after a fixed number of settings, the
+#                      others when their grid or Hyperband schedule is done.
+#   inner_folds / inner_repeats – the (repeated) k-fold inner resampling used
+#                      when tuning is not leave-one-group-out
+#                      (evaluation.inner_folds / inner_repeats).
+#   learner_fallback – run each fit in a separate R process and fall back to a
+#                      majority-class model when it errors, so one bad setting
+#                      does not abort hours of tuning.
+#   seed             – seed + 200, this step's seed. Every learner tunes and
+#                      refits from its own seed derived from it and its name
+#                      (learner_seed(), R/tabflux_training_helpers.R), so a
+#                      learner's final model does not depend on which other
+#                      learners are picked, in which order, or on whether a
+#                      finished learner was skipped on a re-render.
+set.seed(seed + 200L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")   # own seed AND generator kind, independent of what ran before
+learners_best <- train_methods(
+  methods = methods,
+  learners = learners,
+  preprocessing_pipe = training_preprocessing_pipe,
+  task_train = task_train,
+  tab = tab,
+  preproc_params = training_preproc_params,
+  save_dir = save_dir,
+  train_measures = train_measures,
+  fast_tuning = fast_tuning,
+  learner_fallback = learner_fallback,
+  num_threads = num_threads,
+  tuning_workers = tuning_workers,     # parallel workers for the R learners (TabPFN stays sequential)
+  inner_folds = eval_inner_folds,      # tuning folds when the inner resampling is k-fold (settings chunk)
+  inner_repeats = eval_inner_repeats,
+  term_min = term_min,
+  selection_rule = tuning_selection,   # which Pareto-front setting to refit (settings chunk)
+  prior_correction = eval_prior_correction,   # tune on the corrected balanced accuracy
+  eval_metrics = eval_metrics,
+  min_count = min_count,
+  num_feat = num_feat,
+  num_obs = num_obs,
+  assign_env = .GlobalEnv,
+  seed = seed + 200L                   # step seed of the final models; each learner derives its own from it
+)
+# ---- End of step code ----

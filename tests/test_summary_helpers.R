@@ -4,7 +4,8 @@
 # Checks that the wide site-by-rank table has the expected shape, that the
 # mean row is the plain average over sites, that a site missing at one rank
 # gives NA rather than a shifted value, that the figure's subtitle follows the
-# nested flag, and that the wrapper creates a missing output.dir.
+# nested flag, and that the wrapper creates a missing output.dir, runs the step
+# files before the report, and says which of the two failed.
 source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_summary_helpers.R"))
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
@@ -88,33 +89,72 @@ if (requireNamespace("svglite", quietly = TRUE)) {
 stopifnot(identical(save_report_figure(NULL, "nothing", fig_dir), character(0)))
 cat("PASS: a missing plot is a no-op, not an error\n")
 
-# ── the multi-level wrapper creates output.dir when it does not exist ───────
-# scripts/run_multi_tax_levels.R resolves output.dir the way the notebook does
-# (a relative path is taken from the project root) and creates the folder when
-# it is missing, instead of stopping. No full render is needed to check this:
-# the wrapper creates the output folder, and the combined-results folder
-# inside it, before its first child render. So the test builds a throw-away
-# project (config.yaml, the two R/ helpers the wrapper sources, an empty
-# input/, and a notebook with broken front matter that Quarto rejects in about
-# a second), runs the wrapper on it, and checks the folders although the
-# render itself fails. Needs the Quarto CLI and the yaml package, both in the
-# container; skipped without them.
+# ── the multi-level wrapper: output.dir, then the steps, then the report ────
+# scripts/run_multi_tax_levels.R resolves output.dir the way the steps do (a
+# relative path is taken from the project root) and creates the folder when it
+# is missing, instead of stopping. Then, for each taxonomic level, it runs the
+# step files (scripts/tabflux_run_level.R, the computing) and, only when every
+# step ran, renders the report with Quarto. No real analysis is needed to check
+# this. The test builds a throw-away project: config.yaml, the R/ helpers the
+# wrapper and the step runner load, an empty input/, the step runner itself,
+# one dummy file per step name in scripts/steps/, and two report templates:
+#   broken.qmd - front matter Quarto rejects in about a second, so the render
+#                fails at once (case 1);
+#   report.qmd - a valid one-line report, which Quarto turns into an HTML file
+#                in about a second. Passed when a step fails (case 2): no HTML
+#                file may appear then, because no render may be attempted.
+# Case 1: every dummy step runs and the broken template fails ->
+#   "Child render failed". The output folders exist (relative and absolute
+#   output.dir), and every step's output was saved in the run folder the
+#   wrapper expects.
+# Case 2: dummy step 05 stops with an error -> "Child run failed", no report,
+#   and the step's output.txt in the run folder holds the error.
+# Needs the Quarto CLI and the yaml, evaluate and knitr packages (the step
+# runner needs the last two), all in the container; skipped without them.
 wrapper_script <- file.path("scripts", "run_multi_tax_levels.R")
 if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
-    requireNamespace("yaml", quietly = TRUE)) {
+    requireNamespace("yaml", quietly = TRUE) &&
+    requireNamespace("evaluate", quietly = TRUE) &&
+    requireNamespace("knitr", quietly = TRUE)) {
+
+  # For tabflux_steps, the 19 step names in run order: the step runner runs
+  # exactly these, so the throw-away project needs one file per name.
+  source(file.path("R", "tabflux_runner_helpers.R"))
 
   # Build the throw-away project with the given output.dir value, run the
-  # wrapper from its root, and return the root plus the wrapper's exit status
-  # and console output.
-  run_wrapper_with_output_dir <- function(output_dir_value) {
+  # wrapper from its root with the given report template, and return the root
+  # plus the wrapper's exit status and console output. fail_step names the
+  # dummy step that stops with an error ("" = none).
+  run_wrapper_with_output_dir <- function(output_dir_value, fail_step = "",
+                                          report_template = "broken.qmd") {
     root <- tempfile("wrapper_root_")
-    for (d in c("R", "input", "analysis", "scripts")) {
+    for (d in c("R", "input", "analysis", file.path("scripts", "steps"))) {
       dir.create(file.path(root, d), recursive = TRUE)
     }
-    file.copy(file.path("R", c("tabflux_config_helpers.R", "tabflux_summary_helpers.R")),
+    file.copy(file.path("R", c("tabflux_config_helpers.R", "tabflux_summary_helpers.R",
+                               "tabflux_runner_helpers.R")),
               file.path(root, "R"))
-    file.copy(wrapper_script, file.path(root, "scripts"))
+    file.copy(c(wrapper_script, file.path("scripts", "tabflux_run_level.R")),
+              file.path(root, "scripts"))
+    # The dummy steps. Each prints its name. Dummy step 03 creates the run
+    # folder the wrapper names in TABFLUX_RUN_DIR and calls it save_dir, as
+    # the real step 03 does; the step runner saves every step's output there.
+    # The step named by fail_step then stops with an error.
+    for (step in tabflux_steps) {
+      code <- sprintf('cat("this is %s\\n")', step)
+      if (step == "03_set_parameters") {
+        code <- c(code,
+                  'save_dir <- Sys.getenv("TABFLUX_RUN_DIR")',
+                  'dir.create(save_dir, recursive = TRUE, showWarnings = FALSE)')
+      }
+      if (step == fail_step) {
+        code <- c(code, sprintf('stop("dummy failure in %s")', step))
+      }
+      writeLines(code, file.path(root, "scripts", "steps", paste0(step, ".R")))
+    }
     writeLines(c("---", "title: [unclosed", "---"), file.path(root, "analysis", "broken.qmd"))
+    writeLines(c("---", "title: toy report", "---", "", "Nothing to show."),
+               file.path(root, "analysis", "report.qmd"))
     # ranger only, so the wrapper skips its TabPFN environment lookup.
     yaml::write_yaml(
       list(methods = list(pick = list("ranger")),
@@ -126,15 +166,18 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
     on.exit(setwd(old_wd))
     console <- suppressWarnings(system2(
       file.path(R.home("bin"), "Rscript"),
-      c(file.path("scripts", "run_multi_tax_levels.R"), "config.yaml", file.path("analysis", "broken.qmd")),
+      c(file.path("scripts", "run_multi_tax_levels.R"), "config.yaml", file.path("analysis", report_template)),
       stdout = TRUE, stderr = TRUE
     ))
     list(root = root, status = attr(console, "status"), console = console)
   }
 
   combined_name <- "2026-01-01_wraptest_v1_multi_tax_results"
+  # The run folder the wrapper expects for the toy config's one level: no
+  # dataset.target, hence "unspecified"; tax_level "" means the ASV level.
+  run_folder_name <- "2026-01-01_wraptest_v1_target_unspecified_tax_asv_saved_learners"
 
-  # Relative output.dir, two levels that do not exist yet.
+  # Case 1, relative output.dir, two levels that do not exist yet.
   rel <- run_wrapper_with_output_dir("results/new")
   rel_dir <- file.path(rel$root, "results", "new")
   if (!dir.exists(rel_dir)) cat(rel$console, sep = "\n")
@@ -143,15 +186,35 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
      dir.exists(file.path(rel_dir, combined_name)))
   ok("the broken notebook then stops the run (the test render really failed)",
      !is.null(rel$status) && rel$status != 0 && any(grepl("Child render failed", rel$console)))
+  rel_parts <- file.path(rel_dir, run_folder_name, "report_parts")
+  ok("the step runner saved every step's output in the run folder the wrapper expects",
+     all(file.exists(file.path(rel_parts, tabflux_steps, "output.rds"))))
 
-  # Absolute output.dir, outside the project.
+  # Case 1, absolute output.dir, outside the project.
   abs_dir <- file.path(tempfile("abs_out_"), "deeper")
   abs_run <- run_wrapper_with_output_dir(abs_dir)
   if (!dir.exists(abs_dir)) cat(abs_run$console, sep = "\n")
   ok("wrapper creates a missing absolute output.dir",
      dir.exists(abs_dir) && dir.exists(file.path(abs_dir, combined_name)))
+
+  # Case 2: step 05 fails. The valid template is passed, so an HTML file would
+  # appear if the wrapper went on to render the report anyway.
+  failed <- run_wrapper_with_output_dir("results", fail_step = "05_import_data",
+                                        report_template = "report.qmd")
+  if (!any(grepl("Child run failed", failed$console))) cat(failed$console, sep = "\n")
+  ok("a failing step stops the run with 'Child run failed', not 'Child render failed'",
+     !is.null(failed$status) && failed$status != 0 &&
+       any(grepl("Child run failed", failed$console)) &&
+       !any(grepl("Child render failed", failed$console)))
+  ok("no render was attempted after the failed step (no HTML file anywhere in the project)",
+     length(list.files(failed$root, pattern = "[.]html$", recursive = TRUE)) == 0)
+  failed_log <- file.path(failed$root, "results", run_folder_name, "report_parts",
+                          "05_import_data", "output.txt")
+  ok("the failed step's output.txt, where the message points, holds its error",
+     file.exists(failed_log) &&
+       any(grepl("dummy failure in 05_import_data", readLines(failed_log), fixed = TRUE)))
 } else {
-  cat("SKIP: wrapper output.dir test (needs the Quarto CLI, scripts/ and yaml)\n")
+  cat("SKIP: wrapper test (needs the Quarto CLI, scripts/, yaml, evaluate and knitr)\n")
 }
 
 cat("\nAll summary-helper tests passed.\n")

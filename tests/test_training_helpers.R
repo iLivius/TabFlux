@@ -159,10 +159,13 @@ cat("PASS: every learner gets two distinct seeds, all within 100 of the step see
 stopifnot(identical(learner_seed(242L, "ranger", "tune"), 282L),
           identical(learner_seed(242L, "ranger", "refit"), 283L))
 cat("PASS: a learner's seed is fixed by its name (ranger: step + 40, refit step + 41)\n")
-qmd_lines <- readLines(file.path("analysis", "tabflux.qmd"))
-list_start <- grep("^all_methods <- list\\(", qmd_lines)
-list_end <- list_start + which(grepl("^\\)", qmd_lines[(list_start + 1):length(qmd_lines)]))[1]
-notebook_methods <- sub("^\\s*([a-z0-9_]+)\\s*=.*$", "\\1", qmd_lines[(list_start + 1):(list_end - 1)])
+# The list of offered learners (all_methods) is defined in step 02 of the run
+# (scripts/steps/02_methods_and_libraries.R; it was the notebook's "sourcing
+# pkgs" chunk). Read it from there.
+step_lines <- readLines(file.path("scripts", "steps", "02_methods_and_libraries.R"))
+list_start <- grep("^all_methods <- list\\(", step_lines)
+list_end <- list_start + which(grepl("^\\)", step_lines[(list_start + 1):length(step_lines)]))[1]
+notebook_methods <- sub("^\\s*([a-z0-9_]+)\\s*=.*$", "\\1", step_lines[(list_start + 1):(list_end - 1)])
 # every offered learner needs a number; the table may hold more (the
 # featureless dummy model the tests use, and retired learners, whose numbers
 # must never be handed out again)

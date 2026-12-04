@@ -15,15 +15,17 @@ if (is.null(current_cran) || identical(current_cran, "@CRAN@") || !nzchar(curren
 }
 message("Installing R packages from: ", getOption("repos")[["CRAN"]])
 
-# The CRAN packages the workflow calls by name: the ones analysis/tabflux.qmd
-# attaches (its base_pkgs list, apart from base R's parallel; plus mlr3fairness
-# when a protected attribute is set, mlr3torch for the MLP and reticulate for
-# TabPFN), the ones the notebook, R/ helpers and scripts use without listing
-# them there (conflicted, R.utils for .csv.gz input, digest, lgr, readr,
-# stringr, yaml), the learners' own packages (xgboost, torch) and the
-# installers (pacman, remotes). The other learner back-ends (glmnet; e1071 for
-# the SVM) are not listed: mlr3learners names them as optional packages
-# ("Suggests"), and dependencies = TRUE below installs those along with it.
+# The CRAN packages the workflow calls by name: the ones step 02 attaches (the
+# base_pkgs list in scripts/steps/02_methods_and_libraries.R, apart from base
+# R's parallel; plus mlr3fairness when a protected attribute is set, mlr3torch
+# for the MLP and reticulate for TabPFN), the ones the step files, R/ helpers
+# and scripts use without listing them there (conflicted, R.utils for .csv.gz
+# input, digest, lgr, readr, stringr, yaml), the learners' own packages
+# (xgboost, torch) and the installers (pacman, remotes). The other learner
+# back-ends (glmnet; e1071 for the SVM) are not listed: mlr3learners names them
+# as optional packages ("Suggests"), and dependencies = TRUE below installs
+# those along with it. evaluate and knitr, which the step runner needs, are
+# installed further down, in a call of their own.
 # Keep this list and base_pkgs in step when a package is added or dropped.
 cran_packages <- c(
   "callr", "compositions", "conflicted", "data.table",
@@ -94,6 +96,27 @@ missing_packages <- cran_packages[!vapply(
 
 if (length(missing_packages)) {
   install.packages(missing_packages, dependencies = TRUE)
+}
+
+# evaluate and knitr, for the step runner (R/tabflux_runner_helpers.R): it
+# records what each step prints and draws with evaluate, and lays that out in
+# the report with knitr, as Quarto does for a chunk. Both normally arrive with
+# the packages above (knitr comes with tidyverse, evaluate with knitr), so this
+# call usually installs nothing; it only makes sure they are there. They get a
+# call of their own, WITHOUT dependencies = TRUE: that option would also
+# install every optional package ("Suggests") the two name - for knitr that
+# includes rgl, magick, JuliaCall and tikzDevice - which the runner never uses
+# and which would only make the image bigger.
+runner_packages <- c("evaluate", "knitr")
+missing_runner_packages <- runner_packages[!vapply(
+  runner_packages,
+  requireNamespace,
+  quietly = TRUE,
+  FUN.VALUE = logical(1)
+)]
+
+if (length(missing_runner_packages)) {
+  install.packages(missing_runner_packages)
 }
 
 # mlr3extralearners is not on CRAN. r-universe serves it (and its

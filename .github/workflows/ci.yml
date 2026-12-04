@@ -33,11 +33,15 @@ jobs:
           df -h /
       - name: Build the image (no cache, fresh base)
         run: docker build --pull --no-cache -t tabflux:ci .
+      # TABFLUX_CI=1 tells tests/test_runner_fidelity.R that it runs here: it
+      # then fails, instead of printing SKIP and passing, when the image lacks
+      # Quarto or the TabPFN Python. This loop only looks at whether each test
+      # passed, so a skipped check would otherwise go unnoticed.
       - name: R unit tests
         run: |
           for t in tests/test_*.R; do
             echo "== $t =="
-            docker run --rm tabflux:ci Rscript "$t"
+            docker run --rm -e TABFLUX_CI=1 tabflux:ci Rscript "$t"
           done
 
   cfmd-smoke:

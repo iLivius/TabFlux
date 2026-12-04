@@ -1,17 +1,25 @@
 #!/usr/bin/env Rscript
 
-# Multi-level wrapper around analysis/tabflux.qmd.
+# Multi-level wrapper: one TabFlux run per taxonomic level, results stacked.
 #
-# The notebook models ONE taxonomic level per run: the raw ASV table, or the ASV
-# counts summed to phylum ... species. Comparing taxonomic levels needs one render
-# per level, so this script renders the notebook once per level ("child render"
-# below) and stacks the per-level metric tables into one.
+# One TabFlux run models ONE taxonomic level: the raw ASV table, or the ASV
+# counts summed to phylum ... species. Comparing taxonomic levels needs one run
+# per level, so this script runs TabFlux once per level ("child run" below) and
+# stacks the per-level metric tables into one. A child run has two parts:
+#   1. the computing: scripts/tabflux_run_level.R runs the 19 step files in
+#      scripts/steps/ one after another, in one R process;
+#   2. the report ("child render" below): Quarto renders analysis/tabflux.qmd,
+#      which computes nothing and only shows what the steps printed and drew.
 #
 # Data flow:
 #   config.yaml (dataset.tax_level = one level, or a YAML list of levels)
 #     -> one temporary one-level config per level
-#     -> `quarto render analysis/tabflux.qmd` once per level
-#        -> <date>_<ds>_<ver>_target_<t>_tax_<level>_saved_learners/metrics/*.csv
+#     -> `Rscript scripts/tabflux_run_level.R` once per level (the computing)
+#        -> <date>_<ds>_<ver>_target_<t>_tax_<level>_saved_learners/
+#             metrics/*.csv         (the tables stacked below)
+#             report_parts/<step>/  (what each step printed and drew)
+#     -> `quarto render analysis/tabflux.qmd` once per level (the report; only
+#        after every step of that level ran)
 #        -> tabflux_<ver>_<level>.html in the output directory
 #     -> <date>_<ds>_<ver>_multi_tax_results/
 #          performance_metrics_all_tax_levels.csv/.rds  (all levels stacked)
@@ -24,7 +32,12 @@
 # Usage, from the project root:
 #   Rscript scripts/run_multi_tax_levels.R
 #   Rscript scripts/run_multi_tax_levels.R config.yaml analysis/tabflux.qmd
-# Both arguments are optional: 1 = YAML config path, 2 = Quarto notebook path.
+# Both arguments are optional: 1 = YAML config path, 2 = the report template (a
+# Quarto .qmd file; analysis/tabflux.qmd by default). The template only SHOWS
+# each level's results: the computing is always done first, by the step files
+# in scripts/steps/. A notebook that computes (TabFlux 1.6.0 and earlier) does
+# not belong here: it would run the whole analysis a second time during the
+# render.
 # Example YAML input:
 #   dataset:
 #     tax_level:
@@ -357,7 +370,9 @@ output_dir <- normalizePath(output_dir, winslash = "/", mustWork = TRUE)
 combined_dir <- file.path(output_dir, paste(run_date, ds, ver, "multi_tax_results", sep = "_"))
 dir.create(combined_dir, recursive = TRUE, showWarnings = FALSE)
 
-# Print a short summary before the renders start.
+# Print a short summary before the runs start. "Notebook" is the report
+# template (argument 2), which only shows the results; the computing is done
+# by the step files in scripts/steps/.
 message("Wrapper config: ", config_path)
 message("Notebook: ", qmd_path)
 message("Taxonomic levels: ", paste(vapply(tax_levels, format_tax_level_label, character(1)), collapse = ", "))
@@ -372,9 +387,10 @@ combined_metrics <- vector("list", length(tax_levels))
 run_manifest <- vector("list", length(tax_levels))
 names(combined_metrics) <- vapply(tax_levels, make_tax_level_slug, character(1))
 
-# Render the single-level notebook once per requested level. Each pass: write a
-# one-level config -> quarto render -> move the HTML -> read that level's metrics
-# into the collectors. Levels run in turn; a failed level stops the whole run.
+# Run TabFlux once per requested level. Each pass: write a one-level config ->
+# run the step files (the computing) -> render the report -> move the HTML ->
+# read that level's metrics into the collectors. Levels run in turn; a failed
+# level stops the whole run.
 for (i in seq_along(tax_levels)) {
   tax_level_i <- tax_levels[[i]]
   tax_level_i_label <- format_tax_level_label(tax_level_i)
@@ -410,8 +426,9 @@ for (i in seq_along(tax_levels)) {
 
   # Work out where this child will write before it runs: the save folder (named by
   # build_tax_level_save_dir above), the metrics table inside it that gets stacked
-  # (performance_metrics_long.csv, from the notebook's metrics-export chunk), and
-  # the HTML report name (e.g. tabflux_demo_sgb.html).
+  # (performance_metrics_long.csv, written by step 17,
+  # scripts/steps/17_save_metrics.R), and the HTML report name (e.g.
+  # tabflux_demo_sgb.html).
   child_save_dir <- file.path(
     output_dir,
     build_tax_level_save_dir(
@@ -445,21 +462,42 @@ for (i in seq_along(tax_levels)) {
     length(tax_levels)
   ))
 
-  # Launch Quarto from analysis/ so the HTML and its companion _files/ directory
-  # land together; embed-resources needs that to resolve the lib files.
-  # `local({ ... })` scopes the directory change and on.exit() undoes it even if
-  # the render fails.
-  # The child reads its settings from three environment variables (notebook,
-  # first two chunks):
-  #   TABFLUX_CONFIG         -> the one-level config written above
-  #   TABFLUX_WORKDIR  -> project root (fallback for resolve_project_root)
-  #   TABFLUX_NOTEBOOK_PATH  -> notebook path (first choice for that search)
-  # Set here, inherited by Quarto, then put back. system2()'s own `env =` is
-  # tidier but Linux/macOS only; on Windows the child would render the full config.
-  # `status` is Quarto's exit code: 0 = rendered, anything else = failure.
+  # Run this level in two parts, one child process each, both started from
+  # analysis/ (the folder of the report template):
+  #   1. the computing: scripts/tabflux_run_level.R runs the 19 step files of
+  #      scripts/steps/ one after another in one R process, and saves what each
+  #      step printed and drew in <child_save_dir>/report_parts/<step>/;
+  #   2. the report: Quarto renders the report template (qmd_path), which only
+  #      shows those saved outputs. It starts only when part 1 succeeded, so a
+  #      level whose steps failed never gets a report.
+  # Why analysis/: Quarto writes the HTML and its companion _files/ directory
+  # there, and embed-resources needs them together to resolve the lib files.
+  # The step runner starts there too, as the R process Quarto started for the
+  # old computing notebook did, so R reads the same start-up files (.Renviron,
+  # .Rprofile). `local({ ... })` scopes the directory change and on.exit()
+  # undoes it even if a part fails.
+  # The two parts get their settings through four environment variables (each
+  # line says who reads it):
+  #   TABFLUX_CONFIG         -> the one-level config written above (step 02
+  #                             reads it)
+  #   TABFLUX_WORKDIR        -> project root (fallback for resolve_project_root
+  #                             in step 01; the runner and the report find R/
+  #                             through it)
+  #   TABFLUX_NOTEBOOK_PATH  -> report template path (step 01 starts its search
+  #                             for the project root in its folder)
+  #   TABFLUX_RUN_DIR        -> child_save_dir: the runner stops if step 03
+  #                             makes a different run folder, and the report
+  #                             reads report_parts/ from this folder
+  # Set here, inherited by both child processes, then put back. system2()'s own
+  # `env =` is tidier but Linux/macOS only; on Windows the child would run with
+  # the full config.
+  # `status` holds the two exit codes (0 = success, anything else = failure):
+  # status$run for the computing, status$render for the report (NA when the
+  # report was not attempted because the computing failed).
   status <- local({
     old_wd <- setwd(dirname(qmd_path))
-    old_env <- Sys.getenv(c("TABFLUX_CONFIG", "TABFLUX_WORKDIR", "TABFLUX_NOTEBOOK_PATH"),
+    old_env <- Sys.getenv(c("TABFLUX_CONFIG", "TABFLUX_WORKDIR", "TABFLUX_NOTEBOOK_PATH",
+                            "TABFLUX_RUN_DIR"),
                           unset = NA)
     on.exit({
       setwd(old_wd)
@@ -476,19 +514,64 @@ for (i in seq_along(tax_levels)) {
     Sys.setenv(
       TABFLUX_CONFIG = child_config_path,
       TABFLUX_WORKDIR = workdir,
-      TABFLUX_NOTEBOOK_PATH = qmd_path
+      TABFLUX_NOTEBOOK_PATH = qmd_path,
+      TABFLUX_RUN_DIR = child_save_dir
     )
-    system2(
-      quarto_bin,
-      args = c("render", qmd_path, "--output", child_output_filename),
+
+    # Part 1, the computing: every step of this level, in a fresh R process.
+    # The runner prints a start and an end line for each step, and the steps'
+    # own output, to the console (printed text can arrive late, in bursts; see
+    # run_step() in R/tabflux_runner_helpers.R). Exit status 0 = every step ran;
+    # anything else = the run stopped (a step failed, step 03 made a different
+    # run folder, or the run could not start), and the runner's last lines
+    # say why.
+    run_status <- system2(
+      file.path(R.home("bin"), "Rscript"),
+      file.path(workdir, "scripts", "tabflux_run_level.R"),
       stdout = "",
       stderr = ""
     )
+
+    # Part 2, the report: only after a complete run. NA = not attempted.
+    render_status <- NA
+    if (identical(run_status, 0L)) {
+      render_status <- system2(
+        quarto_bin,
+        args = c("render", qmd_path, "--output", child_output_filename),
+        stdout = "",
+        stderr = ""
+      )
+    }
+
+    list(run = run_status, render = render_status)
   })
 
   # Stop immediately if one child run fails so the combined output never mixes
-  # completed and incomplete levels.
-  if (!identical(status, 0L)) {
+  # completed and incomplete levels. One message per part, so the console says
+  # where to look:
+  #   - "Child run failed": the step runner (part 1) stopped. Its last lines,
+  #     just above this message, say why: a step failed (its code stopped with
+  #     an error, or its figures could not be written), step 03 made a
+  #     different run folder from child_save_dir, or the runner could not
+  #     start (e.g. the evaluate or knitr package is missing). Only a step that
+  #     failed after step 03 had set up the run folder saved its output, error
+  #     included, in report_parts/<step>/output.txt; in every other case
+  #     nothing was saved for this run (a report_parts/ folder already there
+  #     is from an earlier run). No report is rendered.
+  #   - "Child render failed": every step ran, but Quarto could not build the
+  #     report (Quarto's own error is printed above it). The step outputs are
+  #     all saved, so the report alone can be rebuilt later without computing
+  #     again (see the first chunk of analysis/tabflux.qmd).
+  if (!identical(status$run, 0L)) {
+    stop(
+      sprintf("Child run failed for taxonomic level '%s': the step runner stopped with status %s.\n",
+              tax_level_i_label, status$run),
+      "Its last lines above say why. When a step failed after step 03 had set up the run folder, ",
+      sprintf("that step's output, error included, is also in report_parts/<step>/output.txt inside %s.",
+              child_save_dir)
+    )
+  }
+  if (!identical(status$render, 0L)) {
     stop(sprintf("Child render failed for taxonomic level '%s'.", tax_level_i_label))
   }
 
