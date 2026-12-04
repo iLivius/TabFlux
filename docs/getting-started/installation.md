@@ -98,8 +98,8 @@ separate from this code: testing, evaluation and non-commercial research (see
 
 For interactive work, two environments: R and its packages in one, TabPFN and PyTorch
 in the other, because the two torch stacks cannot share an R session. How to run the
-notebook chunk by chunk from them, or inside the container instead:
-[chunk by chunk](interactive.md).
+step files one by one from them, or inside the container instead:
+[step by step](interactive.md).
 
 ```bash
 conda env create -f conda/tabflux-r.yml            # R 4.5, the workflow
@@ -115,7 +115,7 @@ or through the `TABPFN_*` variables below. A non-empty value in the config wins.
 !!! warning "The conda route is not reproducible the way the container is"
 
     `conda env create` resolves the newest package versions that satisfy the file,
-    and the notebook installs any missing R package from CRAN at run time, so two
+    and TabFlux installs any missing R package from CRAN at run time (step 02), so two
     machines set up a month apart can differ. Use it to develop; use the container
     for anything whose numbers you intend to report.
 
@@ -129,7 +129,7 @@ is empty: `conda_root` and `python` are empty unless the config sets them, while
 
 | variable | meaning | example |
 |---|---|---|
-| `TABPFN_CONDA_ROOT` | the conda installation holding the environment | `/home/me/miniforge3` |
+| `TABPFN_CONDA_ROOT` | the conda installation holding the environment | `<conda root>`, the folder `conda info --base` prints |
 | `TABPFN_ENV_NAME` | the environment name | `tabflux-tabpfn35-gpu` |
 | `TABPFN_PYTHON` | an interpreter path; set it instead of the name to pin Python directly | `…/envs/tabflux-tabpfn35-gpu/bin/python` |
 | `TABPFN_MODEL_VERSION` | `v2.5` or `v3.5` | `v3.5` |
@@ -142,10 +142,12 @@ With the `tabpfn` 9.0 package of the container, the v2.5 download also needs the
 Labs licence acceptance, as for 3.5.
 
 **3.5** weights (one file, ~876 MB) download after a one-time licence acceptance on your
-Prior Labs account; a `quarto render` cannot open a browser, so put the account token in
-`~/.Renviron` as above. The package caches both under `~/.cache/tabpfn/`. Under `quarto
-render` the `TABPFN_*` values belong in `~/.Renviron` or the shell: the project-level
-`.Renviron` is read only when the token is resolved, after Python has been bound, so it
+Prior Labs account; a run started by the wrapper, `scripts/run_multi_tax_levels.R`, is
+not interactive, so put the account token in `~/.Renviron` as above. The package caches
+both under `~/.cache/tabpfn/`. In a run started by the wrapper, the `TABPFN_*` values
+belong in `~/.Renviron` or the shell: R starts in `analysis/` and does not read the
+project-level `.Renviron` at start-up; step 02 reads that file only when it looks for
+the token, after it has chosen the Python and possibly after Python has started, so it
 is reliably honoured for `HF_TOKEN` alone.
 
 !!! warning "conda-forge PyTorch and the loader path"
@@ -153,6 +155,7 @@ is reliably honoured for `HF_TOKEN` alone.
     The v2.5 environment, `tabflux-tabpfn-gpu`, uses the conda-forge PyTorch build, which is
     linked against MKL. An embedded Python interpreter finds those libraries only
     through `LD_LIBRARY_PATH`, and a running process cannot set that for itself. The
-    multi-rank wrapper does it for every render it starts; a direct
-    `quarto render analysis/tabflux.qmd` needs it exported first. The container has no
-    such problem.
+    multi-rank wrapper sets it for every run it starts; to run the step files by hand
+    with this environment, export it in the shell you start R or the editor from:
+    `export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$(conda info --base)/envs/tabflux-tabpfn-gpu/lib"`.
+    The container has no such problem.

@@ -26,11 +26,11 @@ or `ASV_2743823e7602 (o__Hyphomicrobiales--other; f__Rhizobiaceae)` for an ASV n
 The CSV files keep the model's column names; `feature_name_map.csv` links model name,
 original name and figure label.
 
-### Same values on every render
+### Same values on every run
 
 The explained samples are drawn with the run seed, and each sample's random
 combinations of the other taxa start from a seed of its own, made from the run seed and
-the sample. So the values are the same on every render and do not depend on which other
+the sample. So the values are the same on every run and do not depend on which other
 samples are explained. The model explained is the same one too: the final models are
 refit with their own seed (see [Random numbers](learners.md#random-numbers)).
 
@@ -38,12 +38,12 @@ The raw values are saved in the run folder as `<method>_shap_values.rds`, with w
 depend on: the training samples and their classes, the samples explained, the number of
 draws per Shapley value (`importance.shap_sample_size`, `tabpfn_shap_sample_size` for
 TabPFN), the seed, the `iml` version, the model's settings and the versions of the R
-packages it is built with, and its probabilities on the training samples. A re-render
-that finds all of these unchanged reads the values back instead of computing them again,
-which for TabPFN saves about 10 s per explained sample; the report says so. Change any
-of them, retune the model for instance, and the values are computed anew. TabPFN's own
-code (Python) is not among the versions; a changed TabPFN shows in its probabilities
-instead.
+packages it is built with, and its probabilities on the training samples. A rerun into
+the same run folder that finds all of these unchanged reads the values back instead of
+computing them again, which for TabPFN saves about 10 s per explained sample; the report
+says so. Change any of them, retune the model for instance, and the values are computed
+anew. TabPFN's own code (Python) is not among the versions; a changed TabPFN shows in
+its probabilities instead.
 
 For TabPFN, and for every learner when `preprocessing.learner_fallback` is true, values
 in which a sample got 0 for every taxon are not saved, and the report warns: that is
@@ -101,7 +101,7 @@ grows with samples × taxa × permutations. These settings bound it:
 
 `perm` shuffles one feature at a time and records how much a metric drops. It is cheaper
 and works for any model, but it is unsigned: it says a taxon matters, not for which
-class. The shuffles are seeded from the run seed, so a re-render gives the same scores.
+class. The shuffles are seeded from the run seed, so a rerun gives the same scores.
 Output: `metrics/permutation_importance.csv`.
 
 ## Reading the result

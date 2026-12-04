@@ -117,7 +117,7 @@ tuned with `num_jobs` workers when TabPFN is in the same run.
 
 ## What is cached, and how to retune
 
-A re-render reuses the saved tuning archive and model in the run folder. To retune from
+A rerun into the same run folder reuses the saved tuning archive and model. To retune from
 scratch, delete `<method>_tuned_instance.rds` and `<method>_tuned_learner.rds`, or bump
 `dataset.version`. Deleting only the learner file refits the best setting from the saved
 archive without a new search. Give every test run its own version, or a later full run
@@ -127,22 +127,22 @@ need no deleting: they are computed again when the model changes.
 ### Random numbers
 
 Tuning and fitting draw random numbers: the inner folds, the settings a tuner tries, the
-trees of a forest. Every step that draws them starts from its own seed, derived from
+trees of a forest. Every stage that draws them starts from its own seed, derived from
 `execution.seed`: the split of the samples into outer folds, the feature selection, the
 tuning and refits inside each outer fold, the final models, the samples SHAP explains.
-Within a step every learner has its own seed too, tied to its name, one for its tuning
-and one for its refit. So:
+In each outer fold and for the final models, every learner has its own seed too, tied to
+its name, one for its tuning and one for its refit. So:
 
 - a learner's results do not depend on the other learners in `methods.pick`, on their
   order, or on whether they ran at all: the random forest scores the same alone as next
   to TabPFN;
-- a re-render that reuses the run folder gives the same numbers as the render that
+- a rerun that reuses the run folder gives the same numbers as the run that
   wrote it, including the final models and their SHAP values.
 
-Up to 1.6.0 the learners of a step shared one random stream, so adding, removing or
-reordering a learner could change the others' results, and a re-render refit the final
+Up to 1.6.0 the learners of a stage shared one random stream, so adding, removing or
+reordering a learner could change the others' results, and a rerun refit the final
 models on a different stream. Do not resume a run folder written by 1.6.0 or earlier:
-its folds and saved models were drawn the old way; render into a new run folder instead
+its folds and saved models were drawn the old way; use a new run folder instead
 (change `dataset.version`). TabFlux stops with a message when an outer fold's saved
 predictions or tuning were made for other samples than the same fold uses now. The same
 happens after a change that moves samples between the folds: the seed, the fold

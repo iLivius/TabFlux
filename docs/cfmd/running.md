@@ -88,10 +88,11 @@ models.
 The final model of each learner is tuned once on all the training data, before the folds
 start. Per fold, each learner takes 1.6–2.2 min, except fold 3 at 2.7–3.5 min: its
 selection kept 550 SGBs. The outer loop — selection, tuning and scoring, three learners,
-all five folds — accounts for 37.5 min of the wall clock; the SHAP pass and the render
+all five folds — accounts for 37.5 min of the wall clock; the SHAP pass and the report
 take 51 min after it.
-TabPFN is not trained — the training table is passed as context at prediction time — so
-its tuning line is the cost of evaluating one fixed setting across the inner resampling.
+TabPFN is not trained — the training table is passed as context at prediction time — and
+has one fixed setting, so its line is the cost of fitting that setting once on each
+training set, as a check that it runs.
 
 The inner resampling, which ranks candidate settings inside each outer fold and whose
 scores are never reported, is k-fold over the groups (`evaluation.inner_folds`, 5 here)

@@ -2,11 +2,25 @@
 
 Why the workflow is shaped the way it is.
 
-## One notebook, one configuration file
+## Plain R steps, one configuration file
 
-The whole analysis is a single Quarto notebook, `analysis/tabflux.qmd`, driven by a
-plain-text `config.yaml`. The functions the notebook calls live in `R/` with plain-script
-tests.
+The analysis is 19 plain R scripts, the step files in `scripts/steps/`, driven by a
+plain-text `config.yaml`. For each taxonomic level, the wrapper
+`scripts/run_multi_tax_levels.R` starts the step runner, `scripts/tabflux_run_level.R`,
+which runs the steps in order in one R process. The functions the steps call live in
+`R/`, with plain-script tests. The report template, `analysis/tabflux.qmd`, computes
+nothing: Quarto turns it into the HTML report, which lays out what each step printed and
+drew.
+
+Up to TabFlux 1.6.0 this code sat in the chunks of one Quarto notebook, which computed
+while Quarto rendered it. As step files, each step starts with a header that says what
+it takes in, what it does and produces, and which steps must run before it. A failed
+run names the step that failed and, once step 03 has made the run folder, keeps that
+step's log in it, error included. The report is put together from each step's saved
+output, so it can be rebuilt without computing again, and it looks as before: each
+step's text and figures are laid out as Quarto lays out a chunk's output. Any step can
+also be run by hand in RStudio, Positron or VS Code, after the steps its header names,
+with every object it makes left in R to inspect.
 
 ## The honest estimate is the default
 
@@ -62,9 +76,13 @@ An R workflow that calls Python through `reticulate` has two runtimes to reprodu
 image pins both, installs every R package as a precompiled binary from a date-pinned
 repository, and carries its own CUDA libraries inside the PyTorch wheel. Continuous
 integration builds that image from scratch on a clean runner, runs the R unit tests
-inside it, then renders a three-dataset cut of the public demo on CPU with the random
+inside it, then runs a three-dataset cut of the public demo on CPU with the random
 forest — on every push to `main` and every pull request. A clean runner has no TabPFN
-licence token, so this check does not exercise the TabPFN path.
+licence token, so this check does not exercise the TabPFN path. One unit test guards the
+report itself: the step runner and the report template copy how knitr and Quarto record
+and lay out a chunk's output, details that belong to the package versions in the image,
+so the test renders the same toy code once as notebook chunks and once through both, and
+requires identical HTML.
 
 ## No data in the repository
 

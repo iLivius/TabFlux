@@ -33,7 +33,7 @@ environment first.
 
 | key | meaning |
 |---|---|
-| `seed` | the global seed. Every step that draws random numbers (the split into outer folds, feature selection, the tuning inside each outer fold, the final models, SHAP) is seeded again from it, and within a step every learner gets its own seed, so a learner's results do not depend on the other learners. They still depend on the settings, for some tuners on the number of cores, and on the hardware; see [Random numbers](../workflow/learners.md#random-numbers) |
+| `seed` | the global seed. Every stage that draws random numbers (the split into outer folds, feature selection, the tuning inside each outer fold, the final models, SHAP) is seeded again from it, and within a stage every learner gets its own seed, so a learner's results do not depend on the other learners. They still depend on the settings, for some tuners on the number of cores, and on the hardware; see [Random numbers](../workflow/learners.md#random-numbers) |
 | `num_threads` | cores one learner may use internally; `auto` = all |
 | `num_jobs` | parallel R workers for tuning the R learners; `auto` = one per group when `dataset.group` is set, `evaluation.inner_folds` otherwise, never more than `num_threads`. TabPFN always stays single-process |
 | `future_globals_max_gb` | the size limit for objects shipped to the workers |
@@ -131,7 +131,13 @@ other two empty). The natural place for all of them is `~/.Renviron`.
 | `HF_TOKEN` | Hugging Face token for the v2.5 weights (also read as `HUGGINGFACE_HUB_TOKEN`) |
 | `TABPFN_TOKEN`, `TABPFN_NO_BROWSER=1` | the Prior Labs account token for the 3.5 weights in non-interactive runs; the container image sets `TABPFN_NO_BROWSER=1` |
 | `GITHUB_TOKEN` | optional; raises the API rate limit for the cFMD listing |
-| `TABFLUX_CONFIG` | the config file a render reads; set by the wrapper for every child render |
+| `TABFLUX_CONFIG` | the config file the steps read; unset = `config.yaml` in the project folder (a relative path also counts from there). The wrapper sets it to a one-level copy of its config for every taxonomic level; set it yourself to [run the steps by hand](../getting-started/interactive.md) with another config, e.g. `config_cfmd_demo.yaml` |
+| `TABFLUX_RUN_DIR` | the run folder the report shows. The wrapper sets it for every level, and the run stops after step 03 if that step makes a different folder. Set it yourself only to rebuild a report, as a full path: [Rebuild the report](../getting-started/interactive.md#rebuild-the-report) |
+| `TABFLUX_WORKDIR` | the project folder (the one holding `config.yaml`, `R/` and `input/`), set by the wrapper for every level. Step 01 uses it as a last resort, when its other ways of finding the project folder fail (the header of `scripts/steps/01_project_setup.R` lists them); set it for a run by hand that stops with `Could not resolve the project root` |
+| `TABFLUX_NOTEBOOK_PATH` | a file inside the project folder: step 01 starts its search for the project folder there and walks up one folder at a time. The wrapper sets it to the report template, `analysis/tabflux.qmd` (the variable's name dates from TabFlux 1.6.0 and earlier, when that file was the notebook); not needed for a run by hand |
 
 A blank `HF_TOKEN=` in a project-level `.Renviron` masks a working global value: keep
 only the variables you override there.
+
+Leave the four `TABFLUX_*` variables out of every `.Renviron` file: R reads such a file
+when it starts, and its values replace the ones the wrapper sets for each level.

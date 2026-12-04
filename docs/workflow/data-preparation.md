@@ -76,8 +76,9 @@ Two mechanisms, and the second replaces the first.
 
 **Filtering** (`preprocessing.filtering`) is a cheap filter inside every learner's
 preprocessing graph: constant-feature removal at minimum, variance, correlation or
-information-gain filters when asked. It is ignored while `selecting: true`, when the
-notebook forces `"minimal"`.
+information-gain filters when asked. It is ignored while `selecting: true`, when
+[step 10](structure.md#the-19-steps) (Prepare Modeling Inputs) forces `"minimal"`; the
+report says so when another value was set.
 
 **Selection** (`preprocessing.selecting: true`) runs on the training data alone, and
 with `nested: true` again inside every outer fold:

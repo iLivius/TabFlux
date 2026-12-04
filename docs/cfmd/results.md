@@ -126,8 +126,9 @@ taxa that move its predicted probability most:
 Bar length is the mean |SHAP value| for that category. Colour is the sign of the
 Spearman correlation between the taxon's value and its SHAP value (`direction_rho` in
 `metrics/shap_class_contributions.csv`): blue, more of the taxon raises the category's
-probability; red, it lowers it. The figure is the notebook's `importance_by_class`,
-drawn from this run's saved SHAP values.
+probability; red, it lowers it. The figure is `importance_by_class` from the report's
+Feature Importance section ([step 19](../workflow/structure.md#the-19-steps)), drawn
+from this run's saved SHAP values.
 
 | category | more of it raises P(category) | more of it lowers P(category) |
 |---|---|---|

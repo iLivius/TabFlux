@@ -67,6 +67,16 @@ one of each here, since the demo runs SGB alone. The run folder's `metrics/` hol
 
 Read the HTML report first; it contains the same numbers with the figures.
 
+**Where the report comes from.** The image's default command is the wrapper,
+`Rscript scripts/run_multi_tax_levels.R config_cfmd_demo.yaml`. For each taxonomic
+level it starts the step runner, `scripts/tabflux_run_level.R`. The step runner runs the
+19 step files in `scripts/steps/` (one for each part of the report) one after another in
+one R process, and saves what each step prints and draws in the run folder's
+`report_parts/`. Once every step has run, Quarto puts the report together from those
+parts. The console names each step as it starts and ends; a long step may stay quiet for
+a while, then print several lines at once. The report can be rebuilt from the run folder
+without computing again: [rebuild the report](interactive.md#rebuild-the-report).
+
 ## Smaller and faster
 
 SHAP is the largest single cost; `importance.method: none` removes it. Copy
@@ -132,10 +142,11 @@ point anywhere):
 | how | command | output |
 |---|---|---|
 | every level | `Rscript scripts/run_multi_tax_levels.R` | one `tabflux_<version>_<level>.html` report per level and its run folder in `output.dir` (the project root when empty), plus the stacked `*_multi_tax_results/` |
-| one level | `quarto render analysis/tabflux.qmd` (with `tax_level` set to a single string) | `analysis/tabflux.html` and the run folder |
-| interactive | open `analysis/tabflux.qmd` in RStudio, RStudio Server, Positron or VS Code with the `tabflux-r` environment and run the chunks ([chunk by chunk](interactive.md#rstudio-rstudio-server-positron)) | in-session objects and the run folder |
+| one level | the same command, with a single level in `dataset.tax_level` | the same, for that level |
+| report only | `TABFLUX_RUN_DIR=<full path of the run folder> quarto render analysis/tabflux.qmd` ([rebuild the report](interactive.md#rebuild-the-report)) | `analysis/tabflux.html`, built from what that run saved; nothing is recomputed |
+| step by step | run the 19 files of `scripts/steps/` in order, without restarting R, in RStudio, RStudio Server, Positron or VS Code with the `tabflux-r` environment ([step by step](interactive.md#rstudio-rstudio-server-positron)) | objects in R and the run folder; no report |
 
-To run the chunks inside the container instead, with the image's R and packages, open
-the repository in VS Code's dev container: [chunk by chunk](interactive.md#vs-code-in-the-container).
+To run the steps inside the container instead, with the image's R and packages, open
+the repository in VS Code's dev container: [step by step](interactive.md#vs-code-in-the-container).
 
 What the files must look like and which settings matter: [your own data](your-data.md).

@@ -1,27 +1,32 @@
 # Output files
 
-Each render writes one self-describing run folder,
+Each run writes one self-describing run folder (step 03, Set Parameters, creates it),
 `<date>_<id>_<version>_target_<target>_tax_<level>_saved_learners/`, in the project
 root or under `output.dir`. If you open only two things: the HTML report, and
 `metrics/lodo_metrics.csv` (or `external_test_metrics.csv` when a test set is
-configured). The "written by" column names the notebook section, which you can search
-for in the report.
+configured). The "written by" column names the report section; the step file of the
+same name in `scripts/steps/` writes the file (Benchmark: `14_benchmark.R`; all 19 are
+listed under [The 19 steps](../workflow/structure.md#the-19-steps)).
 
 ## The report
 
 `tabflux_<version>_<level>.html`, the self-contained report with every figure and
 table. The wrapper writes it next to the run folder, in `output.dir` (the project root
-when empty), not inside it. A direct `quarto render analysis/tabflux.qmd` writes
-`analysis/tabflux.html` instead.
+when empty), not inside it. It is made in two parts, for each level: the step runner
+(`scripts/tabflux_run_level.R`, started by the wrapper) runs the 19 steps and saves what
+each printed and drew in the run folder, under `report_parts/`; once every step has
+run, Quarto lays those files out as the report, computing nothing. To build it again
+from a finished run folder without computing, see
+[Rebuild the report](../getting-started/interactive.md#rebuild-the-report).
 
 ## The run folder
 
 | file | what it holds | written by |
 |---|---|---|
-| `<method>_tuned_learner.rds`, `<method>_tuned_instance.rds` | the final tuned learner and its tuning archive; reused on re-render | Train models |
-| `<method>_shap_values.rds` | the raw Shapley values of the explained model, with what they depend on (training samples, explained samples, SHAP settings, seed, the model's settings, R package versions and probabilities); a re-render reads them back when all of it is unchanged | Feature Importance |
+| `<method>_tuned_learner.rds`, `<method>_tuned_instance.rds` | the final tuned learner and its tuning archive; reused by a rerun into the same run folder | Train models |
+| `<method>_shap_values.rds` | the raw Shapley values of the explained model, with what they depend on (training samples, explained samples, SHAP settings, seed, the model's settings, R package versions and probabilities); a rerun reads them back when all of it is unchanged | Feature Importance |
 | `timings.csv` | wall clock per learner for the final models | Train models |
-| `outer_fold_NN/` | one folder per outer fold: that fold's `predictions_<method>.rds` and, in a nested run, its `selected_features.csv` (when feature selection is on), `<method>_tuned_*.rds` and `timings.csv`. It is the resume cache: a rerun skips every fold whose predictions are there, and stops with a message if a fold's saved predictions or tuning were made for other samples than the fold uses now (then render into a new run folder: change `dataset.version`) | Benchmark |
+| `outer_fold_NN/` | one folder per outer fold: that fold's `predictions_<method>.rds` and, in a nested run, its `selected_features.csv` (when feature selection is on), `<method>_tuned_*.rds` and `timings.csv`. It is the resume cache: a rerun skips every fold whose predictions are there, and stops with a message if a fold's saved predictions or tuning were made for other samples than the fold uses now (then use a new run folder: change `dataset.version`) | Benchmark |
 | `feature_name_map.csv` | original taxon name → model-safe column name, and the label the figures show (`feature_label`: the original name; at ASV level the ID plus the last two named ranks of its taxonomy) | Import Data |
 | `normalization.json`, `reference_features.csv` | the normalisation settings and the full pre-selection feature space, for aligning new data | Normalize Abundances |
 | `calibration.json` | the Platt correction fitted on the out-of-fold probabilities, for rescaling probabilities on new data; written whenever `calibration: platt` is set on a binary target, external test set or not | Benchmark |
@@ -46,6 +51,7 @@ when empty), not inside it. A direct `quarto render analysis/tabflux.qmd` writes
 | `metrics/shap_class_contributions.csv` | one row per taxon × class: `mean_phi` (signed mean), `mean_abs_phi` (mean absolute value, the strength), `direction_rho` (Spearman correlation between `value_model` and the SHAP value; `NA` when either does not vary) and `direction` (more of the taxon raises or lowers the probability of that class, or no variation) | Feature Importance |
 | `metrics/permutation_importance.csv` | permutation importance (`importance.method: perm`) | Feature Importance |
 | `figures/*.png`, `*.svg` | print-resolution copies of the result figures a run produces: `out_of_fold_by_class`, `internal_test_by_class`, `per_group_balanced_accuracy`, `calibration_curve`, `importance_<method>`, and `importance_by_class`, the most influential taxa per class (mean \|SHAP\|), coloured by direction; 300 dpi PNG for slides, SVG for print | Benchmark, Prediction, Feature Importance |
+| `report_parts/<step>/` | one folder per step (e.g. `report_parts/14_benchmark/`) with what the step printed and drew, which the report lays out: `output.txt`, the step's log (printed text, `[figure NN]` where a figure was drawn, messages, warnings and any error; the report shows the text, the figures and the error, not the messages and warnings); `output.rds`, the text and figure list the report reads; `fig_01.png`, `fig_02.png` …, the step's figures (300 dpi). A rerun into the same run folder replaces it all once step 03 has run | every step, saved by the step runner (a run by hand saves nothing here) |
 
 SHAP values are measured against the model's average prediction, so over the explained
 samples a taxon's pushes up and down largely cancel: a strong taxon can have a
@@ -101,5 +107,6 @@ learner$predict_newdata(new_table)     # columns aligned to reference_features.c
                                        # normalised with normalization.json
 ```
 
-The notebook's External Test Set section does exactly this alignment and normalisation;
-the simplest way to score new samples is to hand them over as `input.test_*` files.
+The External Test Set step (`scripts/steps/18_external_test.R`) does exactly this
+alignment and normalisation; the simplest way to score new samples is to hand them over
+as `input.test_*` files.

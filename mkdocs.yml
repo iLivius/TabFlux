@@ -80,7 +80,7 @@ nav:
       - Installation: getting-started/installation.md
       - Quick start: getting-started/quick-start.md
       - Your own data: getting-started/your-data.md
-      - Chunk by chunk: getting-started/interactive.md
+      - Step by step: getting-started/interactive.md
   - How it works:
       - Code structure: workflow/structure.md
       - From table to features: workflow/data-preparation.md

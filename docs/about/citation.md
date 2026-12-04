@@ -29,6 +29,10 @@ Cite the components a run relied on. The list follows the order of a run.
   <https://doi.org/10.5281/zenodo.5960048>
 - Ushey K, Allaire JJ, Tang Y. reticulate: Interface to Python. R package.
   <https://rstudio.github.io/reticulate/>
+- Xie Y. knitr: A General-Purpose Package for Dynamic Report Generation in R. R package.
+  <https://yihui.org/knitr/>
+- Wickham H, Xie Y. evaluate: Parsing and Evaluation Tools that Provide More Details
+  than the Default. R package. <https://evaluate.r-lib.org/>
 - Bengtsson H (2021). A unifying framework for parallel and distributed processing in R
   using futures. *The R Journal* 13(2):208–227. <https://doi.org/10.32614/RJ-2021-048>
 

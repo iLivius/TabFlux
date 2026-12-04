@@ -49,8 +49,8 @@ TabPFN is a different type of learner. The version described by Hollmann and col
 to condition on labelled examples at inference [8]. Prior Labs released TabPFN-3.5 in
 2026 [9]; its model card states that it is trained purely on synthetic tabular tasks and
 predicts in a forward pass [10]. TabFlux averages eight such passes per prediction, the
-number stored in the checkpoint, and a nested evaluation still calls the learner for
-every inner and outer fold. TabFlux uses the TabPFN-3.5 checkpoint by default; v2.5 is
+number stored in the checkpoint, and a nested evaluation still calls TabPFN again in
+every outer fold. TabFlux uses the TabPFN-3.5 checkpoint by default; v2.5 is
 selectable through `runtime.tabpfn.model_version`. Its performance on microbial profiles
 has to be established on the same held-out groups, and with the same metrics, as the
 other learners in a run.
@@ -85,8 +85,8 @@ report summarises them and `metrics/shap_values.csv` holds the per-sample values
 A worked example uses food metagenome profiles from the public
 [cFMD resource](https://github.com/SegataLab/cFMD) [5]. TabFlux starts from profiles
 rather than raw reads. For user-supplied data, a run needs one configuration file and
-three input tables, plus three more for an optional external test set; the Quarto
-workflow produces an HTML report with machine-readable results.
+three input tables, plus three more for an optional external test set; it writes an
+HTML report, made with Quarto, and machine-readable results.
 
 !!! note "Model licence"
 

@@ -31,7 +31,7 @@ S2,study_A,control
 S3,study_B,case
 ```
 
-## What the import step enforces
+## What the import and preprocessing steps enforce
 
 - **Feature identity at ASV level comes from the sequence, never from the id.**
   `ASV_12` is assigned per dataset in input order, so the same id names different

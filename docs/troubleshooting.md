@@ -2,6 +2,13 @@
 
 Messages you may meet, what they mean, and what to do.
 
+Many of them are errors that stop one of the 19 steps of a run (the step files in
+`scripts/steps/`). In a run started by the wrapper, the console then shows the step and
+the message as `Step <step> failed: <message>`, for example
+`Step 02_methods_and_libraries failed: HF_TOKEN missing. …`, and the wrapper stops with
+`Child run failed for taxonomic level '…'` (see
+[A taxonomic level stops](#a-taxonomic-level-stops)).
+
 ## The run stops at the start
 
 **`Only 1 class left in the target column '…' — a classifier needs at least two.`** —
@@ -16,16 +23,53 @@ choose another `outer`.
 protected attribute: a group held out of training has no samples inside that fold to
 compare against. Use a different column, or leave `pta` empty.
 
-**`Multiple taxonomic levels detected`** — `dataset.tax_level` is a list. Use the wrapper,
-or set one level for a direct render.
+**`Multiple taxonomic levels detected`** — `dataset.tax_level` lists several levels, but
+one run of the steps models one level. The wrapper gives each level its own one-level
+copy of the config; run by hand ([Run it step by step](getting-started/interactive.md)),
+the steps read the config as it is. Run the wrapper, which runs the levels one at a
+time, or keep a single level in the config.
+
+## A taxonomic level stops
+
+For each taxonomic level the wrapper starts the step runner
+(`scripts/tabflux_run_level.R`), which runs the 19 steps one after another in one R
+process; once every step has run, Quarto builds the level's report from what they saved.
+
+**`Child run failed for taxonomic level '…'`** — the step runner of that level stopped:
+the level gets no report, and the wrapper stops without running the levels after it.
+The step runner's last lines, just above, say why; a failed step prints
+`Step <step> failed: <message>`. When the step failed after step 03 (Set Parameters) had
+made the run folder, the next line gives the path of its saved output,
+`<run folder>/report_parts/<step>/output.txt`: what the step printed, its messages and
+warnings, and the error. Any other stop is only in the console, and a `report_parts/`
+folder already in that run folder is then from an earlier run.
+
+**`Step 03 made a different run folder from the one the wrapper expects.`** — step 03
+built the run folder from the config the steps read, and it is not the folder the
+wrapper worked out for this level. Both paths are printed below the message; the part
+that differs (output folder, date, id, version, target or level) points to the setting.
+A `TABFLUX_CONFIG` or `TABFLUX_RUN_DIR` line in a `.Renviron` file can cause it: R reads
+that file when it starts, and its values replace the ones the wrapper sets, so remove
+the line. No step output is saved.
+
+**`The step runner needs the R package '…'`** — the step runner uses the R package
+evaluate to record what each step prints and draws, and the report uses knitr to lay it
+out. The step runner checks for both before step 01, so nothing has run yet. Install the
+one named, as the message says; the container image and `conda/install_r_packages.R`
+include both.
+
+**`Child render failed for taxonomic level '…'`** — every step ran, but Quarto could not
+build the report (its own error is printed above), and the wrapper stops. The results
+and step outputs are all in the run folder, so the report can be rebuilt without
+computing again: [Rebuild the report](getting-started/interactive.md#rebuild-the-report).
 
 ## TabPFN
 
 **`HF_TOKEN missing.`** (v2.5 only) — put `HF_TOKEN=hf_…` in `~/.Renviron`. A blank
 `HF_TOKEN=` in a project-level `.Renviron` masks the global value.
 
-**The 3.5 weights will not download in a render** — the package wants a browser for the
-licence step. Accept the licence once at the Prior Labs site, then set
+**The 3.5 weights will not download in a non-interactive run** — the package wants a
+browser for the licence step. Accept the licence once at the Prior Labs site, then set
 `TABPFN_TOKEN=…` and `TABPFN_NO_BROWSER=1` in `~/.Renviron`. The weights and the token
 are cached under `~/.cache/tabpfn/`. In the container, export `TABPFN_TOKEN` in the shell
 and pass `-e TABPFN_TOKEN`; the image sets `TABPFN_NO_BROWSER=1`, and the weights persist
@@ -33,10 +77,12 @@ when `$HOME/.cache/tabpfn` is mounted at `/work/.cache/tabpfn`.
 
 **MKL / `libmkl_*.so` not found** (conda route, v2.5 environment) — the conda-forge
 PyTorch of `tabflux-tabpfn-gpu` is linked against MKL, which an embedded interpreter
-finds only through `LD_LIBRARY_PATH`. The wrapper sets it for every render; a direct
-`quarto render` needs
+finds only through `LD_LIBRARY_PATH`. The wrapper sets it for the step runner of every
+level; a run by hand needs
 `export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$(conda info --base)/envs/tabflux-tabpfn-gpu/lib"`
-first. The 3.5 environment and the container are unaffected.
+first, in the shell from which you then start R or the editor. Building the report
+starts no Python, so a rebuilt report needs no export. The 3.5 environment and the
+container are unaffected.
 
 **`mlp` and `tabpfn` in one run** — two torch stacks cannot share an R session. Run them
 in separate configurations.
@@ -66,6 +112,26 @@ retune.
 `--user "$(id -u):$(id -g)"`, or Docker created a missing `out/` itself. Run
 `mkdir -p out` and add `--user` next time. To take over what is already there, without
 administrator rights: `docker run --rm --user 0 -v "$PWD/out:/o" ghcr.io/ilivius/tabflux:1.6.0 chown -R "$(id -u):$(id -g)" /o`.
+
+## Rebuilding a report
+
+**`TABFLUX_RUN_DIR is not set: this report only shows a finished run.`** — the report
+template, `analysis/tabflux.qmd`, computes nothing: it lays out what the steps of one
+run saved, and this variable names that run's folder. A render or preview without it
+stops here. Run the analysis with the wrapper, or name a finished run folder as in
+[Rebuild the report](getting-started/interactive.md#rebuild-the-report).
+
+**`No report_parts/ folder in '…'`** — `TABFLUX_RUN_DIR` does not name a finished run
+folder: a typo, a relative path (read from `analysis/`, not from where you typed the
+command), a run that stopped before step 03 made the run folder, or a run folder made by
+TabFlux 1.6.0 or earlier, which has no `report_parts/` and cannot be shown. Give the full
+path ([Rebuild the report](getting-started/interactive.md#rebuild-the-report)).
+
+**The report says "This step has not been run yet."** — the run in that folder stopped
+at an earlier step, and the report was rebuilt by hand (the wrapper builds none for such
+a run). It shows the steps that ran, the failed step with its error, and this line for
+the rest; the failed step's log is in its `report_parts/<step>/output.txt`
+([Rebuild the report](getting-started/interactive.md#rebuild-the-report)).
 
 ## The cFMD module
 

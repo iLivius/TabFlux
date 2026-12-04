@@ -4,6 +4,61 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
 
 ## Unreleased
 
+- **The analysis now runs as 19 R step files; the move changes no result.** The 19
+  chunks of the former notebook are now the step files
+  `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
+  line for line, apart from eight messages that spoke of the notebook, its chunks or
+  rendering, and one comment; each file starts with a header saying what the step takes
+  in, does and produces, and which steps must run before it. For each taxonomic level
+  the wrapper starts the step runner (`scripts/tabflux_run_level.R`), which runs the 19
+  steps one after another in one R process, so each step finds what the earlier ones
+  made. The step runner saves what each step printed and drew in the run folder, under
+  `report_parts/<step>/`. Once every step has run, Quarto renders the report template
+  `analysis/tabflux.qmd`, which now computes nothing and shows those outputs where the
+  chunks showed theirs. The step runner runs the code as a Quarto render did (same
+  order, same working folder, the R options a render sets, no random draws of its own),
+  so moving the code changed no number, figure or line of printed output; results still
+  differ from 1.6.0 for another reason (see *One random stream per learner* below). The
+  wrapper command and the config keys are unchanged.
+- **`quarto render analysis/tabflux.qmd` alone no longer runs an analysis.** The report
+  template now only shows what a run saved, so rendered on its own it stops with a
+  message. Run a single taxonomic level with the wrapper instead (`dataset.tax_level`
+  set to one level). To rebuild a run's report without computing again, for example
+  after "Child render failed", name its run folder:
+  `TABFLUX_RUN_DIR=<full path of the run folder> quarto render analysis/tabflux.qmd`
+  (the wrapper sets this variable for each level; the HTML is written as
+  `analysis/tabflux.html`). A run folder made by 1.6.0 or earlier has no `report_parts/`
+  and cannot be shown. See *Rebuild the report* on the documentation page
+  *Run it step by step*.
+- **A failed run names the failing step and keeps its output.** The console (or docker
+  log) now shows when each step starts and ends, how long it took, and what it prints,
+  including the messages and warnings the chunks of the former notebook threw away;
+  printed lines can arrive late, in bursts. Each step's log (printed text, messages,
+  warnings, any error) is saved as `report_parts/<step>/output.txt` in the run folder. A
+  failing step stops the run with `Step <step> failed: <message>` and the path of its
+  log; the wrapper then stops with "Child run failed for taxonomic level '…'" and
+  renders no report. Only a step that fails once step 03 has created the run folder
+  leaves its log there; for any other stop (an earlier step, a missing package, a run
+  folder other than the one the wrapper expects) the console is the only record.
+  "Child render failed" now means that every step ran but Quarto could not build the
+  report.
+- **To run or change the analysis by hand, use the step files.** The chunks of the
+  report template now only show saved outputs, so it can no longer be run chunk by
+  chunk. Open the step files in RStudio, Positron or VS Code instead and run them in
+  order without restarting R; each header says which steps must run before it. Run this
+  way, TabFlux's notes and warnings stay ordinary R messages and warnings, and nothing
+  goes to `report_parts/`: the report shows only what the step runner saved in its last
+  run. If you changed the code of the 1.6.0 notebook, move the changes into the matching
+  step file: a notebook that computes, passed to the wrapper as its report template,
+  would run the whole analysis a second time. See *Run it step by step* in the
+  documentation.
+- **Report and console wording follows the step files.** A few sentences of the report
+  that still described the notebook now describe the steps, and the report section
+  "Visualize Model Results" is now "Inspect Selected Taxa", which is what it shows (PCA
+  and t-SNE maps of the selected taxa). Messages that spoke of the notebook, its chunks
+  or rendering now speak of the steps and the run (for example
+  "Start again from step 03."), and the wrapper's summary says "Report template:"
+  instead of "Notebook:".
 - **Taxonomy strings with rank prefixes are read by prefix.** The genus is the `g__`
   field wherever it sits. Before, every string was read by position, so on SILVA 144,
   PR2, COI, gyrB and Kraken2 strings (extra ranks above the genus) the "genus" was the
@@ -11,9 +66,9 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   position as before. A species value that already holds the whole name
   (`s__Candida_haemuloni`) is kept as it is instead of being doubled
   ("Candida Candida_haemuloni").
-- **Re-rendering into an existing run folder works again.** The timing summary picked
-  up its own earlier output (`metrics/timings.csv`) and stopped the benchmarking chunk
-  with an `rbind()` column mismatch.
+- **Rerunning into an existing run folder works again.** The timing summary picked
+  up its own earlier output (`metrics/timings.csv`) and stopped the run at the Benchmark
+  section with an `rbind()` column mismatch.
 - **SHAP on TabPFN about three times faster, same values.** For every explained sample
   iml asked again for two predictions it only uses for its printout (the sample itself
   and the whole background table); each TabPFN call starts a fresh process (~10 s).
@@ -29,12 +84,12 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the
   same. See *From table to features* in the documentation.
-- **The report now shows TabFlux's own notes and warnings.** The chunks run with
-  messages and warnings switched off to keep package chatter out, which also threw
-  away TabFlux's explanations: the config read, the share of reads kept at the rank,
+- **The report now shows TabFlux's own notes and warnings.** The report leaves out
+  messages and warnings to keep package chatter out, which also kept TabFlux's
+  explanations out of it: the config read, the share of reads kept at the rank,
   the features selection kept, why a section was skipped, fallback and missing-class
   warnings. They are printed into the report now (`report_note()`,
-  `report_warning()`); outside a render they stay ordinary messages and warnings.
+  `report_warning()`); in a step run by hand they stay ordinary messages and warnings.
 - **Reads kept at the rank, per sample and per class.** The import step prints the
   spread and the median share per class; the depth line is labelled as reads at the
   modelled level, which after aggregation can be far below the sequencing depth.
@@ -50,29 +105,46 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `feature_name_map.csv` gains the column `feature_label`; the other CSV files are
   unchanged.
 - **One random stream per learner; results change once.** Every learner now tunes and
-  refits from its own seed, derived from the step's seed and the learner's name. Before,
-  the learners of a step (each outer fold, the final models) drew from one shared
+  refits from its own seed, derived from the stage seed and the learner's name. Before,
+  the learners of a stage (each outer fold, the final models) drew from one shared
   stream in turn, so a learner's results depended on the others: when TabPFN stopped
   being tuned, the random forest's scores on the amplicon demo changed. A learner now
   gives the same results alone or next to others, in any order. The outer folds get
   their own seed as well; before, they depended on the random draws of the plots made
   before them. Runs of earlier versions are not reproduced exactly, and a run folder
-  written by 1.6.0 or earlier should not be resumed: a re-render now stops with a
+  written by 1.6.0 or earlier should not be resumed: a rerun now stops with a
   message when an outer fold's saved predictions or tuning were made for other samples
   than the same fold uses now, and asks for a new run folder (`dataset.version`).
   Before, it reused such folds and credited one group's scores to another.
-- **A re-render gives the same numbers, SHAP included, and reuses saved SHAP values.**
-  The final models are refit with each learner's own seed, so a re-render explains the
+- **A rerun gives the same numbers, SHAP included, and reuses saved SHAP values.**
+  The final models are refit with each learner's own seed, so a rerun explains the
   same model; before, it refit the forest on a different random stream, and on the
   amplicon demo at ASV level SHAP ranks 6 to 10 moved. Each explained sample now has
   its own seed, and the raw values are saved as `<method>_shap_values.rds` with what
   they depend on (training and explained samples, SHAP settings, seed, and the model's
-  settings, R package versions and probabilities); a re-render that finds all of it
+  settings, R package versions and probabilities); a rerun that finds all of it
   unchanged reads them back, which for TabPFN saves about 10 s per explained sample.
   For TabPFN, and for every learner with `preprocessing.learner_fallback: true`, values
   in which a sample got 0 for every taxon (what failed predictions answered by the
   stand-in model look like) are flagged in the report and not saved. Permutation
   importance is seeded too.
+- **knitr and evaluate are direct dependencies.** The step runner uses evaluate to
+  record what each step prints and draws, and the report template uses knitr to lay it
+  out as Quarto laid out a chunk's output: knitr is the package Quarto uses to run R
+  code, evaluate the one knitr uses. `conda/install_r_packages.R` now lists both. They
+  come with rmarkdown, which Quarto needs anyway, so existing installs already have
+  them; if one is missing, the run stops and says how to install it.
+- **Tests for the step runner.** `tests/test_runner_helpers.R` checks the step runner's
+  rules on toy steps: text and figures in order, figure size, what a failed step saves,
+  the run-folder checks. `tests/test_runner_fidelity.R` renders the same toy code once
+  as notebook chunks and once through the step runner and the report template, and
+  requires the two HTML files to be identical byte for byte; without Quarto or the
+  TabPFN Python it prints SKIP, but in CI, which sets `TABFLUX_CI=1`, it fails instead,
+  so the check cannot be switched off unnoticed. CI runs every test inside the image it
+  has just built, before any image is published, so an update of knitr, evaluate,
+  reticulate, cli or Quarto after which the step runner no longer matches a real render
+  is caught first. The wrapper test in `tests/test_summary_helpers.R` now also covers a
+  failing step.
 
 ## 1.6.0 — 2026-09-29
 
