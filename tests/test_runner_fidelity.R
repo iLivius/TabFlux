@@ -11,8 +11,8 @@
 # published. To run it in a published image instead (nothing to install),
 # from the repository root:
 #   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:<version> Rscript tests/test_runner_fidelity.R
-# It takes about 20 seconds on a fast workstation, longer on a CI runner: two
-# Quarto renders and one run of the step runner.
+# It runs two Quarto renders and one run of the step runner; when it passes,
+# its last line says how long it took.
 #
 # Why this test exists
 # --------------------
@@ -20,15 +20,16 @@
 # 19 step files of scripts/steps/ in one R process and saves what each step
 # printed and drew in the run folder (run_level() in
 # R/tabflux_runner_helpers.R). Then Quarto renders analysis/tabflux.qmd, whose
-# chunks compute nothing: each one lays out one step's saved output with
-# show_step_output(). In TabFlux 1.6.0 and earlier, Quarto ran that code
-# itself, chunk by chunk, through knitr, and a reader must not be able to tell
-# the difference. So the runner copies what knitr and Quarto do: where printed
-# text is cut into boxes, how figures are drawn, sized and embedded, which
-# settings R has during a render, how Python's print() output is caught (see
-# the header of R/tabflux_runner_helpers.R). Those details belong to knitr,
-# evaluate (the package knitr uses to run code), reticulate, cli and Quarto,
-# and a new image can bring new versions of any of them.
+# chunks compute nothing: each one after the hidden setup chunk lays out one
+# step's saved output with show_step_output(). In TabFlux 1.6.0 and earlier,
+# Quarto ran that code itself, chunk by chunk, through knitr, and a reader
+# must not be able to tell the difference. So the runner copies what knitr
+# and Quarto do: where printed text is cut into boxes, how figures are drawn,
+# sized and embedded, which settings R has during a render, how Python's
+# print() output is caught (see the header of R/tabflux_runner_helpers.R).
+# Those details belong to knitr, evaluate (the package knitr uses to run
+# code), reticulate, cli and Quarto, and a new image can bring new versions
+# of any of them.
 # tests/test_runner_helpers.R checks the runner's rules one by one; this test
 # checks the end result against the real thing.
 #
@@ -38,13 +39,13 @@
 #      entry point (scripts/tabflux_run_level.R, the script that starts a run)
 #      and R/tabflux_config_helpers.R, 19 toy step files (one per step name,
 #      each with a few lines of toy code) and two documents made from the real
-#      report (in both, trailing spaces are dropped and a fixed date replaces
-#      `date: today`; section 1 below says why):
-#        report/tabflux.qmd    the report as it is;
-#        analysis/tabflux.qmd  the report turned back into a notebook: its
-#                              hidden setup chunk removed and, in each step's
-#                              chunk, that step's toy code in place of the
-#                              show_step_output() call.
+#      report template (in both, trailing spaces are dropped and a fixed date
+#      replaces `date: today`; section 1 below says why):
+#        report/tabflux.qmd    the report template as it is;
+#        analysis/tabflux.qmd  the report template turned back into a
+#                              notebook: its hidden setup chunk removed and,
+#                              in each step's chunk, that step's toy code in
+#                              place of the show_step_output() call.
 #      The toy code covers every kind of output the real report has: printed
 #      text; printed tables (data frames, tibbles, data.tables, an mlr3
 #      pipeline graph and a search space, whose layout depends on R's width
@@ -54,10 +55,10 @@
 #      letters, missing or extra newlines, leading spaces); and Python's
 #      print() output from a cut-down copy of TabPFN's set-up in step 02. Toy
 #      step 09 also draws a base R plot, which no real step does. Taking both
-#      documents from the real report, instead of writing a separate toy
-#      document, means the test also covers the report's front matter (the
-#      YAML header at its top), chunk options and setup chunk: a change there
-#      that the runner cannot follow fails here.
+#      documents from the real report template, instead of writing a separate
+#      toy document, means the test also covers the template's front matter
+#      (the YAML header at its top), chunk options and setup chunk: a change
+#      there that the runner cannot follow fails here.
 #   2. The old way: Quarto renders the notebook version.
 #   3. The new way: the real entry point runs the toy step files, started from
 #      analysis/ with TABFLUX_RUN_DIR set, as scripts/run_multi_tax_levels.R
@@ -78,8 +79,8 @@
 # update this means the runner no longer copies the new knitr, evaluate,
 # reticulate, cli or Quarto exactly: fix R/tabflux_runner_helpers.R, not this
 # test, before trusting reports made with that image. After an edit to
-# analysis/tabflux.qmd it means the report now asks for something the runner
-# does not do, for example a chunk option that changes the figure size.
+# analysis/tabflux.qmd it means the report template now asks for something the
+# runner does not do, for example a chunk option that changes the figure size.
 # The runner's helpers, here for tabflux_steps: the 19 step names, in run order.
 source(file.path("R", "tabflux_runner_helpers.R"))
 # Unlike the other test files, which stop through stopifnot() in R's own words

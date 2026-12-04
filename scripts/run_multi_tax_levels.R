@@ -50,7 +50,7 @@ args <- commandArgs(trailingOnly = TRUE)
 config_arg <- if (length(args) >= 1) args[[1]] else "config.yaml"
 qmd_arg <- if (length(args) >= 2) args[[2]] else file.path("analysis", "tabflux.qmd")
 
-# Turn a config/notebook path from the command line into a full path.
+# Turn a config or report-template path from the command line into a full path.
 # Input: the path as typed, plus the project root from find_project_root() below.
 # Tries it as given, then relative to the root; stops naming the path if neither
 # exists. Output: absolute path -> config_path / qmd_path.
@@ -79,10 +79,11 @@ get_script_path <- function() {
 }
 
 # A folder is the project root when it holds config.yaml plus R/, input/ and
-# analysis/. The notebook has its own copy of this test (is_project_root inside
-# resolve_project_root, first chunk) without the analysis/ condition, because only
-# the wrapper has to find the .qmd. Keep the three shared conditions identical, or
-# wrapper and notebook can disagree on where "the project" is.
+# analysis/. Step 01 (scripts/steps/01_project_setup.R) has its own copy of this
+# test (is_project_root() inside resolve_project_root()) without the analysis/
+# condition, because only the wrapper has to find the report template. Keep the
+# three shared conditions identical, or the wrapper and step 01 can disagree on
+# where "the project" is.
 is_project_root <- function(path) {
   file.exists(file.path(path, "config.yaml")) &&
     dir.exists(file.path(path, "R")) &&
@@ -93,7 +94,8 @@ is_project_root <- function(path) {
 # Search upward from the shell's working directory, the script's folder (scripts/)
 # and its parent, so the wrapper works whether it is launched from the repository
 # root or by script path. Output: the root path, stored as `workdir`. It anchors
-# every path below and reaches each child render as TABFLUX_WORKDIR.
+# every path below and reaches each child run (step runner and report) as
+# TABFLUX_WORKDIR.
 find_project_root <- function() {
   seed_paths <- unique(c(
     getwd(),
@@ -126,7 +128,8 @@ find_project_root <- function() {
 # Turn `dataset.tax_level` from config.yaml into a character vector, one entry per
 # level to run. YAML gives a string for one level and a list for several; both
 # must work. Missing or empty becomes "" = raw ASV table, no aggregation, the same
-# convention the notebook uses. Output -> canonical_tax_level_value().
+# convention step 03 uses (scripts/steps/03_set_parameters.R has a copy of this
+# function: keep the two in sync). Output -> canonical_tax_level_value().
 normalize_tax_levels_input <- function(x) {
   if (is.null(x)) {
     return("")
@@ -193,13 +196,15 @@ format_tax_level_label <- function(x = "") {
 # Spelling 2 of 3, the file-safe "slug" ("asv", "genus"): the label in lowercase,
 # safe inside file and folder names. Used in the temp config name, the per-level
 # HTML name, the tax_<slug> part of each save folder and the tax_level_key column.
-# Must match make_tax_level_slug() in the notebook, or the wrapper looks for the
-# child outputs in the wrong folder.
+# Must match make_tax_level_slug() in step 03 (scripts/steps/03_set_parameters.R):
+# if the two differ, step 03 names a different run folder from the one the
+# wrapper expects (TABFLUX_RUN_DIR), and the step runner stops after step 03,
+# printing both paths (check_run_folder() in R/tabflux_runner_helpers.R).
 make_tax_level_slug <- function(x = "") {
   tolower(format_tax_level_label(x))
 }
 
-# Spelling 3 of 3, the config value: the notebook reads "" as "ASV level",
+# Spelling 3 of 3, the config value: step 03 reads "" as "ASV level",
 # so both "asv" and "" are written back as "" in each child config; the
 # other ranks are written as their lowercase name.
 normalize_tax_level_for_config <- function(x = "") {
@@ -216,8 +221,9 @@ normalize_tax_level_for_config <- function(x = "") {
 
 # File-name-safe version of the prediction target (dataset.target in config.yaml):
 # lower case, runs of non-alphanumeric characters replaced by "-", an empty target
-# becomes "unspecified". Same logic as make_target_slug() in the notebook's "Set
-# Parameters" section, because the target is part of every save-folder name.
+# becomes "unspecified". Same logic as make_target_slug() in step 03
+# (scripts/steps/03_set_parameters.R), because the target is part of every
+# save-folder name.
 make_target_slug <- function(x = "") {
   value <- trimws(as.character(if (length(x)) x[[1]] else ""))
   if (!nzchar(value)) value <- "unspecified"
@@ -226,13 +232,17 @@ make_target_slug <- function(x = "") {
   tolower(value)
 }
 
-# Name of the folder where one child render saves everything (models,
-# metrics, SHAP plots):
+# Name of the folder where one child run saves everything (models, metrics,
+# SHAP plots, and report_parts/ for the report):
 #   <run_date>_<ds>_<ver>_target_<target>_tax_<level>_saved_learners
 #   e.g. 2026-09-23_TabFlux_demo_target_category_tax_sgb_saved_learners
-# A copy of the notebook's build_tax_level_save_dir(): the child never reports its
-# folder name back, so the wrapper recomputes it and the two copies must stay
-# identical. The metrics CSVs are read from <this folder>/metrics/ after each render.
+# Step 03 (scripts/steps/03_set_parameters.R) creates this folder; this function
+# is a copy of its build_tax_level_save_dir(). The wrapper works the name out
+# itself and passes the full path to the child run as TABFLUX_RUN_DIR; if the
+# two copies drift apart, the step runner stops after step 03 and prints both
+# paths (check_run_folder() in R/tabflux_runner_helpers.R). Keep the two copies
+# identical. The metrics CSVs are read from <this folder>/metrics/ after each
+# child run.
 build_tax_level_save_dir <- function(run_date, ds, ver, tax_level = "", target = "") {
   paste(
     run_date,
@@ -251,15 +261,15 @@ workdir <- find_project_root()
 config_path <- resolve_existing_path(config_arg, base_dir = workdir)
 qmd_path <- resolve_existing_path(qmd_arg, base_dir = workdir)
 
-# Each child render gets its own temporary YAML file, so check for YAML support
+# Each child run gets its own temporary YAML file, so check for YAML support
 # before starting the run loop.
 if (!requireNamespace("yaml", quietly = TRUE)) {
   stop("Package 'yaml' is required to run the multi-tax wrapper.")
 }
 
-# Reuse the notebook's config helpers so both entry points read the YAML the same
-# way. load_tabflux_config() fills missing fields with the project defaults and
-# stops if the file is missing.
+# Reuse the config helpers that step 02 loads (R/tabflux_config_helpers.R), so
+# the wrapper and the steps read the YAML the same way. load_tabflux_config()
+# fills missing fields with the project defaults and stops if the file is missing.
 source(file.path(workdir, "R", "tabflux_config_helpers.R"))
 
 # Summary helpers used at the very end of this script: the wide group-by-rank
@@ -276,19 +286,21 @@ tax_levels <- unique(vapply(tax_levels, canonical_tax_level_value, character(1))
 # The v2.5 environment (tabflux-tabpfn-gpu) uses the conda-forge PyTorch, which
 # links against Intel MKL inside the environment. An embedded Python interpreter
 # finds those libraries only through LD_LIBRARY_PATH, which a process cannot
-# change after it starts - the notebook's own Sys.setenv() reaches its workers,
-# not the render. Every render below is a child process of this script, so
-# setting it here is what makes that import work. The default 3.5 environment
-# (pip PyTorch) does not need it, and it does no harm there. Appended, so R keeps
-# its own libraries first (R's own BLAS stays in use). Precedence as in the notebook: config.yaml, TABPFN_*, then a
-# detected Conda root. Skipped when TabPFN is not picked.
+# change after it starts - step 02's own Sys.setenv() reaches its worker
+# processes, not the R process it runs in. The step runner below is a child
+# process of this script, so setting it here is what makes that import work.
+# The report render starts no Python and does not need it. The default 3.5
+# environment (pip PyTorch) does not need it either, and it does no harm there.
+# Appended, so R keeps its own libraries first (R's own BLAS stays in use).
+# Precedence as in step 02 (resolve_tabpfn_runtime()): config.yaml, TABPFN_*,
+# then a detected Conda root. Skipped when TabPFN is not picked.
 #
 # Which environment: when TabPFN's Python is given directly (runtime.tabpfn.python
 # or TABPFN_PYTHON, <env>/bin/python), its environment is two folders up;
 # otherwise it is the Conda environment named by env_name. Only a Conda
 # environment (recognised by its conda-meta/ folder) needs its lib/ added. The
 # container gives TabPFN's Python directly, from a plain Python environment
-# (/opt/venv) with nothing to add, so the step says nothing there.
+# (/opt/venv) with nothing to add, so this block prints nothing there.
 if ("tabpfn" %in% unlist(tabflux_config$methods$pick)) {
   tabpfn_cfg <- tabflux_config$runtime$tabpfn
   first_non_empty <- function(...) {
@@ -313,8 +325,8 @@ if ("tabpfn" %in% unlist(tabflux_config$methods$pick)) {
     }
     message("TabPFN environment libraries appended to LD_LIBRARY_PATH for the renders: ", env_lib)
   } else if (!nzchar(python_given)) {
-    # Conda route, but no environment where env_name points: say so now; the
-    # notebook stops with the exact problem if the TabPFN import then fails.
+    # Conda route, but no environment where env_name points: say so now;
+    # step 02 stops with the exact problem if the TabPFN import then fails.
     message("TabPFN Conda environment not found (", env_dir, "); the notebook will report the exact problem if the import fails.")
   }
 }
@@ -333,9 +345,9 @@ if (!nzchar(quarto_bin)) {
 
 # One run date for the whole multi-level run. output.run_date may be "" (= today);
 # it is fixed here once and pushed into every child config, so all per-level
-# folders share the same date prefix even if the renders cross midnight. Otherwise
-# build_tax_level_save_dir() would look in a folder dated differently from the one
-# the child wrote.
+# folders share the same date prefix even if the child runs cross midnight.
+# Otherwise step 03 could date its run folder differently from the folder the
+# wrapper expects (TABFLUX_RUN_DIR), and the step runner would stop after step 03.
 run_date <- as.character(tabflux_config$output$run_date[[1]])
 if (!nzchar(run_date) || is.na(run_date)) {
   run_date <- as.character(Sys.Date())
@@ -344,15 +356,15 @@ if (!nzchar(run_date) || is.na(run_date)) {
 # Dataset id, version and target (config.yaml, dataset.*) appear in every
 # folder name. The stacked tables go to <run_date>_<ds>_<ver>_multi_tax_results/
 # in the output directory (output.dir below; empty = the project root), next to
-# the per-level *_saved_learners/ folders that the child renders create.
+# the per-level *_saved_learners/ folders that step 03 of each child run creates.
 ds     <- as.character(tabflux_config$dataset$id[[1]])
 ver    <- as.character(tabflux_config$dataset$version[[1]])
 target <- as.character(tabflux_config$dataset$target[[1]])
-# output.dir decides where results go; empty means the project root. The child
-# renders read the same key, so every rank writes beside the combined folder.
-# Resolved exactly as the notebook resolves it: an absolute path (starting with
-# "/" or a drive letter) is used as written, a relative one is taken from the
-# project root. A folder that does not exist yet is created, as the notebook
+# output.dir decides where results go; empty means the project root. Step 03 of
+# each child run reads the same key, so every rank writes beside the combined
+# folder. Resolved exactly as step 03 resolves it: an absolute path (starting
+# with "/" or a drive letter) is used as written, a relative one is taken from
+# the project root. A folder that does not exist yet is created, as step 03
 # does, so a fresh results folder or an empty mounted volume needs no mkdir.
 output_dir_cfg <- as.character(tabflux_config$output$dir[[1]] %||% "")
 if (!nzchar(output_dir_cfg)) {
@@ -396,15 +408,16 @@ for (i in seq_along(tax_levels)) {
   tax_level_i_label <- format_tax_level_label(tax_level_i)
   tax_level_i_slug <- make_tax_level_slug(tax_level_i)
 
-  # Write a one-level config for this child render so the notebook can stay
-  # focused on one taxonomic level at a time.
+  # Write a one-level config for this child run: the steps model one taxonomic
+  # level at a time (step 03 stops when the config lists several).
   child_config <- tabflux_config
   child_config$output$run_date <- run_date
   child_config$dataset$tax_level <- normalize_tax_level_for_config(tax_level_i)
 
   # Feature importance is the most expensive optional step (SHAP on TabPFN takes
   # hours per level). importance.levels lists the levels that keep it; every other
-  # level runs with the importance chunk off. An empty list keeps it on everywhere.
+  # level runs step 19 with importance.method "none", so that step only prints a
+  # skip note. An empty list keeps it on everywhere.
   importance_levels <- tolower(unlist(tabflux_config$importance$levels, use.names = FALSE))
   if (length(importance_levels) && !(tax_level_i_slug %in% importance_levels)) {
     child_config$importance$method <- "none"
@@ -415,8 +428,9 @@ for (i in seq_along(tax_levels)) {
   }
 
   # Write the one-level config to a temporary YAML file; the child gets its path
-  # through TABFLUX_CONFIG (see the render call). The temp file dies with this R
-  # session, so config.yaml plus the level list is the only record of what ran.
+  # through TABFLUX_CONFIG (set just before the two child processes below). The
+  # temp file is deleted when this wrapper's R process ends, so config.yaml plus
+  # the level list is the only record of what ran.
   child_config_path <- tempfile(
     pattern = paste0("tabflux_", tax_level_i_slug, "_"),
     tmpdir = tempdir(),
@@ -454,7 +468,7 @@ for (i in seq_along(tax_levels)) {
   child_output_in_analysis <- file.path(dirname(qmd_path), child_output_filename)
   child_output_final <- file.path(output_dir, child_output_filename)
 
-  # Print progress because these renders can take a while.
+  # Print progress because a child run can take a while.
   message(sprintf(
     "Running full pipeline for taxonomic level '%s' (%d/%d).",
     tax_level_i_label,
@@ -480,9 +494,11 @@ for (i in seq_along(tax_levels)) {
   # line says who reads it):
   #   TABFLUX_CONFIG         -> the one-level config written above (step 02
   #                             reads it)
-  #   TABFLUX_WORKDIR        -> project root (fallback for resolve_project_root
-  #                             in step 01; the runner and the report find R/
-  #                             through it)
+  #   TABFLUX_WORKDIR        -> project root (last fallback of
+  #                             resolve_project_root() in step 01; also a
+  #                             fallback for the runner and the report, which
+  #                             first look one folder above their own folder:
+  #                             above scripts/ and above analysis/)
   #   TABFLUX_NOTEBOOK_PATH  -> report template path (step 01 starts its search
   #                             for the project root in its folder)
   #   TABFLUX_RUN_DIR        -> child_save_dir: the runner stops if step 03
@@ -600,10 +616,10 @@ for (i in seq_along(tax_levels)) {
     ))
   }
 
-  # Read this level's performance_metrics_long.csv into its slot. The notebook
-  # already added the tax_level / tax_level_key columns, so levels stay
-  # distinguishable after stacking. check.names = FALSE keeps metric names such as
-  # "balanced accuracy" as written.
+  # Read this level's performance_metrics_long.csv into its slot. Step 17
+  # (scripts/steps/17_save_metrics.R) already added the tax_level / tax_level_key
+  # columns, so levels stay distinguishable after stacking. check.names = FALSE
+  # keeps metric names such as "balanced accuracy" as written.
   combined_metrics[[tax_level_i_slug]] <- utils::read.csv(
     child_metrics_path,
     stringsAsFactors = FALSE,
@@ -644,11 +660,11 @@ saveRDS(performance_metrics_all_tax_levels, combined_metrics_rds_path)
 utils::write.csv(run_manifest_df, manifest_path, row.names = FALSE)
 
 # ── Fold-level and LODO metrics across levels ─────────────────────────────────
-# Each level's notebook also writes metrics/fold_metrics.csv (one row per method x
-# resampling fold) and, when dataset.group is set, metrics/lodo_metrics.csv (the
-# same rows labelled with the held-out group or groups). Stack them with a
-# tax_level column so the per-group picture can be compared across ranks in one
-# table, plus a figure.
+# Step 14 of each level (scripts/steps/14_benchmark.R) also writes
+# metrics/fold_metrics.csv (one row per method x resampling fold) and, when
+# dataset.group is set, metrics/lodo_metrics.csv (the same rows labelled with
+# the held-out group or groups). Stack them with a tax_level column so the
+# per-group picture can be compared across ranks in one table, plus a figure.
 # Input: a file name inside each level's metrics/ folder (paths from
 # run_manifest_df). Output: one data frame with tax_level and tax_level_key as the
 # first two columns, or NULL when no level produced that file.

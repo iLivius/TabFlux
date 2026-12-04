@@ -6,9 +6,9 @@
 # ------------
 # Runs the 19 step files of scripts/steps/ one after another, in this one R
 # process, and saves what each step printed and drew in
-# <run folder>/report_parts/<step>/. The report (analysis/tabflux.qmd) is
-# rendered afterwards and only shows those saved outputs. All the work is done
-# by run_level() in R/tabflux_runner_helpers.R; this file finds that file,
+# <run folder>/report_parts/<step>/. The report template (analysis/tabflux.qmd)
+# is rendered afterwards and only shows those saved outputs. All the work is
+# done by run_level() in R/tabflux_runner_helpers.R; this file finds that file,
 # calls run_level(), and turns its answer into an exit status.
 #
 # How it is started
@@ -28,8 +28,9 @@
 # ---------------------
 #   TABFLUX_CONFIG         the config file the steps read (config.yaml when
 #                          unset; read by step 02)
-#   TABFLUX_WORKDIR        the project root (optional; used only when this
-#                          script's own folder is unknown, see below)
+#   TABFLUX_WORKDIR        the project root (optional): this script's fallback
+#                          when its own folder is unknown (see below), and
+#                          step 01's last fallback for the project root
 #   TABFLUX_NOTEBOOK_PATH  step 01's first choice for finding the project root
 #   TABFLUX_RUN_DIR        the run folder the wrapper expects (optional; the run
 #                          stops if step 03 makes a different one)

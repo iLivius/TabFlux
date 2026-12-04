@@ -59,7 +59,9 @@
 # normally scripts/tabflux_run_level.R runs all 19 steps (see
 # docs/getting-started/interactive.md). Run again on its own, it draws a
 # different t-SNE map (the random stream has moved on); start again from
-# step 03 to get the report's pictures.
+# step 03 to get the report's pictures. A plain source() skips the figures
+# made by lines that only show a plot: run the file with
+# source(<file>, print.eval = TRUE), or line by line, to see them.
 # =============================================================================
 
 # ---- Step code (moved from the notebook chunk "inspecting data") ----

@@ -122,7 +122,9 @@
 #
 # To run it by hand: run steps 01 to 13 first in the same R session; normally
 # scripts/tabflux_run_level.R runs all 19 steps (see
-# docs/getting-started/interactive.md).
+# docs/getting-started/interactive.md). A plain source() skips the figures
+# made by lines that only show a plot: run the file with
+# source(<file>, print.eval = TRUE), or line by line, to see them.
 # =============================================================================
 
 # ---- Step code (moved from the notebook chunk "benchmarking") ----

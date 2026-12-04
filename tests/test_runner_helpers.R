@@ -551,7 +551,7 @@ ok("entry point: a failing step exits with status 1 and says which step failed",
 ok("entry point: the failed step's output.txt holds its output and the error",
    identical(readLines(file.path(late_parts, "05_import_data", "output.txt")),
              c("this is 05_import_data", "Error: dummy failure in 05_import_data")))
-# This project's run folder did not exist before its step 03 made it, so the
+# The toy project's run folder did not exist before its step 03 made it, so the
 # outputs of steps 01 and 02 were held in memory until then.
 ok("entry point: the steps before it are saved (01 and 02 held until the run folder existed), none after it",
    all(dir.exists(file.path(late_parts, tabflux_steps[1:5]))) &&

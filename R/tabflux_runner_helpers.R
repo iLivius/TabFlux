@@ -8,9 +8,9 @@
 # The analysis is 19 plain R scripts, scripts/steps/01_project_setup.R to
 # scripts/steps/19_feature_importance.R. scripts/tabflux_run_level.R runs them
 # one after another, in ONE R process per taxonomic level, through run_level()
-# below. The HTML report (analysis/tabflux.qmd) computes nothing: Quarto renders
-# it afterwards, and each of its chunks shows what one step printed and drew,
-# through show_step_output() below.
+# below. The report template (analysis/tabflux.qmd) computes nothing: Quarto
+# renders it afterwards, and each of its chunks after a hidden setup chunk
+# shows what one step printed and drew, through show_step_output() below.
 #
 # Why it works this way
 # ---------------------
@@ -39,7 +39,8 @@
 #                                  (called by scripts/tabflux_run_level.R)
 #   show_step_output()             the report side: print one step's saved
 #                                  output as Quarto markup (called by every
-#                                  chunk of analysis/tabflux.qmd)
+#                                  chunk of analysis/tabflux.qmd but the
+#                                  hidden setup chunk)
 # Smaller helpers sit next to the function that uses them.
 #
 # Words used below
@@ -94,7 +95,7 @@
 # The 19 step files of scripts/steps/, in run order, without ".R". This is the
 # one place that says which steps run and in which order: run_level() runs
 # them, and tests/test_runner_helpers.R checks that scripts/steps/ and the
-# report's chunks match this list.
+# chunks of the report template match this list.
 tabflux_steps <- c(
   "01_project_setup",
   "02_methods_and_libraries",
@@ -118,13 +119,13 @@ tabflux_steps <- c(
 )
 
 # Size of every report figure: width and height in inches, resolution in dots
-# per inch. It is what Quarto used for the notebook's figures: the report's
-# front matter says fig-width 10, fig-height 7 and fig-dpi 150, and Quarto
-# doubles the resolution for HTML (its "retina" factor 2), so the figure files
-# are 10 x 7 inches at 300 dpi = 3000 x 2100 pixels, and the HTML shows them at
-# 10 inches x 300 dpi / 2 = 1500 pixels wide. Used by run_step() (recording
-# device), replay_step_figures() (figure files) and show_step_output() (the
-# width in the HTML).
+# per inch. It is what Quarto used for the notebook's figures: the report
+# template's front matter says fig-width 10, fig-height 7 and fig-dpi 150, and
+# Quarto doubles the resolution for HTML (its "retina" factor 2), so the figure
+# files are 10 x 7 inches at 300 dpi = 3000 x 2100 pixels, and the HTML shows
+# them at 10 inches x 300 dpi / 2 = 1500 pixels wide. Used by run_step()
+# (recording device), replay_step_figures() (figure files) and
+# show_step_output() (the width in the HTML).
 tabflux_figure_size <- list(width = 10, height = 7, dpi = 300)
 
 
@@ -186,8 +187,8 @@ prepare_render_like_session <- function() {
     # Set by Quarto for every render: htmltools keeps raw HTML intact when an
     # object is printed. No step prints HTML; kept so the session matches.
     htmltools.preserve.raw = TRUE,
-    # Width of cli's rule lines and wrapped text, e.g. the "── Graph with 16
-    # PipeOps ──" line step 10 prints. cli makes them as wide as the terminal
+    # Width of cli's rule lines and wrapped text, e.g. the "── Graph with <n>
+    # PipeOps: ──" line step 10 prints. cli makes them as wide as the terminal
     # when R's output goes to one. Quarto never gives R a terminal, so in a
     # render they followed R's width option (80 unless changed). The runner
     # does get the terminal when the wrapper is started in one, so the width
@@ -220,7 +221,9 @@ prepare_render_like_session <- function() {
 #                        runs every chunk in the document's folder, so a step
 #                        finds its relative paths where the chunk found them.
 # What it does, as knitr does for a chunk with echo = FALSE, message = FALSE,
-# warning = FALSE (the options of every computing chunk of the notebook):
+# warning = FALSE (the options of every computing chunk of the notebook but
+# "report title", which left out message = FALSE and warning = FALSE; its code,
+# step 04, raises no message or warning, so the difference never shows):
 #   1. moves into analysis_dir, and back to the previous folder when the step
 #      ends. A setwd() inside a step therefore lasts until the end of that step
 #      only, as it lasted until the end of the chunk (step 01's setwd(WORKDIR)
@@ -756,16 +759,17 @@ format_elapsed <- function(from, to) {
 # Print one step's saved output as the markdown Quarto writes for a chunk, so
 # that the report shows it exactly as when the notebook computed it.
 #
-# Input:  run_dir - the run folder (TABFLUX_RUN_DIR, read by the report's
-#                   hidden "reader setup" chunk);
+# Input:  run_dir - the run folder (TABFLUX_RUN_DIR, read by the hidden
+#                   "reader setup" chunk of the report template);
 #         step    - the step's name, e.g. "05_import_data";
-#         raw     - TRUE for the title chunk only (its options say
-#                   output: asis): its text is a YAML block that Quarto must
-#                   read as part of the document header, so it is printed
-#                   exactly as the step printed it, with no box around it.
-# What it prints (the report chunk itself is output: asis, so Quarto passes it
-# on as markdown), following Quarto's knitr hooks (share/rmd/hooks.R) for a
-# chunk with echo = FALSE:
+#         raw     - TRUE for the title chunk only, the one chunk that was
+#                   output: asis in the notebook. Its text is a YAML block
+#                   that Quarto must read as part of the document header, so
+#                   it is printed exactly as the step printed it, with no box
+#                   around it.
+# What it prints (the chunk in the report template is itself output: asis, so
+# Quarto passes it on as markdown), following Quarto's knitr hooks
+# (share/rmd/hooks.R) for a chunk with echo = FALSE:
 #   - "::: {.cell}" first and ":::" last: the frame Quarto puts around every
 #     chunk's output (":::" lines open and close a block, a pandoc "div");
 #   - each text item in a box (text_box_markup()), each figure as a picture
@@ -777,7 +781,8 @@ format_elapsed <- function(from, to) {
 #   - after the items of a failed step, "*This step stopped with an error:*"
 #     and the error message in a box (a box shows any character as it is,
 #     where markdown would read * _ ` < in the message as formatting).
-# Output: nothing (prints). Used by every chunk of analysis/tabflux.qmd.
+# Output: nothing (prints). Used by every chunk of analysis/tabflux.qmd but the
+# hidden "reader setup" chunk.
 show_step_output <- function(run_dir, step, raw = FALSE) {
   step_folder <- file.path(run_dir, "report_parts", step)
   output_file <- file.path(step_folder, "output.rds")
@@ -857,9 +862,10 @@ text_box_markup <- function(text) {
 # Input:  figure_file   - a PNG written by replay_step_figures();
 #         display_width - its width in the HTML, in pixels (from
 #                         show_step_output());
-#         raw           - TRUE in an output: asis chunk, where Quarto writes
-#                         the picture alone, without its box and with no
-#                         newline after it.
+#         raw           - TRUE to copy what Quarto writes for a figure of a
+#                         chunk that was output: asis in the notebook: the
+#                         picture alone, without its box and with no newline
+#                         after it.
 # What it does: embeds the picture as a data URI with knitr::image_uri() (the
 # HTML then carries the picture, as Quarto's embed-resources does for a
 # chunk's figure, byte for byte) and puts it in Quarto's figure box.
