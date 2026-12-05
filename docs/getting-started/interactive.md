@@ -26,6 +26,14 @@ the same order; step 04 has no heading of its own, because it writes the report'
 block. All 19 with their report sections:
 [the 19 steps](../workflow/structure.md#the-19-steps).
 
+To change the analysis, edit the step files in your checkout and run them from there, by
+hand or with the wrapper; a `docker run` of the image runs the copy built into it. A
+change made to the notebook of TabFlux 1.6.0 or earlier goes into the matching step
+file: its header names the notebook chunk the code came from. Do not give that notebook
+to the wrapper as its second argument, the report template: it computes, so it would
+run the whole analysis a second time
+([how a run flows](../workflow/structure.md#how-a-run-flows)).
+
 ## By hand and scripted
 
 What changes when you run the steps by hand instead of with the wrapper:
@@ -118,7 +126,7 @@ packages, Quarto, TabPFN and the GPU run in the container.
 |---|---|
 | your computer | VS Code with the **Dev Containers** extension (`ms-vscode-remote.remote-containers`), installed in your local VS Code; **Remote - SSH** as well when the repository is on another machine |
 | the machine that holds the repository | Docker, a checkout of the repository and, for the GPU, the NVIDIA driver and NVIDIA Container Toolkit |
-| once | the TabFlux image. VS Code pulls `ghcr.io/ilivius/tabflux:1.6.0`; to use an image built from the checkout instead, build it under that name first: `docker build -t ghcr.io/ilivius/tabflux:1.6.0 .` |
+| once | the TabFlux image. VS Code pulls `ghcr.io/ilivius/tabflux:1.7.0`; to use an image built from the checkout instead, build it under that name first: `docker build -t ghcr.io/ilivius/tabflux:1.7.0 .` |
 | once, for TabPFN-3.5 | the weights in `~/.cache/tabpfn` on the Docker machine, or the means to download them ([TabPFN-3.5 weights](#tabpfn-35-weights)) |
 
 ### Open the repository in the container
@@ -165,15 +173,15 @@ The container runs as your own user: what it writes into the checkout belongs to
 4. For the report, run the wrapper afterwards ([render the report](#render-the-report)).
 
 Almost all the time goes into three steps (the demo on one RTX 4090 workstation;
-33 min in all):
+26 min in all):
 
 | steps | what they do | time |
 |---|---|---|
 | 01 to 12 | read the configuration and the cFMD data (downloaded the first time, seconds), build and normalise the table, select taxa | under a minute |
-| 13, Train models | tune the random forest and fit the final TabPFN and random-forest models | about 3 min |
-| 14, Benchmark | the three outer folds: selection, tuning and scoring in each | about 9 min |
+| 13, Train models | tune the random forest and fit the final TabPFN and random-forest models | about 1 min |
+| 14, Benchmark | the three outer folds: selection, tuning and scoring in each | about 4 min |
 | 15 to 18, Prediction to External Test Set | save the metrics; the demo has no test sets | seconds |
-| 19, Feature Importance | SHAP for the best model, 100 samples | about 21 min |
+| 19, Feature Importance | SHAP for the best model, 100 samples | about 20 min |
 
 Plots open as images in a VS Code tab; `View(x)` shows a data frame in a table viewer.
 Results go to `out/<date>_TabFlux_demo_target_category_tax_sgb_saved_learners/`.
@@ -183,7 +191,7 @@ Create R Terminal**, set `TABFLUX_CONFIG` again and catch up with the loop in
 [rule 6](#rules-for-any-editor).
 
 **The full cFMD run**: the same steps with `config_cfmd_category.yaml`: 3,680 samples,
-five folds, three learners, about 1 h 40 min, of which about 50 min is SHAP.
+five folds, three learners, about 52 min, of which about 17 min is SHAP.
 
 ### Your own data
 
@@ -323,9 +331,9 @@ TABFLUX_RUN_DIR=<full path of the run folder> quarto render analysis/tabflux.qmd
 | "Multiple taxonomic levels detected in 'dataset.tax_level'" | `TABFLUX_CONFIG` was not set, so `config.yaml` was read, or the configuration lists several levels; restart R, then set `TABFLUX_CONFIG` or keep a single level in the configuration (the [wrapper](#with-the-wrapper) runs several, one at a time), and start again from step 01 |
 | "reticulate is already initialized to '…' instead of '…'", or "reticulate bound to '…' instead of '…'" | another Python was started in this R process before step 02, for example by an earlier run with another configuration; restart R and run the steps again from step 01 |
 | "TABFLUX_RUN_DIR is not set" or "No report_parts/ folder", from Preview, Render or `quarto render` | the report template only shows a run the step runner saved: [rebuild the report](#rebuild-the-report) with the run folder's full path, or [run the wrapper](#with-the-wrapper) |
-| "Cannot write to the output folder", or "Download failed … the cache folder is not writable" | `out/` belongs to root: Docker created it for an earlier `docker run -v "$PWD/out:/work/out"`, or a run without `--user` wrote it. Give it back to your user, on the Docker machine: `docker run --rm --user 0 -v "$PWD/out:/o" ghcr.io/ilivius/tabflux:1.6.0 chown -R "$(id -u):$(id -g)" /o` |
-| **Reopen in Container** fails to pull `ghcr.io/ilivius/tabflux:1.6.0` | the image is not on the registry, or not public; build it locally under that name ([what you need](#what-you-need)) |
-| TabPFN stops with a licence message | no weights in the cache and no key; see [TabPFN-3.5 weights](#tabpfn-35-weights) |
+| "Cannot write to the output folder", or "Download failed … the cache folder is not writable" | `out/` belongs to root: Docker created it for an earlier `docker run -v "$PWD/out:/work/out"`, or a run without `--user` wrote it. Give it back to your user, on the Docker machine: `docker run --rm --user 0 -v "$PWD/out:/o" ghcr.io/ilivius/tabflux:1.7.0 chown -R "$(id -u):$(id -g)" /o` |
+| **Reopen in Container** fails to pull `ghcr.io/ilivius/tabflux:1.7.0` | the image is not on the registry, or not public; build it locally under that name ([what you need](#what-you-need)) |
+| step 13 stops with "TabPFN failed (train): tabpfn.errors.TabPFNLicenseError: …" | there are no weights in the cache, and no valid key for an account that accepted the licence, or no connection to Prior Labs; see [TabPFN-3.5 weights](#tabpfn-35-weights). Any other "TabPFN failed" error: see [troubleshooting](../troubleshooting.md#tabpfn) |
 | "TabPFN Python not found at '…'" (workstation) | step 02 could not find the TabPFN environment from its name; give its full path in `runtime.tabpfn.env_name` |
 | a step's plots do not appear | the file ran with a plain `source()`: add `print.eval = TRUE` ([rule 6](#rules-for-any-editor)). In VS Code, R must also run in the terminal **R: Create R Terminal** opens, not in one started by typing `R` |
 | no autocompletion, no hover help (VS Code, container) | the image has no `languageserver` package; the dev container turns the R extension's language server off |

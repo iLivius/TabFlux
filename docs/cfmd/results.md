@@ -12,15 +12,15 @@ not score like it.
 !!! abstract "The run"
 
     3,680 samples · 57 datasets · 7 food categories · SGB level ·
-    5 grouped CV folds · nested · no class balancing · no calibration · 1 h 37 min
+    5 grouped CV folds · nested · no class balancing · no calibration · 52 min
 
 Mean over the five outer folds, ± the standard deviation across them:
 
 | | balanced accuracy | accuracy | log-loss |
 |---|---:|---:|---:|
-| TabPFN | 0.662 ± 0.121 | 0.801 ± 0.071 | 0.572 ± 0.118 |
-| Random forest | 0.626 ± 0.157 | 0.743 ± 0.079 | 0.677 ± 0.163 |
-| XGBoost | 0.634 ± 0.103 | 0.801 ± 0.061 | 0.565 ± 0.177 |
+| TabPFN | 0.690 ± 0.141 | 0.844 ± 0.085 | 0.508 ± 0.364 |
+| Random forest | 0.669 ± 0.128 | 0.805 ± 0.063 | 0.663 ± 0.470 |
+| XGBoost | 0.684 ± 0.154 | 0.880 ± 0.058 | 0.566 ± 0.421 |
 
 - **Read the balanced-accuracy column.** Dairy is 2,467 of the 3,680 samples, so
   answering "dairy" to everything scores 0.67 accuracy. Balanced accuracy weights the
@@ -29,50 +29,56 @@ Mean over the five outer folds, ± the standard deviation across them:
   largest probability divided by that category's frequency in the fold's training samples
   ([which category is predicted](../workflow/evaluation.md#which-category-is-predicted)).
   Log-loss uses the probabilities unchanged.
-- **No ranking.** The three means are 0.036 apart; the fold-to-fold standard deviation is
-  0.10–0.16. [Comparing learners](comparison.md) has the detail.
+- **No ranking.** The three means are 0.021 apart; the fold-to-fold standard deviation is
+  0.13–0.15. [Comparing learners](comparison.md) has the detail.
 
 ### Per category
 
-Pooled out-of-fold recall, from `metrics/per_class_recall_oof.csv`:
+Pooled out-of-fold recall, from `metrics/per_class_recall_oof.csv`. The file lists the
+confusions of the learner with the highest mean recall, here XGBoost:
 
-| class | n | TabPFN | random forest | XGBoost | TabPFN mistakes it for |
+| class | n | TabPFN | random forest | XGBoost | XGBoost mistakes it for |
 |---|---:|---:|---:|---:|---|
-| `dairy` | 2467 | 0.926 | 0.843 | 0.942 | fermented_grains, fruits_and_vegetables |
-| `fermented_meat` | 154 | 0.857 | 0.838 | 0.844 | meat, dairy |
-| `meat` | 197 | 0.838 | 0.756 | 0.853 | fermented_meat, fermented_grains |
-| `fish` | 141 | 0.645 | 0.631 | 0.454 | meat, fruits_and_vegetables |
-| `fruits_and_vegetables` | 224 | 0.580 | 0.688 | 0.558 | fermented_grains, fermented_meat |
-| `fermented_grains` | 75 | 0.240 | 0.320 | 0.253 | fermented_beverages, dairy |
-| `fermented_beverages` | 422 | 0.062 | 0.059 | 0.085 | fermented_grains, fruits_and_vegetables |
-| **mean (pooled)** | 3680 | **0.593** | **0.591** | **0.570** | |
+| `dairy` | 2467 | 0.919 | 0.848 | 0.943 | fermented_grains, fruits_and_vegetables |
+| `fermented_beverages` | 422 | 0.777 | 0.846 | 0.905 | fermented_grains, fruits_and_vegetables |
+| `fermented_meat` | 154 | 0.870 | 0.844 | 0.831 | meat, dairy |
+| `fruits_and_vegetables` | 224 | 0.750 | 0.723 | 0.830 | fermented_beverages, fermented_grains |
+| `meat` | 197 | 0.812 | 0.711 | 0.756 | fish, fruits_and_vegetables |
+| `fish` | 141 | 0.674 | 0.837 | 0.695 | meat, fruits_and_vegetables |
+| `fermented_grains` | 75 | 0.360 | 0.360 | 0.293 | dairy, fermented_beverages |
+| **mean (pooled)** | 3680 | **0.738** | **0.738** | **0.751** | |
 
-The mean of a recall column is balanced accuracy over the pooled predictions. It is lower
-than the fold average above (0.593 against 0.662 for TabPFN): the folds differ in size
-(1,433 / 487 / 608 / 552 / 600 samples), and each fold's balanced accuracy averages only
-the categories present in its test set.
+The mean of a recall column is balanced accuracy over the pooled predictions. It is not
+the fold average above (0.738 against 0.690 for TabPFN): the folds differ in size
+(550 / 1,280 / 741 / 762 / 347 samples), and each fold's balanced accuracy averages only
+the categories present in its test set. Pooled, XGBoost is ahead; averaged over the
+folds, TabPFN.
 
 ![Out-of-fold predictions by class and method](../assets/cfmd_out_of_fold_by_class.png)
 
 !!! warning "`fermented_beverages`: one dataset decides the row"
 
-    375 of the 422 samples come from one dataset, held out in fold 1. The training part
-    of that fold has 47 `fermented_beverages` samples, from three other datasets. All
-    three learners assign most of the held-out dataset to `fermented_grains`: TabPFN 323
-    of 375, the forest 326, XGBoost 343. With the largest probability as the rule the
-    counts are 315, 308 and 237, the rest going mostly to dairy. The error is in the
-    probabilities, not in the decision rule. The row measures transfer from three small
-    studies to one large one.
+    375 of the 422 samples come from one dataset, held out in fold 4. The training part
+    of that fold has 35 `fermented_beverages` samples, from two other datasets. Under the
+    default rule the three learners assign most of the held-out dataset to
+    `fermented_beverages`: TabPFN 323 of 375, the forest 343, XGBoost 367. With the
+    largest probability as the rule the counts are 261, 10 and 9: the forest puts most of
+    it in `fermented_grains`, XGBoost in dairy. For the two tree learners the row rests on
+    the decision rule. It measures transfer from two small studies to one large one, and
+    it depends on the split: with the folds of version 1.6.0, all three put most of the
+    dataset in `fermented_grains` and recalled less than 0.09 of the row.
 
-- **`fermented_grains`**: 75 samples in three datasets (40, 30 and 5), each held out in
-  a different fold (4, 2 and 5). Recall 0.24–0.32. The learners emit the label 529–600
-  times, 18–24 of them correctly; most of the others are the `fermented_beverages`
-  dataset above.
-- **Where the learners differ by more than 0.1**: `dairy` (forest 0.843, the others
-  0.93–0.94), `fish` (XGBoost 0.454, the others 0.63–0.65) and `fruits_and_vegetables`
-  (forest 0.688, the others 0.56–0.58).
-- **Confusions** follow substrate and flora: `meat` and `fermented_meat` with each other,
-  `fish` with `meat`, `fermented_grains` with `fermented_beverages`.
+- **`fermented_grains`**: 75 samples in three datasets (40, 30 and 5). The 40 and the 5
+  are held out together in fold 5, so that fold trains on the other 30, from one
+  dataset. Recall 0.29–0.36. The learners emit the label 125–230 times, 22–27 of
+  them correctly; most of the others are dairy samples.
+- **Where the learners differ by more than 0.1**: `fermented_beverages` (TabPFN 0.777,
+  XGBoost 0.905), `fruits_and_vegetables` (XGBoost 0.830, the others 0.72–0.75), `meat`
+  (forest 0.711, TabPFN 0.812) and `fish` (forest 0.837, the others 0.67–0.70).
+- **Confusions** follow substrate and flora: `fermented_meat` with `meat`, `meat` and
+  `fish` with each other, `fermented_grains` with `fermented_beverages` and dairy. The
+  most common error of all three is a dairy sample called `fermented_grains`: 65
+  (XGBoost) to 162 (forest) times.
 
 ### Per fold
 
@@ -80,43 +86,45 @@ the categories present in its test set.
 
 | fold | n test | TabPFN | random forest | XGBoost |
 |---|---:|---:|---:|---:|
-| 1 | 1433 | 0.682 | 0.630 | 0.694 |
-| 2 | 487 | 0.788 | 0.805 | 0.728 |
-| 3 | 608 | 0.739 | 0.737 | 0.701 |
-| 4 | 552 | 0.626 | 0.550 | 0.549 |
-| 5 | 600 | 0.475 | 0.406 | 0.498 |
+| 1 | 550 | 0.851 | 0.781 | 0.845 |
+| 2 | 1280 | 0.550 | 0.525 | 0.478 |
+| 3 | 741 | 0.822 | 0.825 | 0.831 |
+| 4 | 762 | 0.662 | 0.599 | 0.623 |
+| 5 | 347 | 0.564 | 0.614 | 0.644 |
 
 - No learner is ahead in every fold.
-- Within a fold the three are at most 0.09 apart. Across folds each spans 0.23–0.40.
+- Within a fold the three are at most 0.08 apart. Across folds each spans 0.30–0.37.
 - Each fold holds out 11 or 12 whole datasets; which datasets land together decides much
-  of the score. Fold 5's test set is 521 dairy samples out of 600, with five
-  `fermented_grains` and nine `meat`, so its balanced accuracy averages over categories
-  with almost no samples.
+  of the score. Fold 2 is the lowest for all three: its test set is 1,115 dairy samples
+  out of 1,280, but its balanced accuracy averages five categories, and two of them are
+  one small dataset each that the learners barely recognise: 21 `fermented_beverages`
+  samples (recall 0 for all three) and 30 `fermented_grains` (0–0.37). Its accuracy is
+  0.84–0.91.
 - Quote the mean with the spread beside it.
 
 ### Which taxa
 
 Selection is nested: it runs inside every outer fold, on that fold's training part alone,
-over the full table of 7,847 SGBs. It keeps a different number each time: 125, 100, 550,
-125 and 80 SGBs across the five folds. The 15 SGBs in `metrics/selected_features.csv` are
+over the full table of 7,847 SGBs. The number it keeps varies from fold to fold: 80, 100,
+125, 125 and 300 SGBs in folds 1 to 5. The 15 SGBs in `metrics/selected_features.csv` are
 the final model's selection, fitted on all the training data.
 
-SHAP is computed for TabPFN, the learner with the highest cross-validated balanced
-accuracy, refitted on those 15 SGBs, over 100 training samples
+SHAP is computed for TabPFN, the learner with the highest balanced accuracy averaged over
+the folds, refitted on those 15 SGBs, over 100 training samples
 (`importance.tabpfn_shap_max_rows`).
 
 ![Mean absolute SHAP value of the final TabPFN model over its 15 selected features](../assets/cfmd_shap_importance.png)
 
 | taxon | mean \|SHAP\| |
 |---|---:|
-| *Streptococcus thermophilus* | 0.035 |
-| *Lactococcus lactis* | 0.025 |
-| *Saccharomyces cerevisiae* | 0.025 |
-| *Lactococcus cremoris* | 0.024 |
+| *Streptococcus thermophilus* | 0.034 |
+| *Lactococcus lactis* | 0.026 |
+| *Lactococcus cremoris* | 0.025 |
+| *Saccharomyces cerevisiae* | 0.023 |
 | *Lactobacillus helveticus* | 0.020 |
-| *Lactobacillus delbrueckii* | 0.019 |
+| *Lactobacillus delbrueckii* | 0.020 |
 | *Latilactobacillus sakei* | 0.016 |
-| *Pantoea agglomerans* | 0.012 |
+| *Pantoea agglomerans* | 0.014 |
 
 The global ranking does not say which category a taxon speaks for. Per category, the
 taxa that move its predicted probability most:
@@ -132,24 +140,25 @@ from this run's saved SHAP values.
 
 | category | more of it raises P(category) | more of it lowers P(category) |
 |---|---|---|
-| `dairy` | *S. thermophilus*, *L. cremoris*, *L. helveticus*, *L. lactis* | *S. cerevisiae* |
-| `fermented_beverages` | *S. cerevisiae* | *L. lactis*, *S. thermophilus*, *L. helveticus*, *L. delbrueckii* |
-| `fermented_grains` | *L. delbrueckii*, *S. cerevisiae*, *L. lactis* | *S. thermophilus*, *L. cremoris* |
-| `fermented_meat` | *L. sakei*, *Pseudomonas paraversuta* | *S. thermophilus* |
-| `fish` | *Psychrobacter immobilis*, *Acinetobacter harbinensis*, *Carnobacterium divergens* | *S. thermophilus* |
-| `fruits_and_vegetables` | *Pantoea agglomerans* | *L. cremoris*, *S. cerevisiae*, *L. helveticus*, *L. lactis* |
-| `meat` | *C. divergens*, *P. paraversuta*, *A. harbinensis*, *Pseudomonas weihenstephanensis* | *L. lactis* |
+| `dairy` | *S. thermophilus*, *L. cremoris*, *L. lactis*, *L. helveticus* | *S. cerevisiae* |
+| `fermented_beverages` | *S. cerevisiae* | *L. lactis*, *S. thermophilus*, *L. delbrueckii*, *L. helveticus* |
+| `fermented_grains` | *L. delbrueckii*, *S. cerevisiae* | *S. thermophilus*, *L. cremoris*, *L. helveticus* |
+| `fermented_meat` | *L. sakei* | *S. thermophilus* |
+| `fish` | *Psychrobacter immobilis*, *Acinetobacter harbinensis* | *S. thermophilus*, *L. lactis* |
+| `fruits_and_vegetables` | *Pantoea agglomerans* | *L. cremoris*, *S. cerevisiae*, *L. lactis*, *S. thermophilus* |
+| `meat` | *Pseudomonas paraversuta*, *Carnobacterium divergens*, *A. harbinensis* | *L. lactis*, *S. thermophilus* |
 
-- The table lists each category's top five taxa by mean |SHAP value|, except three
-  whose correlation is below 0.3 in absolute value (*C. divergens* and *L. lactis* for
-  `fermented_meat`, *Brochothrix thermosphacta* for `fish`): their SHAP values do not
-  follow their abundance in one direction.
+- The table lists each category's top five taxa by mean |SHAP value|, except four
+  whose correlation is below 0.3 in absolute value (*L. lactis*, *P. paraversuta* and
+  *C. divergens* for `fermented_meat`, *Brochothrix thermosphacta* for `fish`): their
+  SHAP values do not follow their abundance in one direction.
 - The dairy starter bacteria (*S. thermophilus*, the *Lactococcus* species,
-  *L. helveticus*) count for dairy and against most other categories.
+  *L. helveticus*) count for dairy and against most other categories: *S. thermophilus*
+  lowers all six.
 - Each other category has its own marker: *S. cerevisiae* for fermented beverages,
   *L. delbrueckii* for fermented grains, *L. sakei* for fermented meat,
-  *P. agglomerans* for fruits and vegetables, *P. immobilis* for fish, *C. divergens*
-  and *P. paraversuta* for meat.
+  *P. agglomerans* for fruits and vegetables, *P. immobilis* for fish, *P. paraversuta*
+  and *C. divergens* for meat.
 - The SGB table carries eukaryotic bins (`EUK` ids) alongside the bacterial ones, hence
   the yeast.
 
@@ -159,24 +168,24 @@ From `metrics/timings.csv`:
 
 | learner | tuning, summed over the 5 outer folds | final model |
 |---|---:|---:|
-| TabPFN | 11.1 min | 2.0 min |
-| Random forest | 10.1 min | 1.6 min |
-| XGBoost | 10.8 min | 1.8 min |
+| TabPFN | 3.0 min | 0.6 min |
+| Random forest | 9.3 min | 1.5 min |
+| XGBoost | 10.2 min | 1.8 min |
 
-- Per fold: 1.6–2.2 min per learner, except fold 3 (2.7 / 3.5 / 2.7 min), whose
-  selection kept 550 SGBs.
+- Per fold: TabPFN 0.6–0.7 min, the forest 1.6–2.6 min, XGBoost 1.9–2.4 min. The top
+  of each range is fold 5, whose selection kept 300 SGBs.
 - The final model is tuned once on all the training data, before the outer folds run.
 - TabPFN is not trained: the training table is passed as context at prediction time, so
-  its tuning time is the cost of evaluating one fixed setting across the inner
-  resampling.
+  its tuning time is the cost of fitting its one fixed setting once on the training rows,
+  only to check that it runs.
 
 | stage | wall clock |
 |---|---:|
-| start-up, import, preprocessing, final selection | 2.7 min |
-| final models, three learners | 5.3 min |
-| outer loop: per-fold selection, tuning (32 min) and scoring | 37.5 min |
-| SHAP and the report | 51.2 min |
-| **total** | **1 h 37 min** |
+| start-up, import, preprocessing, final selection | 2.5 min |
+| final models, three learners | 3.9 min |
+| outer loop: per-fold selection, tuning (22.5 min) and scoring | 28.0 min |
+| SHAP and the report | 17.2 min |
+| **total** | **52 min** |
 
 ### Reproducing it
 
@@ -184,11 +193,12 @@ From `metrics/timings.csv`:
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.6.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
+  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
 ```
 
-About 1 h 37 min on a 16-core Threadripper with one RTX 4090. Only TabPFN uses the card;
-the forest, XGBoost, the feature selection and the SHAP pass are CPU work, so the rows of
+About 52 min on a 16-core Threadripper with one RTX 4090. Only TabPFN uses the card;
+the forest, XGBoost, the feature selection and most of the SHAP pass are CPU work (each
+SHAP call on TabPFN spends most of its time starting a fresh process), so the rows of
 the timing tables scale with different hardware. The number of cores also sets how many
 XGBoost settings are tried at once, which changes the tuned XGBoost: to get the same
 numbers on another machine, set `num_threads` and `num_jobs` to 32 (the threads of that

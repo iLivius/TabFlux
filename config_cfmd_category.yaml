@@ -22,7 +22,7 @@
 #   mkdir -p out ~/.cache/tabpfn
 #   docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 #     -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-#     ghcr.io/ilivius/tabflux:1.6.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
+#     ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Learners to train and compare. Others (glmnet, kknn, svm) are described in
@@ -149,7 +149,7 @@ preprocessing:
   selecting: true
   # Cheaper tuners for big data (row-subsample budgets, one Hyperband
   # repetition). This run is well above the 500-sample threshold, so they are
-  # active; the whole nested run takes 1 h 37 min on the GPU workstation
+  # active; the whole nested run takes 52 min on the GPU workstation
   # described in docs/cfmd/running.md.
   fast_tuning: true
   learner_fallback: false

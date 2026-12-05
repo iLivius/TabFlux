@@ -61,10 +61,12 @@ rows, so all three parse; `input.cfmd.ref` is pinned to a tag so a run means one
 
 ## How TabFlux reads it
 
-One anonymous GitHub API call lists the release. Each profile is downloaded once and
-cached by content hash under `input.cfmd.cache_dir`, so a rerun downloads nothing; when
-the API is unreachable and the data are already cached, the module works from its
-manifest. The profiles are merged on the lineage, samples and datasets below the size
-filters are dropped, and three files are written in TabFlux's own layout: counts, taxa
-(the lineage split into ranks, the SGB kept as the feature), metadata. Feature ids read
-`Genus_species__SGB1234`.
+One GitHub API call lists the release, anonymous unless the environment variable
+`GITHUB_TOKEN` is set ([rate limit](running.md#practicalities)). Each profile is
+downloaded once and cached by content hash under `input.cfmd.cache_dir`, so a rerun
+downloads nothing; when the API is unreachable and the data are already cached, the
+module works from its manifest. The profiles are merged on the lineage; samples summing
+to less than 99 % (`input.cfmd.completeness_threshold`) and datasets with fewer than ten
+samples (`input.cfmd.min_samples_per_dataset`) are dropped, and three files are written
+in TabFlux's own layout: counts, taxa (the lineage split into ranks, the SGB kept as the
+feature), metadata. Feature ids read `Genus_species__SGB1234`.

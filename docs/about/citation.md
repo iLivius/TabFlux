@@ -128,12 +128,21 @@ Cite the components a run relied on. The list follows the order of a run.
   learning. *Journal of Open Source Software* 3(26):786.
   <https://doi.org/10.21105/joss.00786>
 
-### Case study data
+### Case study and demo data
 
 - Carlino N, Blanco-Míguez A, Punčochář M, et al. (2024). Unexplored microbial diversity
   from 2,500 food metagenomes and links with the human microbiome. *Cell*
   187(20):5775–5795. <https://doi.org/10.1016/j.cell.2024.07.039> — the curated Food
   Metagenomic Data (cFMD).
+- Hossain Z, Hubbard M, Gan Y, Bainard LD (2021). Root rot alters the root-associated
+  microbiome of field pea in commercial crop production systems. *Plant and Soil*
+  460:593–607. <https://doi.org/10.1007/s11104-020-04779-8> — the study behind
+  [the amplicon demo](../getting-started/quick-start.md#the-amplicon-demo)
+  (`config_metaflux_demo.yaml`); its reads are BioProject PRJNA562911.
+- Antonielli L (2026). MetaFlux: a unified short-read multi-marker amplicon and shotgun
+  taxonomic profiling workflow, v2.7.0. Zenodo.
+  <https://doi.org/10.5281/zenodo.24714663> — made the amplicon demo's count table from
+  those reads.
 
 ## Acknowledgements
 

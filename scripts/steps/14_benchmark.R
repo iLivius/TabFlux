@@ -2,7 +2,9 @@
 # Step 14 of 19: Benchmark
 # =============================================================================
 # Report section "Benchmark". This code was the chunk "benchmarking" of the former
-# notebook analysis/tabflux.qmd; it is copied below unchanged.
+# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from the
+# error handler of the final refit, which now lets a TabPFN error stop the run
+# (TabPFN has no stand-in model any more).
 #
 # What it is for
 #   Answers the main question of a run: how well does each method predict the
@@ -75,8 +77,8 @@
 #
 # Produces
 #   - learners_best (the final fitted models; a method that could not be loaded
-#     or refit is missing) -> step 15 Prediction, 18 External Test and 19
-#     Feature Importance
+#     or refit is missing, except TabPFN, whose failed refit stops the run)
+#     -> step 15 Prediction, 18 External Test and 19 Feature Importance
 #   - bench_df (one row per method) and bench_spread (mean and SD across folds) ->
 #     steps 16 Performance Comparison, 17 Save Metrics and 18; bench_df also 15
 #   - best_model_id (method key, e.g. "ranger") -> step 18 (which model gets the
@@ -307,6 +309,11 @@ for (method in names(methods)) {
     learners_best[[method]] <- learner
     cat("  --> SUCCESS: Trained and stored learner for", method, "\n")
   }, error = function(e) {
+    # A failed TabPFN fit stops the run here too: TabPFN has no stand-in
+    # model (prepare_method_learner(), R/tabflux_training_helpers.R), and
+    # leaving it out would drop it from steps 15, 18 and 19 with only this
+    # line as a sign. Any other learner is left out, as before.
+    if (identical(method, "tabpfn")) stop(e)
     cat("Error training", method, ":", e$message, "\n")
   })
 }

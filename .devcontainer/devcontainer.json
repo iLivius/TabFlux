@@ -8,12 +8,12 @@
   // The TabFlux image plus an ordinary user (see Dockerfile next to this file).
   "build": {
     "dockerfile": "Dockerfile",
-    "args": { "TABFLUX_IMAGE": "ghcr.io/ilivius/tabflux:1.6.0" }
+    "args": { "TABFLUX_IMAGE": "ghcr.io/ilivius/tabflux:1.7.0" }
   },
 
   // Mount the checkout at /work, where the image keeps its own copy of the code.
-  // Edits then take effect at once, the notebook finds the project root from
-  // the R session's working directory (/work), and the paths the configs use
+  // Edits then take effect at once, step 01 finds the project root from the
+  // R session's working directory (/work), and the paths the configs use
   // resolve into the checkout: /work/out (runs, cFMD download) and /work/input
   // are both git-ignored.
   "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind",

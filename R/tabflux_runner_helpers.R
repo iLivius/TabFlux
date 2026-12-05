@@ -26,7 +26,7 @@
 # the run folder, and writes it back into the report in the markup Quarto
 # writes for a chunk. Each step's output then looks in the report as a chunk's
 # output did, and the computing code stays as it was, apart from a few messages
-# and one comment (each step header says which).
+# and comments (each step header says which).
 #
 # The pieces, in the order a run uses them
 # ----------------------------------------
@@ -61,11 +61,12 @@
 # ------------------------
 # The details copied from knitr and Quarto (marked "as knitr does") match
 # knitr 1.52, evaluate 1.0.5, reticulate 1.47 and Quarto 1.8.27, the versions
-# in the 1.6.0 Docker image. tests/test_runner_fidelity.R checks them in every
-# image CI builds: it renders the same toy code once as notebook chunks with
-# Quarto and once through the runner and show_step_output(), and requires the
-# two HTML files to be byte-identical, figures included. If a new image makes
-# that test fail, the runner must be brought in line with the new versions.
+# in the 1.6.0 Docker image, which the 1.7.0 image keeps.
+# tests/test_runner_fidelity.R checks them in every image CI builds: it
+# renders the same toy code once as notebook chunks with Quarto and once
+# through the runner and show_step_output(), and requires the two HTML files
+# to be byte-identical, figures included. If a new image makes that test
+# fail, the runner must be brought in line with the new versions.
 # tests/test_runner_helpers.R checks the rules themselves.
 #
 # Rules for the step code

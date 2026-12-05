@@ -10,7 +10,7 @@
 #   docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 #     -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
 #     -v "$PWD/input:/work/input:ro" -v "$PWD/config.yaml:/work/config.yaml:ro" \
-#     ghcr.io/ilivius/tabflux:1.6.0 Rscript scripts/run_multi_tax_levels.R config.yaml
+#     ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config.yaml
 
 # Model selection
 methods:
@@ -157,7 +157,8 @@ preprocessing:
   smote_imbalance_threshold: 1.5  # majority/minority size ratio above which balancing applies
   # Feature filter in front of every learner: "minimal" | "varcor" | "infogain"
   # | true (= "minimal") | false (none). IGNORED when selecting is true:
-  # wrapper selection replaces filtering and the notebook forces "minimal".
+  # wrapper selection replaces filtering and step 10
+  # (Prepare Modeling Inputs) forces "minimal".
   filtering: "minimal"
   # Wrapper feature selection: an information-gain filter, then recursive
   # elimination with the one-standard-error rule; repeated inside every outer
@@ -210,12 +211,12 @@ importance:
   method: "shap"          # shap | perm (permutation importance) | none (skip the step)
   # Restrict the (expensive) importance step to these taxonomic levels when
   # running the multi-level wrapper; empty list = every level. SHAP on TabPFN
-  # predicts through a fresh process per call and can cost an hour or more
-  # per level, so name the levels you will actually report.
+  # costs about 10 s per explained sample (one prediction call, each in a fresh
+  # process), so name the levels you will actually report.
   levels: [family, genus]
   shap_sample_size: 100     # draws per SHAP value (all but TabPFN); more = steadier, slower
   shap_max_rows: 300        # training rows explained, any learner; the step costs rows x features x classes
-  tabpfn_shap_sample_size: 25  # the same for TabPFN, which re-runs the whole model for every draw
+  tabpfn_shap_sample_size: 25  # the same for TabPFN, which predicts all draws of a sample in one slow call
   tabpfn_shap_max_rows: 100    # training rows explained for TabPFN
 
 # How the reported performance is estimated (see docs/workflow/evaluation.md).

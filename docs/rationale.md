@@ -41,9 +41,9 @@ are internally mixed, and one option among several otherwise. The
 [grouping](workflow/grouping.md) page says which fold design a compilation can carry.
 
 Nesting is what costs: selection and tuning run once per outer fold instead of once for
-the whole run. The inner loop that ranks candidate settings — scores that are never
-reported — is k-fold over the groups when there are many of them and leave-one-group-out
-when there are few.
+the whole run. The inner loop that ranks candidate settings — scores that are never part
+of the performance estimate — is k-fold over the groups when there are many of them and
+leave-one-group-out when there are few.
 
 ## Two learners in every shipped configuration
 
@@ -51,16 +51,15 @@ A random forest is the standard baseline of microbiome classification and gives
 interpretable importances. TabPFN is a transformer pre-trained on synthetic tables. Its
 weights are not updated on your data: the training samples are passed in as context at
 prediction time, and each TabPFN-3.5 prediction averages eight forward passes. It has no
-hyperparameters to search, so tuning it is a single evaluation on the inner folds; its
-cost is paid at prediction time, on a GPU. On the cFMD run, nested tuning took about as
-long for TabPFN as for the forest (11.1 and 10.1 min over five folds). A microbial table
-after feature selection is far inside TabPFN-3.5's documented limits of 1,000,000 rows
-and 20,000 features.
+hyperparameters to search, so it is not tuned: its one fixed setting is fitted once on
+the training rows, only to check that it runs; its cost is paid at prediction time, on a
+GPU. A microbial table after feature selection is far inside TabPFN-3.5's documented
+limits of 1,000,000 rows and 20,000 features.
 
 In the cFMD case study, with one decision rule for every learner, these two and XGBoost
-are 0.036 apart in balanced accuracy (TabPFN 0.662, XGBoost 0.634, forest 0.626), against
-a fold-to-fold standard deviation of 0.10–0.16. Within a fold they are at most 0.09
-apart; across folds each spans 0.23–0.40. Which studies are held out moves the score more
+are 0.021 apart in balanced accuracy (TabPFN 0.690, XGBoost 0.684, forest 0.669), against
+a fold-to-fold standard deviation of 0.13–0.15. Within a fold they are at most 0.08
+apart; across folds each spans 0.30–0.37. Which studies are held out moves the score more
 than which learner is used ([comparing learners](cfmd/comparison.md)).
 
 ## Per-sample depth normalisation, nothing fitted
@@ -73,10 +72,13 @@ applies to an external sample, with no route for training information to leak in
 ## Container first
 
 An R workflow that calls Python through `reticulate` has two runtimes to reproduce. The
-image pins both, installs every R package as a precompiled binary from a date-pinned
-repository, and carries its own CUDA libraries inside the PyTorch wheel. Continuous
-integration builds that image from scratch on a clean runner, runs the R unit tests
-inside it, then runs a three-dataset cut of the public demo on CPU with the random
+image pins both. R packages come as precompiled binaries from a date-pinned CRAN
+snapshot, apart from `mlr3extralearners` (the TabPFN wrapper) and seven packages it
+needs that are not on CRAN either: these eight are compiled from source at fixed GitHub
+commits. Every Python package has a fixed version, including the CUDA libraries that
+come with PyTorch. Continuous integration builds that image from scratch on a clean
+runner, runs the R unit tests inside it, then runs a three-dataset cut of the cFMD demo
+on CPU with the random
 forest — on every push to `main` and every pull request. A clean runner has no TabPFN
 licence token, so this check does not exercise the TabPFN path. One unit test guards the
 report itself: the step runner and the report template copy how knitr and Quarto record
@@ -84,10 +86,12 @@ and lay out a chunk's output, details that belong to the package versions in the
 so the test renders the same toy code once as notebook chunks and once through both, and
 requires identical HTML.
 
-## No data in the repository
+## Only public data in the repository
 
-TabFlux ships code and a public case study. The data it was developed on belong to a
-separate, unpublished study; the tool does not depend on them.
+TabFlux ships code, a public case study and the input tables of
+[the amplicon demo](getting-started/quick-start.md#the-amplicon-demo)
+(`config_metaflux_demo.yaml`), made from public reads. The data it was developed on
+belong to a separate, unpublished study; the tool does not depend on them.
 
 ## What TabFlux is not
 

@@ -1,6 +1,8 @@
 # Tests for R/tabflux_training_helpers.R: the MLP tuning setup, the
-# class-prior correction, the stop when tuning produced no usable setting, and
-# the per-learner seeds (one random stream per learner).
+# class-prior correction, the stop when tuning produced no usable setting, the
+# test for a search space with a single setting (TabPFN is then fitted once),
+# the stop when a TabPFN fit fails, and the per-learner seeds (one random
+# stream per learner).
 # Run from the project root: Rscript tests/test_training_helpers.R
 suppressMessages({library(mlr3); library(mlr3tuning); library(mlr3torch); library(mlr3pipelines)
                   library(mlr3learners); library(mlr3hyperband); library(paradox); library(data.table)})
@@ -145,6 +147,58 @@ stopifnot(!search_space_has_one_setting(ps(n = p_int(8, 8), frac = p_dbl(0.1, 0.
           !search_space_has_one_setting(ps(use = p_lgl())))
 cat("PASS: a real range (number, integer or yes/no) makes it more than one setting\n")
 
+# ── a failed TabPFN fit stops the run; no dummy answers for TabPFN ─────────
+# TabPFN runs in a separate R process (prepare_method_learner()). mlr3 can let
+# a majority-class dummy answer when a fit in such a process fails; for TabPFN
+# that must never happen, or the run reports the dummy's chance-level scores
+# as TabPFN's. Before 1.7.0 it did happen, without a warning: the dummy sat on
+# the learner inside the preprocessing graph, and the check on the tuning
+# archive only saw the failures of the graph as a whole. Here classif.debug, a
+# test learner from mlr3, stands in for TabPFN: error_train = 1 makes it fail
+# in training, error_predict = 1 in prediction (where TabPFN does most of its
+# work), predict_missing = 0.5 returns no probabilities for half the samples.
+# It gets TabPFN's settings from prepare_method_learner(), sits behind a
+# one-step graph and is tuned once on the training rows, as train_methods()
+# tunes TabPFN. Its parameter x does nothing and only gives the tuner one
+# setting to try. Each fit runs in a separate R process, so this takes a few
+# seconds.
+tune_like_tabpfn <- function(debug_learner) {
+  debug_learner <- prepare_method_learner("tabpfn", debug_learner, eval_metrics = NULL)
+  debug_graph <- as_learner(po("scale") %>>% debug_learner)
+  debug_tuning <- ti(tsk("iris"), debug_graph, rsmp("insample"),
+                     msrs(c("classif.bacc", "classif.logloss")), trm("evals", n_evals = 1),
+                     search_space = ps(classif.debug.x = p_dbl(0, 1)),
+                     store_benchmark_result = TRUE, store_models = FALSE)
+  # the tuner's progress lines and mlr3's "Canceling all iterations" warning
+  # are not needed here; an error still comes through
+  invisible(capture.output(suppressWarnings(tnr("grid_search", resolution = 1)$optimize(debug_tuning))))
+  debug_tuning
+}
+for (stage in c("train", "predict")) {
+  failing_learner <- lrn("classif.debug", predict_type = "prob")
+  failing_learner$param_set$set_values(.values = stats::setNames(list(1), paste0("error_", stage)))
+  # NULL if the tuning finished, which it must not; otherwise the error text
+  tuning_error <- tryCatch({ tune_like_tabpfn(failing_learner); NULL }, error = function(e) conditionMessage(e))
+  # the error must come from the `when` function of prepare_method_learner(),
+  # which names TabPFN and the stage, and keep the learner's own message
+  stopifnot(!is.null(tuning_error),
+            startsWith(tuning_error, sprintf("TabPFN failed (%s): ", stage)),
+            grepl("Error from classif.debug", tuning_error, fixed = TRUE))
+}
+cat("PASS: a TabPFN-style learner that fails in training or in prediction stops the tuning, and the error says so\n")
+# predict_missing = 0.5: half the samples come back without probabilities
+# (NaN) and without an error. mlr3 then asks the fallback model for them, and
+# TabPFN's fallback (LearnerClassifNoStandIn) must stop instead of answering.
+missing_error <- tryCatch({
+  tune_like_tabpfn(lrn("classif.debug", predict_type = "prob", predict_missing = 0.5))
+  NULL
+}, error = function(e) conditionMessage(e))
+stopifnot(!is.null(missing_error), startsWith(missing_error, "TabPFN returned no probabilities"))
+cat("PASS: samples returned without probabilities stop the tuning; no stand-in answers for them\n")
+working_tuning <- tune_like_tabpfn(lrn("classif.debug", predict_type = "prob"))
+stopifnot(nrow(working_tuning$archive$data) == 1, sum(working_tuning$archive$data$errors) == 0)
+cat("PASS: the same learner without errors is tuned as usual\n")
+
 # ── one random stream per learner ────────────────────────────────────────────
 # Every learner tunes and refits from its own seed (learner_seed()), derived
 # from the stage's seed and the learner's NAME. Checked here: the seeds are
@@ -165,12 +219,12 @@ cat("PASS: a learner's seed is fixed by its name (ranger: stage + 40, refit stag
 step_lines <- readLines(file.path("scripts", "steps", "02_methods_and_libraries.R"))
 list_start <- grep("^all_methods <- list\\(", step_lines)
 list_end <- list_start + which(grepl("^\\)", step_lines[(list_start + 1):length(step_lines)]))[1]
-notebook_methods <- sub("^\\s*([a-z0-9_]+)\\s*=.*$", "\\1", step_lines[(list_start + 1):(list_end - 1)])
+offered_methods <- sub("^\\s*([a-z0-9_]+)\\s*=.*$", "\\1", step_lines[(list_start + 1):(list_end - 1)])
 # every offered learner needs a number; the table may hold more (the
 # featureless dummy model the tests use, and retired learners, whose numbers
 # must never be handed out again)
-stopifnot(length(notebook_methods) > 0, all(notebook_methods %in% names(learner_seed_numbers)))
-cat("PASS: every learner the notebook offers (all_methods) has a seed number\n")
+stopifnot(length(offered_methods) > 0, all(offered_methods %in% names(learner_seed_numbers)))
+cat("PASS: every learner step 02 offers (all_methods) has a seed number\n")
 unknown_learner <- tryCatch(learner_seed(1L, "catboost"), error = function(e) conditionMessage(e))
 stopifnot(is.character(unknown_learner), grepl("learner_seed_numbers", unknown_learner))
 cat("PASS: a learner without a number stops with a pointer to the table\n")

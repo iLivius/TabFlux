@@ -15,9 +15,11 @@ step ever sees a test sample.
 | `xgboost` | gradient-boosted trees | — |
 | `mlp` | a small feed-forward network through R `torch` | CPU only, and cannot share a run with `tabpfn`: both load a libtorch runtime, and one R session holds one. The container carries the CPU backend; on the conda route install it with `CUDA=cpu Rscript -e 'torch::install_torch()'` |
 
-The template `config.yaml` and the cFMD demo pick `tabpfn` and `ranger`; the full cFMD
-run (`config_cfmd_category.yaml`) adds `xgboost`. The others are selected the same way,
-through `methods.pick`.
+The template `config.yaml`, the
+[amplicon demo](../getting-started/quick-start.md#the-amplicon-demo)
+(`config_metaflux_demo.yaml`) and the cFMD demo pick `tabpfn` and `ranger`; the full
+cFMD run (`config_cfmd_category.yaml`) adds `xgboost`. The others are selected the same
+way, through `methods.pick`.
 
 !!! note "Why there is no LDA or naive Bayes"
 
@@ -90,10 +92,13 @@ archive returns the settings that no other setting beats on both counts, and
 ### The resampling inside the tuning
 
 `evaluation.inner` names the scheme used to score candidate settings inside a fold:
-`auto` picks one per learner, `cv`, `repeated_cv` or `loo` force it.
+`auto` picks one per learner, `cv`, `repeated_cv` or `loo` force it, but only inside the
+outer folds of a nested run (`evaluation.nested: true`); the final models always use the
+`auto` choice.
 
 With `dataset.group` set, whole groups stay together whichever scheme runs. The inner
-loop only has to **rank** the candidates — its scores are never reported:
+loop only has to **rank** the candidates — its scores are never part of the performance
+estimate:
 
 - at most `max(inner_folds, 10)` groups: leave-one-group-out, one refit per group;
 - more than that: k-fold over the groups, `evaluation.inner_folds` of them.
@@ -104,25 +109,28 @@ datasets. Leave-one-group-out there would mean 57 refits per evaluated setting, 
 
 Without a grouping column: k-fold (`inner_folds`), or repeated k-fold
 (`inner_repeats × inner_folds`) for cheap learners below 500 samples. The fold count drops
-to the size of the rarest class when that is smaller than `inner_folds`, so no fold loses
-a class and leaves balanced accuracy undefined.
+to the size of the rarest class when that has `inner_folds` samples or fewer (never below
+two folds; the k-fold is then not repeated), so no fold loses a class and leaves balanced
+accuracy undefined.
 
 ### Parallelism
 
 `execution.num_threads` (`auto` = all cores) is what one learner may use internally;
 `execution.num_jobs` is how many R processes tune in parallel (`auto` = one worker per
-inner fold, or per group when `dataset.group` is set, capped by the cores). TabPFN
+inner fold, or per group when `dataset.group` is set, capped by `num_threads`). TabPFN
 always runs in one process, on the GPU when one is visible; the R learners are still
 tuned with `num_jobs` workers when TabPFN is in the same run.
 
 ## What is cached, and how to retune
 
-A rerun into the same run folder reuses the saved tuning archive and model. To retune from
-scratch, delete `<method>_tuned_instance.rds` and `<method>_tuned_learner.rds`, or bump
-`dataset.version`. Deleting only the learner file refits the best setting from the saved
-archive without a new search. Give every test run its own version, or a later full run
-will silently reuse the cheap models. The saved SHAP values (`<method>_shap_values.rds`)
-need no deleting: they are computed again when the model changes.
+A rerun into the same run folder reuses the saved tuning archive and model. To retune
+from scratch, bump `dataset.version`, or delete `<method>_tuned_instance.rds` and
+`<method>_tuned_learner.rds` together with the `outer_fold_*/` folders: a rerun skips
+every outer fold whose predictions are saved in its folder. Deleting only the learner
+file refits the best setting from the saved archive without a new search. Give every
+test run its own version, or a later full run will silently reuse the cheap models. The
+saved SHAP values (`<method>_shap_values.rds`) need no deleting: they are computed again
+when the model changes.
 
 ### Random numbers
 
@@ -172,9 +180,10 @@ cannot fix:
   sample close to the boundary between two classes can occasionally change its
   predicted class.
 
-`preprocessing.learner_fallback: true` runs each fit inside a safety net: an error is
-logged, a majority-class stand-in scores that setting, and the run carries on with a
-warning that counts the failed tuning evaluations. TabPFN always runs inside this safety
-net, and any failed tuning evaluation of TabPFN stops the run. If no tuning evaluation of
-a learner produces a score, there is no tuned model to refit: the run stops and names
-the learner.
+`preprocessing.learner_fallback: true` runs each fit in a separate R process, inside a
+safety net: an error is logged, a majority-class stand-in scores that setting, and the
+run carries on with a warning that counts the failed tuning evaluations. TabPFN always
+runs in a separate process too, but without the stand-in: any TabPFN error, in
+training or in prediction, stops the run with TabPFN's own message. If no tuning
+evaluation of a learner produces a score, there is no tuned model to refit: the run
+stops and names the learner.

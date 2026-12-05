@@ -119,11 +119,86 @@ if (length(missing_runner_packages)) {
   install.packages(missing_runner_packages)
 }
 
-# mlr3extralearners is not on CRAN. r-universe serves it (and its
-# dependencies) the same way CRAN does, so install.packages() can fetch a
-# build instead of compiling a GitHub checkout; remotes::install_github stays
-# as the fallback when r-universe is unreachable.
-if (!requireNamespace("mlr3extralearners", quietly = TRUE)) {
+# mlr3extralearners (the TabPFN wrapper) is not on CRAN, and neither are seven
+# packages it needs, all from its developers, mlr-org. Two ways to install them:
+#
+# - The Docker image (its Dockerfile sets PIN_MLR3EXTRALEARNERS=1): each of the
+#   eight at a fixed commit of its GitHub repository, the code the 1.6.0 image
+#   had. The image takes every CRAN package from a dated snapshot, so these
+#   eight must not change either: a newer mlr3extralearners may need newer
+#   CRAN packages than the snapshot has, or train differently.
+# - Anywhere else, e.g. a conda environment, which takes CRAN packages as they
+#   are today: the current builds from mlr-org's r-universe, which fit today's
+#   CRAN packages (see the r-universe block further down).
+pin_mlr3extralearners <- identical(Sys.getenv("PIN_MLR3EXTRALEARNERS"), "1")
+
+if (pin_mlr3extralearners) {
+  # The eight packages and their commits, read from the 1.6.0 image (the
+  # Version and RemoteSha fields of each installed DESCRIPTION file; the
+  # version is in the comment). They are listed in install order: each needs
+  # only packages above it, or CRAN ones.
+  pinned_mlr_org_packages <- c(
+    ooplah            = "4d88a65d349ba524060229704adcee25ec7bf4f8",  # 0.2.0
+    dictionar6        = "8c550ba46825c894c62b81f92e3e2d62c79cc7f2",  # 0.1.3
+    set6              = "10ca8212b71c1e03aaed51fb98ab30ce17da3882",  # 0.2.6
+    param6            = "82a11d441863bad20a5837ec63eff3b8f2bbbc6b",  # 0.2.4
+    distr6            = "52ec317e549c234361eee139ca2e5aefd283690d",  # 1.8.4
+    mlr3proba         = "327d0503b40b9373caa24d0326c1f8b2a5356415",  # 0.8.10
+    mlr3cmprsk        = "fe2b200de6d819cb2623d7ee7e15ba969b7b02af",  # 0.0.6
+    mlr3extralearners = "c512a293fe6d06af07898b0a742e446bdd23c5e8"   # 1.7.0
+  )
+
+  # The CRAN packages the eight need: their Depends, Imports and LinkingTo
+  # fields, without base R and without the eight themselves. They come first,
+  # with their own dependencies, from the CRAN repository already set (the
+  # snapshot, in the image); most were installed above.
+  mlr_org_cran_needs <- c(
+    "checkmate", "cmprsk", "data.table", "ggplot2", "mlr3", "mlr3misc",
+    "mlr3pipelines", "paradox", "R6", "Rcpp", "riskRegression", "survdistr",
+    "survival", "withr"
+  )
+  missing_cran_needs <- mlr_org_cran_needs[!vapply(
+    mlr_org_cran_needs,
+    requireNamespace,
+    quietly = TRUE,
+    FUN.VALUE = logical(1)
+  )]
+  if (length(missing_cran_needs)) {
+    install.packages(missing_cran_needs)
+  }
+
+  # Download each package's source code at its commit, then install that file.
+  # The address is GitHub's plain archive download, not its API, so the API's
+  # limit of 60 requests an hour without a token does not apply. repos = NULL
+  # means "install this file only": everything it needs is installed by now.
+  # install.packages() only warns when an installation fails, so each package
+  # is checked right after, and the script stops (and the image build with it)
+  # if one is missing. The warning "skipping pax global extended headers" for
+  # each file is harmless: GitHub writes the commit id into such a header,
+  # and R's own unpacking skips it.
+  source_dir <- tempfile("mlr_org_sources_")
+  dir.create(source_dir)
+  for (pkg in names(pinned_mlr_org_packages)) {
+    commit <- pinned_mlr_org_packages[[pkg]]
+    url <- sprintf("https://github.com/mlr-org/%s/archive/%s.tar.gz",
+                   pkg, commit)
+    tarball <- file.path(source_dir, paste0(pkg, ".tar.gz"))
+    message("Installing ", pkg, " from GitHub, commit ", commit)
+    download.file(url, tarball, mode = "wb", quiet = TRUE)
+    install.packages(tarball, repos = NULL, type = "source")
+    if (!requireNamespace(pkg, quietly = TRUE)) {
+      stop("Could not install ", pkg, " from ", url)
+    }
+  }
+  unlink(source_dir, recursive = TRUE)
+}
+
+# The r-universe way, used when PIN_MLR3EXTRALEARNERS is not 1. r-universe
+# serves mlr3extralearners (and its dependencies) the same way CRAN does, so
+# install.packages() can fetch a build instead of compiling a GitHub checkout;
+# remotes::install_github stays as the fallback when r-universe is unreachable.
+if (!pin_mlr3extralearners &&
+    !requireNamespace("mlr3extralearners", quietly = TRUE)) {
   ok <- tryCatch({
     install.packages("mlr3extralearners",
                      repos = c("https://mlr-org.r-universe.dev", getOption("repos")))

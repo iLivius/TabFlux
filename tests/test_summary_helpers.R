@@ -110,7 +110,8 @@ cat("PASS: a missing plot is a no-op, not an error\n")
 # Case 2: dummy step 05 stops with an error -> "Child run failed", no report,
 #   and the step's output.txt in the run folder holds the error.
 # Needs the Quarto CLI and the yaml, evaluate and knitr packages (the step
-# runner needs the last two), all in the container; skipped without them.
+# runner needs the last two), all in the container; skipped without them,
+# except in CI, where a missing one is an error (see the end of this block).
 wrapper_script <- file.path("scripts", "run_multi_tax_levels.R")
 if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
     requireNamespace("yaml", quietly = TRUE) &&
@@ -210,10 +211,19 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
      length(list.files(failed$root, pattern = "[.]html$", recursive = TRUE)) == 0)
   failed_log <- file.path(failed$root, "results", run_folder_name, "report_parts",
                           "05_import_data", "output.txt")
-  ok("the failed step's output.txt, where the message points, holds its error",
+  ok("the failed step's output.txt, where the step runner's message points, holds its error",
      file.exists(failed_log) &&
        any(grepl("dummy failure in 05_import_data", readLines(failed_log), fixed = TRUE)))
 } else {
+  # In CI a skip would switch this test off without anyone noticing: CI only
+  # looks at whether each test passed, and the image has everything the test
+  # needs. .github/workflows/ci.yml sets TABFLUX_CI=1, so there a missing tool
+  # is an error instead, as in tests/test_runner_fidelity.R.
+  if (identical(Sys.getenv("TABFLUX_CI"), "1")) {
+    stop("Wrapper test: the Quarto CLI, scripts/run_multi_tax_levels.R or one ",
+         "of the packages yaml, evaluate and knitr is missing, and in CI ",
+         "(TABFLUX_CI=1) this test must run.")
+  }
   cat("SKIP: wrapper test (needs the Quarto CLI, scripts/, yaml, evaluate and knitr)\n")
 }
 

@@ -54,31 +54,36 @@ at that rank; the proportions then sum to the share of reads kept. At ASV or SGB
 no read is dropped and the two give the same numbers.
 
 The choice matters when the share of unnamed reads differs between samples. In the
-amplicon demo a healthy root kept 457 of its 52,176 reads at genus level (the abundant
-root symbiont has no genus name) and a diseased root 43,361 of 60,043. Both carry the
-same amount of *Variovorax*, 0.07 % of all reads; under `level` it is 8.1 % of the
-healthy root and 0.09 % of the diseased one, a 90-fold difference made by the divisor
-alone. `level` stays the default because TabFlux usually combines studies whose
-reference databases name different shares of reads: dividing by all reads would let
-that difference reach every feature as a study signal. The report prints the share of
-reads kept per sample and per class, so a class-dependent loss is visible either way.
-With `tss_clr` the choice hardly matters: the log-ratio removes each sample's own scale.
+[amplicon demo](../getting-started/quick-start.md#the-amplicon-demo)
+(`config_metaflux_demo.yaml`), a healthy root kept 457 of its 52,176 reads at genus
+level (the abundant root symbiont has no genus name) and a diseased root 43,361 of
+60,043. Both carry the same amount of *Variovorax*, 0.07 % of all reads; under `level`
+it is 8.1 % of the healthy root and 0.09 % of the diseased one, a 90-fold difference
+made by the divisor alone. `level` stays the default because TabFlux usually combines
+studies whose reference databases name different shares of reads: dividing by all reads
+would let that difference reach every feature as a study signal. The report prints the
+share of reads kept across samples (lowest, median, highest) and its median per class,
+so a class-dependent loss is visible either way. With `tss_clr` the choice hardly
+matters: the log-ratio removes each sample's own scale.
 
 ## Class filter and subsampling
 
 Classes with fewer than `preprocessing.min_samples_per_class` samples are dropped before
-anything is fitted, and the report names them. `samples_to_keep < 1` keeps a random
-fraction of each class and exists for quick test runs only.
+anything is fitted, and no message names them: the report lists the classes in step 05
+(Import Data), before the filter, and the class sizes in step 06 (Preprocess Data),
+after it. `samples_to_keep < 1` keeps a random fraction of each class and exists for
+quick test runs only.
 
 ## Filtering and feature selection
 
 Two mechanisms, and the second replaces the first.
 
 **Filtering** (`preprocessing.filtering`) is a cheap filter inside every learner's
-preprocessing graph: constant-feature removal at minimum, variance, correlation or
-information-gain filters when asked. It is ignored while `selecting: true`, when
-[step 10](structure.md#the-19-steps) (Prepare Modeling Inputs) forces `"minimal"`; the
-report says so when another value was set.
+preprocessing graph: constant-feature removal with `minimal` (the default), plus
+variance and correlation filters with `varcor` or an information-gain filter with
+`infogain`; `false` removes all of these and the z-score scaling after them. It is
+ignored while `selecting: true`, when [step 10](structure.md#the-19-steps) (Prepare
+Modeling Inputs) forces `"minimal"`; the report says so when another value was set.
 
 **Selection** (`preprocessing.selecting: true`) runs on the training data alone, and
 with `nested: true` again inside every outer fold:

@@ -413,10 +413,10 @@ for (i in seq_along(tax_levels)) {
   child_config$output$run_date <- run_date
   child_config$dataset$tax_level <- normalize_tax_level_for_config(tax_level_i)
 
-  # Feature importance is the most expensive optional step (SHAP on TabPFN takes
-  # hours per level). importance.levels lists the levels that keep it; every other
-  # level runs step 19 with importance.method "none", so that step only prints a
-  # skip note. An empty list keeps it on everywhere.
+  # Feature importance is the most expensive optional step (SHAP on TabPFN costs
+  # about 10 s per explained sample). importance.levels lists the levels that
+  # keep it; every other level runs step 19 with importance.method "none", so
+  # that step only prints a skip note. An empty list keeps it on everywhere.
   importance_levels <- tolower(unlist(tabflux_config$importance$levels, use.names = FALSE))
   if (length(importance_levels) && !(tax_level_i_slug %in% importance_levels)) {
     child_config$importance$method <- "none"

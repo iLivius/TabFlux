@@ -15,7 +15,13 @@ confirms it with the account's API key in `TABPFN_TOKEN`); they are not inside t
 container image. The `tabpfn` Python
 package that loads them is itself Apache-2.0.
 
-**Data.** No study data ship with this repository. The case study downloads a public
+**Data.** The only data in the repository, and in the image, are the input tables of
+[the amplicon demo](../getting-started/quick-start.md#the-amplicon-demo)
+(`config_metaflux_demo.yaml`) in `tests/data/metaflux_PRJNA562911/`, made with
+[MetaFlux](https://github.com/iLivius/MetaFlux) from the public reads of BioProject
+PRJNA562911. They are public INSDC data (the shared sequence archive of NCBI, ENA and
+DDBJ) without an explicit licence; INSDC places no restriction on their use. The README
+in that folder says what to cite. The case study downloads a public
 release of the [curated Food Metagenomic Data](https://github.com/SegataLab/cFMD) from
 its own repository; see that repository for the terms attached to the data.
 

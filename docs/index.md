@@ -9,7 +9,7 @@ counts or relative abundances per sample) into a classifier and into an
 features, tunes hyperparameters, evaluates by nested resampling that keeps whole studies
 together — leave-one-dataset-out or grouped cross-validation — calibrates its
 probabilities on binary targets and explains its decisions. A single plain-text
-configuration file drives all of it. This site documents version **v1.6.0**.
+configuration file drives all of it. This site documents version **v1.7.0**.
 
 TabFlux belongs to the [BioFlux](https://github.com/stars/iLivius/lists/bioflux)
 family of pipelines.
@@ -34,7 +34,8 @@ the model does on more samples from studies it has already seen, not on a new st
 Holding whole studies out of training, and repeating feature selection and tuning inside
 every fold, measures the model on studies it has never seen. TabFlux was written for an unpublished multi-site
 amplicon study; the public [cFMD case study](cfmd/index.md) shows it on food
-metagenomes.
+metagenomes, and the [amplicon demo](getting-started/quick-start.md#the-amplicon-demo)
+on public 16S data.
 
 ## What a run does
 
@@ -57,8 +58,8 @@ are passed in as context at prediction time, and each prediction averages eight 
 passes, each over a slightly altered copy of the table.
 
 The template configuration picks both; the [learners](workflow/learners.md) page lists the others. On the
-cFMD case study, with one decision rule for every learner, balanced accuracy is 0.66 ± 0.12
-for TabPFN, 0.63 ± 0.16 for the forest and 0.63 ± 0.10 for XGBoost: differences smaller
+cFMD case study, with one decision rule for every learner, balanced accuracy is 0.69 ± 0.14
+for TabPFN, 0.67 ± 0.13 for the forest and 0.68 ± 0.15 for XGBoost: differences smaller
 than the spread across folds ([comparing learners](cfmd/comparison.md)).
 
 ## Where to go next

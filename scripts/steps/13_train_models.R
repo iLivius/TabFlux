@@ -3,7 +3,8 @@
 # =============================================================================
 # Report section "Train models". This code was the chunk "classification" of
 # the former notebook analysis/tabflux.qmd; it is copied below unchanged, apart
-# from one comment, which now says "stage seed" instead of "step seed".
+# from three comments, which now say "stage seed" instead of "step seed" or
+# "this step's seed", and "rerun" instead of "re-render".
 #
 # What it is for
 #   Tunes and fits the final model of every picked method on all training samples.
@@ -104,7 +105,7 @@
 # wrong probabilities).
 # Output: <method>_tuned_learner.rds in save_dir, a <method>_tuned_learner
 #         object in the global environment, and the list learners_best, which
-#         the benchmark chunk reloads so a re-render skips finished methods.
+#         the benchmark chunk reloads so a rerun skips finished methods.
 
 # future = R's parallel backend. Reset to sequential first; below we switch
 # to multisession (separate R processes) only when num_jobs > 1.
@@ -160,12 +161,13 @@ num_obs <- training_stats$num_obs
 #   learner_fallback – run each fit in a separate R process and fall back to a
 #                      majority-class model when it errors, so one bad setting
 #                      does not abort hours of tuning.
-#   seed             – seed + 200, this step's seed. Every learner tunes and
-#                      refits from its own seed derived from it and its name
-#                      (learner_seed(), R/tabflux_training_helpers.R), so a
-#                      learner's final model does not depend on which other
-#                      learners are picked, in which order, or on whether a
-#                      finished learner was skipped on a re-render.
+#   seed             – seed + 200, the stage seed of the final models. Every
+#                      learner tunes and refits from its own seed derived from
+#                      it and its name (learner_seed(),
+#                      R/tabflux_training_helpers.R), so a learner's final
+#                      model does not depend on which other learners are
+#                      picked, in which order, or on whether a finished
+#                      learner was skipped on a rerun.
 set.seed(seed + 200L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")   # own seed AND generator kind, independent of what ran before
 learners_best <- train_methods(
   methods = methods,

@@ -75,6 +75,21 @@ are cached under `~/.cache/tabpfn/`. In the container, export `TABPFN_TOKEN` in 
 and pass `-e TABPFN_TOKEN`; the image sets `TABPFN_NO_BROWSER=1`, and the weights persist
 when `$HOME/.cache/tabpfn` is mounted at `/work/.cache/tabpfn`.
 
+**`TabPFN failed (train): …` or `TabPFN failed (predict): …`** — TabPFN raised an error
+while training or predicting; its own message follows the colon.
+`tabpfn.errors.TabPFNLicenseError` means there are no weights in the cache and TabPFN
+could not download them: there is no valid token for an account that accepted the
+licence (a missing token, a rejected one and a licence not yet accepted give the same
+message), or the Prior Labs licence server could not be reached ("Could not reach the
+license server …"); see the entry above. Other learners can let a majority-class
+stand-in answer for a failed fit (`preprocessing.learner_fallback`); TabPFN never does,
+so the step that hit the error stops, in a new run usually step 13 (Train models). Fix
+the cause and run again.
+
+**`TabPFN returned no probabilities for some samples (NaN)`** — TabPFN ran without an
+error but gave no answer for some samples. The run stops for the same reason: no
+stand-in answers in TabPFN's place.
+
 **MKL / `libmkl_*.so` not found** (conda route, v2.5 environment) — the conda-forge
 PyTorch of `tabflux-tabpfn-gpu` is linked against MKL, which an embedded interpreter
 finds only through `LD_LIBRARY_PATH`. The wrapper sets it for the step runner of every
@@ -97,8 +112,9 @@ group holds a single class, so its fold measures only that class's recall. Switc
 `evaluation.outer` to `cv` with a small fold count, which pools several groups per fold,
 or restrict the run to groups that contain every class. The [grouping](workflow/grouping.md) page has the reasoning.
 
-**Fewer folds than asked for** — the fold count is capped by the number of groups and by
-the rarest class. The report prints the fold table it used.
+**Fewer folds than asked for** — the fold count is capped by the number of groups;
+without a grouping column, by the size of the rarest class. The report prints the fold
+table it used.
 
 ## Caching and reruns
 
@@ -108,10 +124,18 @@ whose predictions are on disk. Bump `dataset.version`, or delete the `outer_fold
 folders together with `<method>_tuned_instance.rds` and `<method>_tuned_learner.rds` to
 retune.
 
+**`Outer fold <n>: the predictions saved in … were made for other samples than this fold uses now.`** —
+the run folder was written by TabFlux 1.6.0 or earlier, or before a change that moves
+samples between the folds (`execution.seed`, `evaluation.outer`, `evaluation.outer_folds`,
+`evaluation.test_split`, `dataset.group`, or samples added or removed). Step 14
+(Benchmark) stops rather than score predictions made for other samples. Use a new run
+folder: change `dataset.version` and run again. When a fold stopped before its
+predictions were saved, the message names the fold's tuning files instead.
+
 **Container outputs are owned by root** — the container ran without
 `--user "$(id -u):$(id -g)"`, or Docker created a missing `out/` itself. Run
 `mkdir -p out` and add `--user` next time. To take over what is already there, without
-administrator rights: `docker run --rm --user 0 -v "$PWD/out:/o" ghcr.io/ilivius/tabflux:1.6.0 chown -R "$(id -u):$(id -g)" /o`.
+administrator rights: `docker run --rm --user 0 -v "$PWD/out:/o" ghcr.io/ilivius/tabflux:1.7.0 chown -R "$(id -u):$(id -g)" /o`.
 
 ## Rebuilding a report
 
@@ -143,5 +167,6 @@ the container, pass it with `-e GITHUB_TOKEN`).
 
 **A dataset is missing from the run** — smaller than `input.cfmd.min_samples_per_dataset`
 once samples below `input.cfmd.completeness_threshold` are dropped, or its class fell
-below `preprocessing.min_samples_per_class`. The import section of the report lists what
-was dropped and why.
+below `preprocessing.min_samples_per_class`. The Set Parameters section of the report
+lists what the cFMD module dropped and why; the Preprocess Data section shows the classes
+and datasets left after the class filter.

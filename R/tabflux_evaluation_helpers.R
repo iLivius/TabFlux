@@ -210,8 +210,8 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
     # result depends neither on the other learners nor on earlier folds.
     # Feature selection seeds itself (select_features()). The set.seed() here
     # is a safety net: a random draw added before those seeds would still
-    # repeat on every render. The offset keeps these seeds apart from the
-    # notebook's other seeded steps.
+    # repeat on every render. The offset (1000 x the fold number) keeps these
+    # seeds apart from the stage seeds of the other steps.
     fold_seed <- as.integer(fs_args$seed) + 1000L * i
     set.seed(fold_seed, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
 

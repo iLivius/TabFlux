@@ -47,7 +47,8 @@ S3,study_B,case
 - Placeholder labels (`uncultured`, `unassigned`, a bare `g__`) count as unassigned and
   are dropped at aggregation; the report says how many reads that costs at each level.
 - Each class needs at least `preprocessing.min_samples_per_class` samples (default 5);
-  smaller classes are dropped, and the report names them.
+  smaller classes are dropped. The report does not name them; compare the classes
+  listed under Import Data with the class counts under Preprocess Data.
 - Sample ids are intersected between counts and metadata. A sample present in only one
   file is dropped silently; an empty overlap is an error.
 - *Not checked:* one amplicon region per table. ASVs from different primer pairs never
@@ -97,9 +98,12 @@ means the model saw only a fraction of that sample's community.
     In this release, support for metagenomic taxonomic profiles is at the demo stage:
     the [cFMD case study](../cfmd/index.md) runs them at SGB level with cross-validation.
     An external test set at SGB level is not supported yet, and the run stops at that
-    step. Fuller support for these profiles comes with the next release.
+    step. Fuller support for these profiles is planned for a later release.
 
 ## Legacy single-file layout
 
 `input.asv_path` accepts a sample × feature table, or a BIOM-style feature × sample
-table with a trailing `taxonomy` column. Leave it empty when using the three files.
+table with a trailing `taxonomy` column. It replaces `counts_path` and `taxa_path`;
+`meta_path` is still needed. MetaFlux's `06.taxonomy/asv_table_seqs.txt` is read this
+way, as MetaFlux wrote it: the [amplicon demo](quick-start.md#the-amplicon-demo) does
+so. Leave it empty when using the three files.

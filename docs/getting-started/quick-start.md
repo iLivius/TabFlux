@@ -7,13 +7,14 @@ Prior Labs token exported in the shell (`export TABPFN_TOKEN=<your token>`):
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.6.0
+  ghcr.io/ilivius/tabflux:1.7.0
 ```
 
 The cache mount keeps the TabPFN weights outside the container, so `--rm` does not
 throw away the download; the `out/` mount receives the results. `mkdir` and `--user`
 keep everything the run writes owned by you ([why](installation.md#container-recommended)).
-See [installation](installation.md) for the image and a local build.
+See [installation](installation.md) for the image and a local build. The image also
+holds a second demo on public data, [the amplicon demo](#the-amplicon-demo).
 
 !!! warning "Without the token, the run stops"
 
@@ -22,11 +23,8 @@ See [installation](installation.md) for the image and a local build.
     `TABPFN_NO_BROWSER=1` and the API key passed with `-e TABPFN_TOKEN` shows the
     package that the licence was accepted (see
     [installation](installation.md#tabpfn-weights)). Without the token the download
-    fails. Every TabPFN fit runs in its own
-    process behind a fallback, a dummy that ignores the taxa and always answers the
-    majority class; TabFlux counts those fallbacks and stops the run after TabPFN's
-    tuning rather than report the dummy's scores. Once the weights are in the mounted
-    cache, later runs do not need the token.
+    fails, and the run stops at TabPFN's first fit with TabPFN's licence error. Once the
+    weights are in the mounted cache, later runs do not need the token.
 
 ## What just happened
 
@@ -34,21 +32,21 @@ The default configuration, `config_cfmd_demo.yaml`, asks for
 [cFMD](../cfmd/database.md) release v1.3.2 and eighteen of its datasets. TabFlux
 downloads the taxonomic profiles (1,020 samples), rewrites them into the three input
 files it reads, keeps cFMD's native species-level genome bins (SGBs) without
-aggregating, and normalises depth. Categories with fewer than 50 samples are then
-dropped, which leaves 891 samples in four: dairy 447, fruits_and_vegetables 159,
+aggregating, drops the categories with fewer than 50 samples, and normalises depth.
+That leaves 891 samples in four: dairy 447, fruits_and_vegetables 159,
 fermented_meat 154, meat 131. Each of the four occurs in at least five of the datasets.
 
 The eighteen datasets become three folds, and no dataset is split across two of them.
-Inside each fold TabFlux selects features and tunes TabPFN and the random forest on
-the two folds it can see, then scores the held-out one. SHAP at the end says which
-taxa the winning model used.
+Inside each fold TabFlux selects features, tunes the random forest and fits TabPFN with
+its one fixed setting on the two folds it can see, then scores the held-out one. SHAP
+at the end says which taxa the winning model used.
 
 !!! warning "A demonstration of the machinery, not a result"
 
     Four categories over 891 samples settle nothing. Dairy is half the samples and
     chance level for balanced accuracy is 0.25. The real analysis is the
     [case study](../cfmd/index.md): 57 datasets, 3,680 samples, seven categories,
-    five folds, 1 h 37 min. The demo takes 34 min on the same machine, 22 of them SHAP.
+    five folds, 52 min. The demo takes 26 min on the same machine, 20 of them SHAP.
 
 When it finishes, `out/` holds one HTML report and one run folder per taxonomic level —
 one of each here, since the demo runs SGB alone. The run folder's `metrics/` holds:
@@ -62,7 +60,7 @@ one of each here, since the demo runs SGB alone. The run folder's `metrics/` hol
 | `oof_predictions.csv` | every sample's out-of-fold prediction |
 | `shap_importance.csv` | which taxa the winning model used |
 
-`lodo_metrics.csv` has one row per held-out *group*: one whole dataset under
+`lodo_metrics.csv` has one row per learner and held-out *group*: one whole dataset under
 `outer: lodo`, a fold's worth of datasets under `outer: cv`.
 
 Read the HTML report first; it contains the same numbers with the figures.
@@ -82,7 +80,7 @@ without computing again: [rebuild the report](interactive.md#rebuild-the-report)
 SHAP is the largest single cost; `importance.method: none` removes it. Copy
 `config_cfmd_demo.yaml` to `my_config.yaml` in the current folder — from a clone, or out
 of the image with
-`docker run --rm ghcr.io/ilivius/tabflux:1.6.0 cat config_cfmd_demo.yaml > my_config.yaml`
+`docker run --rm ghcr.io/ilivius/tabflux:1.7.0 cat config_cfmd_demo.yaml > my_config.yaml`
 — and cut the dataset list to three:
 
 ```yaml
@@ -107,14 +105,42 @@ mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
   -v "$PWD/my_config.yaml:/work/my_config.yaml:ro" \
-  ghcr.io/ilivius/tabflux:1.6.0 Rscript scripts/run_multi_tax_levels.R my_config.yaml
+  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R my_config.yaml
 ```
 
 !!! tip "Give every run its own `dataset.version`"
 
-    Tuned models are cached per run folder. A second run with the same version reuses
-    them, which is what makes an interrupted run resumable — and what will silently
-    reuse a cheap test if you forget.
+    Tuned models are cached per run folder. A second run with the same version on the
+    same day reuses them (the run folder's name starts with the run date; to resume on
+    a later day, set `output.run_date` to the date in that name), which is what makes
+    an interrupted run resumable — and what will silently reuse a cheap test if you
+    forget.
+
+## The amplicon demo
+
+The second demo starts from [MetaFlux](https://github.com/iLivius/MetaFlux) v2.7.0
+output: the ASV table of the 144 16S V4 libraries of BioProject PRJNA562911, field pea
+plants with and without root rot (Hossain et al. 2021,
+[reference](../about/citation.md#case-study-and-demo-data)). Nine commercial fields ×
+two health classes × two compartments (roots and rhizosphere) × four plants give 72
+healthy and 72 diseased samples. Every field holds both classes, so
+`evaluation.outer: lodo` holds each field out once: the model is scored on plants from
+a field it has never seen.
+
+The tables ship with the repository and the image, in
+`tests/data/metaflux_PRJNA562911/`; the README there gives their source and what to know
+before reading the results. TabFlux reads MetaFlux's count table as it is, through
+`input.asv_path` ([single-file layout](your-data.md#legacy-single-file-layout)), at
+genus level, with TabPFN and the random forest. No config needs mounting:
+
+```bash
+mkdir -p out ~/.cache/tabpfn
+docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
+  -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
+  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config_metaflux_demo.yaml
+```
+
+On the same workstation it takes 28 min, 6 of them SHAP.
 
 ## Running on your own data
 
@@ -131,7 +157,7 @@ mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
   -v "$PWD/input:/work/input:ro" -v "$PWD/config.yaml:/work/config.yaml:ro" \
-  ghcr.io/ilivius/tabflux:1.6.0 Rscript scripts/run_multi_tax_levels.R config.yaml
+  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config.yaml
 ```
 
 Reports, run folders and the stacked tables land in `out/`.

@@ -62,17 +62,18 @@ The non-nested shortcut is optimistic: the held-out samples already influenced w
 features and settings exist, so a fold handed a shortlist selected on all the training
 data can only re-rank it.
 
-On the [case study](../cfmd/results.md#which-taxa) the selection kept 125, 100, 550, 125
-and 80 SGBs across the five folds, each chosen from the full 7,847, against 15 for the
+On the [case study](../cfmd/results.md#which-taxa) the selection kept 80, 100, 125, 125
+and 300 SGBs across the five folds, each chosen from the full 7,847, against 15 for the
 final model fitted on all the training data. Nesting costs roughly *folds ×* the
-selection and tuning time: on the case study the outer loop takes 37.5 minutes against
-5.3 for the three final models (`metrics/timings.csv`).
+selection and tuning time: on the case study the outer loop takes 28.0 minutes against
+3.9 for the three final models (`metrics/timings.csv`).
 
 ## 4. The inner loop
 
 `inner`, `inner_folds` and `inner_repeats` describe a second resampling, run
 inside a fold's training part, whose only job is to **rank candidate
-hyperparameter settings**. Its scores are never reported. The winning setting is
+hyperparameter settings**. Its scores appear in the report's tuning printouts, never in
+the performance estimate. The winning setting is
 refit on the whole training part and scored by the outer fold.
 
 `auto` picks a scheme the data can support. With a grouping column set the inner
@@ -88,7 +89,9 @@ there are:
 Without a grouping column, `auto` uses k-fold with the folds capped by the rarest
 class, or repeated k-fold on small runs with cheap learners, where the extra
 repeats buy a steadier ranking. Setting `inner` to `cv`, `repeated_cv` or `loo`
-overrides the choice and applies it to every learner.
+overrides the choice for every learner, but only inside the outer folds of a nested run.
+The final models are always tuned with the scheme `auto` picks, so with `nested: false`
+the setting has no effect.
 
 !!! note "The bound on grouped tasks"
 
@@ -124,10 +127,10 @@ balancing method that the imbalance gate would apply stops the run
 ## What gets reported
 
 Resampling results come with the mean over folds **and the standard deviation across
-them**, plus the full per-group table. On the case study TabPFN reaches 0.662 ± 0.121
-balanced accuracy over five folds, with single folds from 0.475 to 0.788
-([results](../cfmd/results.md#per-fold)): a different claim from the same mean with a
-spread of 0.02.
+them**, plus the per-fold table and, with a grouping column, the per-group table. On the
+case study TabPFN reaches 0.690 ± 0.141 balanced accuracy over five folds, with single
+folds from 0.550 to 0.851 ([results](../cfmd/results.md#per-fold)): a different claim
+from the same mean with a spread of 0.02.
 
 It is reported as a standard deviation, never a standard error, because folds share
 training data and no unbiased variance estimator exists for cross-validation
@@ -143,7 +146,7 @@ place for a new population. Platt scaling, fitted on the out-of-fold predictions
 therefore on training data alone, corrects that shift.
 
 It corrects a single positive-class probability, so it runs on binary tasks only.
-On a multiclass run such as the cFMD case study the step is skipped and
+On a multiclass run such as the cFMD case study Platt scaling is skipped and
 `preprocessing.calibration` has no effect.
 
 Platt scaling moves the threshold; it cannot repair a ranking that does not transfer to

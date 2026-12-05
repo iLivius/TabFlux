@@ -31,7 +31,7 @@
      (steps 11 and 13)         training data                        → <method>_tuned_learner.rds
             │
             ▼
- [5] Test sets                 internal (test_split) and external (input/test_*):
+ [5] Test sets                 internal (test_split) and external (input.test_*):
      (steps 15 and 18)         align → normalise → predict → score  → metrics/*test*.csv
             │
             ▼
@@ -60,6 +60,7 @@ stay in the repository.
 ├── config.yaml                    ●  # template configuration for your own data
 ├── config_cfmd_demo.yaml          ●  # the container default: an 18-dataset, 891-sample slice of the category run
 ├── config_cfmd_category.yaml      ●  # the public multi-class run: food category, grouped CV
+├── config_metaflux_demo.yaml      ●  # the amplicon demo: healthy vs diseased field pea; tables in tests/data/
 ├── R/                             ●
 │   ├── tabflux_config_helpers.R      # reads config.yaml, fills defaults, translates renamed keys
 │   ├── tabflux_data_helpers.R        # aggregation, sequence-hashed ids, normalisation, alignment
@@ -78,7 +79,7 @@ stay in the repository.
 │   ├── steps/                        # the analysis: 01_project_setup.R … 19_feature_importance.R
 │   └── make_cfmd_comparison.R        # the learner-comparison tables and figures, from a run folder
 ├── tests/                         ●  # plain-script tests: Rscript tests/test_<name>.R; CI runs them in the image
-├── conda/                         ●  # workstation environments; install_r_packages.R also builds the image
+├── conda/                         ●  # workstation environments; the image build uses install_r_packages.R and python_constraints.txt
 ├── README.md, CHANGELOG.md, CITATION.cff, LICENSE, NOTICE ●  # overview, releases, citation, licence
 ├── Dockerfile                        # the image: R 4.5 + Python + TabPFN, GPU-ready
 ├── .Renviron.example                 # TabPFN and token variables, to copy into ~/.Renviron
@@ -106,8 +107,8 @@ Six keys differ (table below). Everything else is the same: `tax_level: SGB`,
 | `execution.future_globals_max_gb` | 2 | 4 |
 | `dataset.version` | `demo` | `category` |
 
-- The result: 891 samples in 4 categories, about 34 min; against 3,680 samples in 7
-  categories, about 1 h 37 min, on the workstation described in
+- The result: 891 samples in 4 categories, about 26 min; against 3,680 samples in 7
+  categories, about 52 min, on the workstation described in
   [running it](../cfmd/running.md).
 - `shap_max_rows` applies when the best learner is not TabPFN. For TabPFN both use
   `tabpfn_shap_max_rows: 100`.
@@ -120,7 +121,7 @@ with a header that says what the step takes in, what it does, what it produces, 
 which steps must run before it when you
 [run it by hand](../getting-started/interactive.md). Below the header is the code of
 the matching chunk of the former notebook (`analysis/tabflux.qmd`, before it became the
-report template), unchanged apart from a few reworded messages and one comment; the
+report template), unchanged apart from a few reworded messages and comments; the
 header says which. Each report section shows what its step printed and drew.
 
 | step file | report section | what it does |
@@ -138,7 +139,7 @@ header says which. Each report section shows what its step printed and drew.
 | `11_feature_selection.R` | Feature Selection | optional: a small set of taxa for the final models, chosen on all training samples |
 | `12_inspect_selected_taxa.R` | Inspect Selected Taxa | only with feature selection: the Inspect Data ordination on the selected taxa; feeds no model |
 | `13_train_models.R` | Train models | tuning and refit of the final models, saved as `.rds` and reused by a rerun |
-| `14_benchmark.R` | Benchmark | the outer loop, with selection and tuning repeated inside every fold (nested, the default); per-fold and per-group metrics; picks the best learner |
+| `14_benchmark.R` | Benchmark | the outer loop, with selection and tuning repeated inside every fold (nested, the default); per-fold metrics and, with a grouping column, per-group metrics; picks the best learner |
 | `15_prediction.R` | Prediction | the internal test set, scored by the final models; skipped without a test set |
 | `16_performance_comparison.R` | Performance Comparison | benchmark and internal test scores side by side; skipped without a test set |
 | `17_save_metrics.R` | Save Metrics | the metric tables in `metrics/`; the long one is what the wrapper stacks |
@@ -216,8 +217,9 @@ instead of skipping.
 
 Every child run writes one run folder (step 03 creates it),
 `<date>_<id>_<version>_target_<target>_tax_<level>_saved_learners/`, in the project root
-or under `output.dir` when set, which is created when missing (the container writes to
-`/work/out`). The HTML report is titled from `output.report_title`, or "Predicting
-`<target>` from `<level>`-level profiles" when that is empty; the run label goes in the
-subtitle. [Output files](../reference/output.md) lists what the folder holds,
-`report_parts/` included.
+or under `output.dir` when set, which is created when missing (in the container set it
+to `/work/out`, as the shipped configs other than the template do). The HTML report is
+titled from `output.report_title`, or "Predicting `<target>` from `<level>`-level
+profiles" when that is empty; the run label goes in the subtitle.
+[Output files](../reference/output.md) lists what the folder holds, `report_parts/`
+included.

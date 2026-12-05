@@ -227,13 +227,56 @@ choose_tuning_resampling <- function(tab, min_count, inner_folds, inner_repeats,
   }
 }
 
+# The fallback model for TabPFN: a model that never answers in TabPFN's place
+# (used by prepare_method_learner() below).
+# Why it is needed: mlr3 runs a learner in a separate process only with a
+# fallback model, and asks that model to answer in two cases.
+#   1. TabPFN raises an error. The `when` function in prepare_method_learner()
+#      stops the run before mlr3 gets that far.
+#   2. TabPFN returns no probabilities (NaN) for some samples, without an
+#      error. mlr3 then asks the fallback for those samples and does not call
+#      `when`. A majority-class dummy would answer without anyone noticing;
+#      this model stops the run instead.
+# Training does nothing: mlr3 trains the fallback after every TabPFN fit, in
+# this R session, so it must be quick and must not draw random numbers (that
+# would move the seeded random draws that come after it).
+# Input: nothing. Output: a classification learner (an R6 object, like every
+# mlr3 learner); prepare_method_learner() sets its predict_type to "prob", as
+# TabPFN's.
+LearnerClassifNoStandIn <- R6::R6Class("LearnerClassifNoStandIn",
+  inherit = mlr3::LearnerClassif,
+  public = list(
+    initialize = function() {
+      super$initialize(
+        id = "classif.no_stand_in",
+        feature_types = unname(mlr3::mlr_reflections$task_feature_types),
+        predict_types = c("response", "prob"),
+        # mlr3 compares these with TabPFN's; the same set avoids a warning
+        properties = c("twoclass", "multiclass", "missings")
+      )
+    }
+  ),
+  private = list(
+    .train = function(task) list(),
+    .predict = function(task) {
+      stop("TabPFN returned no probabilities for some samples (NaN), and TabFlux lets no stand-in model answer for TabPFN.",
+           call. = FALSE)
+    }
+  )
+)
+
 # Apply per-method settings before the learner enters the preprocessing graph.
 # Input: a deep copy of one base learner from build_classification_learners().
 #   tabpfn  - encapsulate = run train/predict in a separate R process (callr),
-#             so a crash on the Python side cannot kill the notebook. If it
-#             does crash, the "featureless" fallback - a dummy model that
-#             ignores the taxa and always predicts the majority class - gives
-#             the tuning archive a (bad) score instead of an error.
+#             so a crash on the Python side cannot kill the R session that
+#             runs the steps. mlr3 wants a fallback model named with it, here
+#             LearnerClassifNoStandIn (above), which never answers: with the
+#             `when` function below, any TabPFN error, in training or in
+#             prediction, stops the run with TabPFN's own message, and so do
+#             samples TabPFN returns without probabilities. Before 1.7.0 a
+#             majority-class dummy (classif.featureless, which ignores the
+#             taxa) answered for a failed fit, and its chance-level scores
+#             could be reported as TabPFN's.
 #   xgboost - early stopping: watch eval_metrics on the validation split
 #             (set_validate() in configure_final_learner) and stop adding
 #             trees after 10 rounds without improvement. nrounds in the search
@@ -242,9 +285,24 @@ choose_tuning_resampling <- function(tab, min_count, inner_folds, inner_repeats,
 # Next step: build_training_graph().
 prepare_method_learner <- function(method, base_learner, eval_metrics) {
   if (method == "tabpfn") {
+    no_stand_in <- LearnerClassifNoStandIn$new()
+    no_stand_in$predict_type <- "prob"
     base_learner$encapsulate(
       "callr",
-      fallback = lrn("classif.featureless", predict_type = "prob")
+      fallback = no_stand_in,
+      # For an error raised by TabPFN, mlr3 calls this function to ask
+      # whether to switch to the fallback. Instead of answering, it stops the
+      # run with a plain R error that names TabPFN, the stage ("train" or
+      # "predict") and TabPFN's own message, e.g. the licence error when the
+      # weights are missing and no TABPFN_TOKEN is set. Answering FALSE would make mlr3 raise TabPFN's
+      # error itself, but that error is a Python exception sent back by the
+      # separate process, and the preprocessing graph, which adds the name of
+      # the failed graph step to every error, cannot edit it: the run then
+      # stops with "Unable to assign value (object reference is NULL)" and
+      # the cause is lost.
+      when = function(cond, stage) {
+        stop(sprintf("TabPFN failed (%s): %s", stage, conditionMessage(cond)), call. = FALSE)
+      }
     )
   } else if (method == "xgboost") {
     base_learner$param_set$set_values(
@@ -303,7 +361,7 @@ build_training_graph <- function(method, base_learner, preprocessing_pipe, fast_
 #                       hyperparameters, so train_methods() fits the one
 #                       setting once on the training rows (a check that it
 #                       runs) instead of once per inner fold; it stays in this
-#                       code path for the fallback check, resume and the refit.
+#                       code path for that check, resume and the refit.
 #   ranger num.trees  - the Hyperband budget, 100 to 1000 trees. Hyperband
 #                       starts each bracket at the smallest budget, and forests
 #                       of a few dozen trees give fold scores that are mostly
@@ -614,9 +672,11 @@ get_learner_search_params <- function(method, fast_tuning, num_feat, num_obs, mi
 #   encapsulate("callr") - optional (learner_fallback in the config): train in
 #                          a separate R process and fall back to the
 #                          "featureless" dummy model if a fit errors, so one
-#                          bad setting does not abort hours of tuning. TabPFN
-#                          already got this on its inner learner in
-#                          prepare_method_learner().
+#                          bad setting does not abort hours of tuning. Never
+#                          for TabPFN: its inner learner already runs in a
+#                          separate process, and any TabPFN failure must stop
+#                          the run, not be answered by a dummy
+#                          (prepare_method_learner()).
 # Output: the same learner, modified in place, ready for ti().
 configure_final_learner <- function(final_learner,
                                     method,
@@ -925,9 +985,9 @@ train_methods <- function(methods,
     # minutes of the MetaFlux demo, for a score nothing reads. The setting is
     # now scored ONCE, trained and predicted on the training rows themselves
     # (resampling "insample"). That single fit keeps the one job this step
-    # still has for TabPFN: if the Python side fails, the encapsulation scores
-    # the dummy fallback model instead, and the n_err check below stops the run
-    # rather than ship that dummy under TabPFN's name. The in-sample score is
+    # still has for TabPFN: if the Python side fails, the fit raises the error
+    # (prepare_method_learner() lets no dummy answer for TabPFN) and the run
+    # stops here, before anything is scored or saved. The in-sample score is
     # never used or reported. When the preprocessing adds ranges of its own
     # (preproc_params), there are settings to compare and the inner folds are
     # used as for every other learner.
@@ -1046,17 +1106,17 @@ train_methods <- function(methods,
       )
       tuner$optimize(instance)
 
-      # Encapsulation (callr, always on for tabpfn and optional elsewhere via
-      # learner_fallback) turns a failed fit into a score from the fallback
-      # learner - classif.featureless, which ignores the taxa and answers the
-      # majority class. That is a plausible-looking number on an unbalanced
-      # problem, so a silent fallback would ship a dummy under the learner's
-      # name. Count the failures and say so.
+      # Encapsulation with a fallback (optional, via learner_fallback; never
+      # for TabPFN, whose errors stop the run, see prepare_method_learner())
+      # turns a failed fit into a score from the fallback learner -
+      # classif.featureless, which ignores the taxa and answers the majority
+      # class. That is a plausible-looking number on an unbalanced problem, so
+      # a silent fallback would ship a dummy under the learner's name. Count
+      # the failures and say so.
       n_err <- tryCatch(sum(instance$archive$data$errors, na.rm = TRUE), error = function(e) 0L)
       if (isTRUE(n_err > 0)) {
         msg <- sprintf("%s: %d of %d tuning evaluations failed and were scored by the fallback (majority-class) learner.",
                        method, n_err, nrow(instance$archive$data))
-        if (method == "tabpfn") stop(msg, " TabPFN is the point of this run; fix the Python side rather than reporting a dummy.")
         report_warning(msg, call. = FALSE)
       }
       saveRDS(instance, instance_file)

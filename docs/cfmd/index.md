@@ -25,8 +25,8 @@ ten samples, keep the categories with fifty samples or more, and **3,680 samples
   five outer folds, so nothing is scored on a study it was also trained on.
 - **Unbalanced.** Dairy alone is 2,467 of the 3,680 samples, the smallest category 75.
   Answering "dairy" to everything already scores 0.67 plain accuracy, so balanced
-  accuracy — chance level 1/7 = 0.143 — is the column to read. TabPFN reaches 0.662
-  there, XGBoost 0.634, the random forest 0.626.
+  accuracy — chance level 1/7 = 0.143 — is the column to read. TabPFN reaches 0.690
+  there, XGBoost 0.684, the random forest 0.669.
 
 ## The four pages
 

@@ -45,11 +45,12 @@ says so. Change any of them, retune the model for instance, and the values are c
 anew. TabPFN's own code (Python) is not among the versions; a changed TabPFN shows in
 its probabilities instead.
 
-For TabPFN, and for every learner when `preprocessing.learner_fallback` is true, values
-in which a sample got 0 for every taxon are not saved, and the report warns: that is
-what failed predictions answered by the stand-in model look like. A model that is
-certain about a sample, whatever is changed, gives such zeros too; for the other
-learners, which have no stand-in, they are saved as they are.
+For every learner except TabPFN, when `preprocessing.learner_fallback` is true: if any
+explained sample got 0 for every taxon, none of the run's values are saved to the `.rds`
+file, and the report warns: that is what failed predictions answered by the stand-in
+model look like. A model that is certain about a sample, whatever is changed, gives such
+zeros too; for the other learners, which have no stand-in, they are saved as they are.
+TabPFN never has a stand-in: a failed TabPFN prediction stops the run.
 
 ### The per-class figure
 
@@ -91,9 +92,12 @@ grows with samples × taxa × permutations. These settings bound it:
   any learner; the cost grows with samples × taxa × classes.
 - `importance.tabpfn_shap_sample_size` (default 10) and `tabpfn_shap_max_rows`
   (default 20): tighter values of the same two for TabPFN. The shipped configs raise
-  them to 25 and 100. TabPFN's predictions run through a fresh Python process per call,
-  which makes every call expensive: SHAP on TabPFN can take an hour or more per
-  taxonomic level.
+  them to 25 and 100, or to 25 and 30 in the
+  [amplicon demo](../getting-started/quick-start.md#the-amplicon-demo)
+  (`config_metaflux_demo.yaml`). TabPFN's predictions run through a fresh process per
+  call, which makes every call expensive (about 10 s). SHAP on TabPFN makes one call
+  per explained sample and taxonomic level, so `tabpfn_shap_max_rows` sets how long it
+  takes.
 - `importance.levels`: in a multi-level run, restrict the step to the levels you will
   report, e.g. `[family, genus]`. Empty means every level.
 

@@ -4,11 +4,13 @@ Every setting lives in `config.yaml`. Missing keys fall back to the defaults in
 `R/tabflux_config_helpers.R`. The keys `dataset.lodo`, `split`, `outer: holdout`,
 `execution.kfold` / `repeats` and a top-level `smote` block are accepted as aliases and
 translated with a message.
-`config.yaml` in the repository is the template; `config_cfmd_demo.yaml` and
-`config_cfmd_category.yaml` are complete, runnable examples. Both cFMD configurations
-write to `/work/out`, a path that exists inside the container; on a workstation set
-`output.dir` to `""` (or any writable folder) and `input.cfmd.cache_dir` to
-`"input/cfmd_cache"`.
+`config.yaml` in the repository is the template; `config_cfmd_demo.yaml`,
+`config_cfmd_category.yaml` and the
+[amplicon demo](../getting-started/quick-start.md#the-amplicon-demo)
+(`config_metaflux_demo.yaml`) are complete, runnable examples. All three write to
+`/work/out`, a path that exists inside the container; on a workstation set `output.dir`
+to `""` (or any writable folder) and, in the two cFMD configurations,
+`input.cfmd.cache_dir` to `"input/cfmd_cache"`.
 
 ## `methods`
 
@@ -58,7 +60,7 @@ environment first.
 |---|---|
 | `counts_path`, `taxa_path`, `meta_path` | the three training files |
 | `test_counts_path`, `test_taxa_path`, `test_meta_path`, `test_group` | the external test set and the column for its per-group metrics |
-| `asv_path` | legacy single-file layout; leave empty |
+| `asv_path` | legacy single-file layout: one table in place of `counts_path` and `taxa_path`, with `meta_path` still needed; the amplicon demo (`config_metaflux_demo.yaml`) reads MetaFlux's `asv_table_seqs.txt` this way. Leave empty when using the three files |
 | `source` | `files` (the paths above) or `cfmd` (a public cFMD release rewritten into the same three files) |
 | `cfmd.ref` | the release tag, e.g. `v1.3.2`; pin it |
 | `cfmd.datasets` | a subset of dataset names, or `[]` for all |
@@ -103,7 +105,7 @@ The [evaluation design](../workflow/evaluation.md) page explains the choices.
 | `levels` | restrict the step to these levels in a multi-level run; `[]` = all |
 | `shap_sample_size` | permutation draws behind each Shapley value (default 100) |
 | `shap_max_rows` | training rows explained, any learner (default 300); the step costs rows × features × classes × `shap_sample_size` |
-| `tabpfn_shap_sample_size`, `tabpfn_shap_max_rows` | the same two for TabPFN, which reruns the whole model for every draw (defaults 10 and 20; the shipped configs use 25 and 100) |
+| `tabpfn_shap_sample_size`, `tabpfn_shap_max_rows` | the same two for TabPFN, where each explained sample costs one slow prediction call in a fresh process, all its draws included (defaults 10 and 20; `config.yaml` and the two cFMD configs use 25 and 100, the amplicon demo `config_metaflux_demo.yaml` 25 and 30) |
 
 ## `output`
 

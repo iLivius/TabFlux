@@ -33,10 +33,12 @@ jobs:
           df -h /
       - name: Build the image (no cache, fresh base)
         run: docker build --pull --no-cache -t tabflux:ci .
-      # TABFLUX_CI=1 tells tests/test_runner_fidelity.R that it runs here: it
-      # then fails, instead of printing SKIP and passing, when the image lacks
-      # Quarto or the TabPFN Python. This loop only looks at whether each test
-      # passed, so a skipped check would otherwise go unnoticed.
+      # TABFLUX_CI=1 tells two tests that they run here:
+      # tests/test_runner_fidelity.R and the wrapper test in
+      # tests/test_summary_helpers.R. They then fail, instead of printing SKIP
+      # and passing, when the image lacks Quarto, the TabPFN Python or a package
+      # they need. This loop only looks at whether each test passed, so a
+      # skipped check would otherwise go unnoticed.
       - name: R unit tests
         run: |
           for t in tests/test_*.R; do
@@ -109,7 +111,7 @@ jobs:
   #   mkdir -p out ~/.cache/tabpfn
   #   docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   #     -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  #     ghcr.io/ilivius/tabflux:1.6.0
+  #     ghcr.io/ilivius/tabflux:1.7.0
   publish-image:
     # Only after the tests and the smoke run have passed on this same commit.
     needs: [unit-tests, cfmd-smoke]

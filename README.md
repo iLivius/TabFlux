@@ -40,16 +40,18 @@ TabFlux belongs to the [BioFlux](https://github.com/stars/iLivius/lists/bioflux)
 
 ## Quick start
 
-The TabPFN 3.5 weights download only after a one-time licence acceptance on a [Prior Labs](https://ux.priorlabs.ai) account. Register, accept the licence, and export the API key once in your shell (`export TABPFN_TOKEN=...`) before the first run: without it the download fails, every TabPFN fit falls back to a majority-class dummy, and the run stops after TabPFN's tuning with an error that counts the failed fits. Once the weights sit in the mounted cache, later runs do not need the token.
+The TabPFN 3.5 weights download only after a one-time licence acceptance on a [Prior Labs](https://ux.priorlabs.ai) account. Register, accept the licence, and export the API key once in your shell (`export TABPFN_TOKEN=...`) before the first run: without it the download fails, and the run stops at the first TabPFN fit with TabPFN's licence error. Once the weights sit in the mounted cache, later runs do not need the token.
 
 ```bash
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.6.0
+  ghcr.io/ilivius/tabflux:1.7.0
 ```
 
-The demo downloads eighteen datasets of the curated Food Metagenomic Data and predicts which of four food categories a sample came from, over three folds that keep whole studies together. It writes an HTML report and a `metrics/` folder to `out/`. It shows the machinery end to end; four classes over 891 samples settle nothing. Support for metagenomic taxonomic profiles is at demo stage in this release; fuller support comes with the next one.
+The demo downloads eighteen datasets of the curated Food Metagenomic Data and predicts which of four food categories a sample came from, over three folds that keep whole studies together. It writes an HTML report and a `metrics/` folder to `out/`. It shows the machinery end to end; four classes over 891 samples settle nothing. Support for metagenomic taxonomic profiles is at demo stage in this release; fuller support is planned for a later one.
+
+The image also ships [the amplicon demo](https://iLivius.github.io/TabFlux/getting-started/quick-start/#the-amplicon-demo) (`config_metaflux_demo.yaml`): healthy against diseased field pea plants, from MetaFlux output for public 16S amplicon reads.
 
 For your own data, put three files in `input/` (counts, taxonomy, metadata), edit `config.yaml`, set `output.dir: "/work/out"` in it, and mount both over the image's own copies:
 
@@ -58,7 +60,7 @@ mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
   -v "$PWD/input:/work/input:ro" -v "$PWD/config.yaml:/work/config.yaml:ro" \
-  ghcr.io/ilivius/tabflux:1.6.0 Rscript scripts/run_multi_tax_levels.R config.yaml
+  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config.yaml
 ```
 
 Relative paths in the config resolve against `/work`, the project folder inside the image, so the template's `input/counts.csv.gz` is read from the mounted `input/`. Leave `output.dir` empty and the run targets the image's own `/work`: with `--user` it stops at once, because that folder is not writable for you; without `--user` the results land inside the container, and `--rm` discards them.
@@ -87,4 +89,4 @@ Much of the road from a single notebook to v1.6.0 — the nested evaluation, the
 
 ## License
 
-Apache License 2.0 — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The TabPFN model weights carry their own licence, separate from this code; no study data ship with this repository.
+Apache License 2.0 — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The TabPFN model weights carry their own licence, separate from this code. The only data in this repository are the input tables of the amplicon demo, made from public reads; their terms are in [`tests/data/metaflux_PRJNA562911/README.md`](tests/data/metaflux_PRJNA562911/README.md).

@@ -17,7 +17,7 @@ Export your Prior Labs token once in the shell (`export TABPFN_TOKEN=<your token
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.6.0
+  ghcr.io/ilivius/tabflux:1.7.0
 ```
 
 This runs the [cFMD demo](../cfmd/index.md) on public data and writes everything to
@@ -48,18 +48,20 @@ this site runs it unchanged:
 
 ```bash
 git clone https://github.com/iLivius/TabFlux.git && cd TabFlux
-docker build -t ghcr.io/ilivius/tabflux:1.6.0 .
+docker build -t ghcr.io/ilivius/tabflux:1.7.0 .
 ```
 
 !!! note "What the image pins"
 
     R 4.5.3; every CRAN package as a precompiled binary from a date-pinned
     [Posit](https://packagemanager.posit.co) repository; PyTorch 2.9.1 and `tabpfn`
-    9.0.0. Not pinned: `mlr3extralearners` (the TabPFN wrapper) and a few of its
-    dependencies, installed from mlr-org's r-universe as they are on build day, and the
-    Python packages that PyTorch and `tabpfn` pull in. A local build can therefore
-    differ slightly from the published image: for numbers you report, use the published
-    image and quote its version tag.
+    9.0.0. Also pinned: `mlr3extralearners` (the TabPFN wrapper) and the seven mlr-org
+    packages it needs that are not on CRAN, each at a fixed GitHub commit listed in
+    `conda/install_r_packages.R`; every Python package that PyTorch and `tabpfn` pull
+    in, at the version listed in `conda/python_constraints.txt`; Quarto 1.8.27. Not
+    pinned: the Ubuntu system libraries, installed as they are on build day. A local
+    build can therefore differ slightly from the published image: for numbers you
+    report, use the published image and quote its version tag.
 
 ### GPU
 
@@ -76,7 +78,8 @@ grows with the table:
 | 1,000 samples × 50 features | 3.9 s | 20 s |
 | 3,200 samples × 200 features | 12.8 s | 395 s |
 
-A nested run performs hundreds of such fits. On CPU, keep to a small
+A nested run performs a few such fits per outer fold and for the final model, plus one
+per explained sample when SHAP explains TabPFN. On CPU, keep to a small
 `input.cfmd.datasets` subset.
 
 ### TabPFN weights

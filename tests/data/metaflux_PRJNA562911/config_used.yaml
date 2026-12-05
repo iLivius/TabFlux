@@ -1,0 +1,42 @@
+# MetaFlux run config of the TabFlux amplicon demo: PRJNA562911, 16S V4 (515F/806R), 144 runs
+# ---------------------------------------------------------------------------------------
+# The file given to MetaFlux with --configfile, with the machine-specific paths replaced
+# by placeholders:
+#   <fastq_dir>   the folder of the 288 read files, named {run}_R1.fastq.gz / {run}_R2.fastq.gz
+#                 (downloaded from ENA; see PROVENANCE.md)
+#   <out_dir>     the MetaFlux output folder
+#   <refdb_root>  the reference folder: SILVA's SILVA 144 DADA2 training set and the PhiX
+#                 genome; MetaFlux builds the 7-rank training set, the SINTAX file and the
+#                 PhiX index from them (PROVENANCE.md says which were built during this run)
+#   <primers_dir> a folder with the two primer files, one record each:
+#                   515F.fasta  >515F  GTGCCAGCMGCCGCGGTAA
+#                   806R.fasta  >806R  GGACTACHVGGGTWTCTAAT
+# Every setting not written here is the default of the template config/config.yaml of the
+# released MetaFlux v2.7.0 (tag v2.7.0): SINTAX on SILVA 144 with
+# sintax_cutoff 0.8, Metaxa2 extraction and organelle filter on, automatic truncation
+# (quality method) and automatic ASV length window, DADA2 pool: false, error model auto,
+# no phylogeny.
+mode: amplicon
+input:
+  fastq_dir: <fastq_dir>
+output:
+  out_dir: <out_dir>
+references:
+  refdb_root: <refdb_root>
+  phix:
+    fasta: <refdb_root>/phix/phix.fna
+amplicon:
+  type: 16S
+  primers:
+    fwd: <primers_dir>/515F.fasta
+    rev: <primers_dir>/806R.fasta
+    orientation: fixed
+  taxonomy:
+    filter:
+      enabled: true
+      keep:
+      - d__Bacteria
+      - d__Archaea
+      discard:
+      - o__Chloroplast
+      - f__Mitochondria

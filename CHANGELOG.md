@@ -8,18 +8,20 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   chunks of the former notebook are now the step files
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from eight messages that spoke of the notebook, its chunks or
-  rendering, and one comment; each file starts with a header saying what the step takes
-  in, does and produces, and which steps must run before it. For each taxonomic level
-  the wrapper starts the step runner (`scripts/tabflux_run_level.R`), which runs the 19
-  steps one after another in one R process, so each step finds what the earlier ones
-  made. The step runner saves what each step printed and drew in the run folder, under
-  `report_parts/<step>/`. Once every step has run, Quarto renders the report template
-  `analysis/tabflux.qmd`, which now computes nothing and shows those outputs where the
-  chunks showed theirs. The step runner runs the code as a Quarto render did (same
-  order, same working folder, the R options a render sets, no random draws of its own),
-  so moving the code changed no number, figure or line of printed output; results still
-  differ from 1.6.0 for another reason (see *One random stream per learner* below). The
-  wrapper command and the config keys are unchanged.
+  rendering, three comments in step 13, and the lines of steps 14 and 19 changed by the
+  TabPFN fix (*Fixed: a failed TabPFN fit stops the run*, below); each file starts with
+  a header saying what the step takes in, does and produces, and which steps must run
+  before it. For each
+  taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
+  which runs the 19 steps one after another in one R process, so each step finds what
+  the earlier ones made. The step runner saves what each step printed and drew in the
+  run folder, under `report_parts/<step>/`. Once every step has run, Quarto renders the
+  report template `analysis/tabflux.qmd`, which now computes nothing and shows those
+  outputs where the chunks showed theirs. The step runner runs the code as a Quarto
+  render did (same order, same working folder, the R options a render sets, no random
+  draws of its own), so moving the code changed no number, figure or line of printed
+  output; results still differ from 1.6.0 for another reason (see *One random stream per
+  learner* below). The move changes neither the wrapper command nor the config keys.
 - **`quarto render analysis/tabflux.qmd` alone no longer runs an analysis.** The report
   template now only shows what a run saved, so rendered on its own it stops with a
   message. Run a single taxonomic level with the wrapper instead (`dataset.tax_level`
@@ -69,17 +71,38 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
 - **Rerunning into an existing run folder works again.** The timing summary picked
   up its own earlier output (`metrics/timings.csv`) and stopped the run at the Benchmark
   section with an `rbind()` column mismatch.
+- **New amplicon demo (`config_metaflux_demo.yaml`).** It tells healthy from diseased
+  (root rot) field pea plants by their root and rhizosphere bacteria, from MetaFlux
+  output for public 16S amplicon reads. The input tables are in
+  `tests/data/metaflux_PRJNA562911/`; the image ships them and the config. See *The
+  amplicon demo* on the documentation page *Quick start*.
 - **SHAP on TabPFN about three times faster, same values.** For every explained sample
   iml asked again for two predictions it only uses for its printout (the sample itself
   and the whole background table); each TabPFN call starts a fresh process (~10 s).
   These now come from one stored prediction of the background table, so each sample
   costs one call instead of three. The Shapley values do not change (unit test on a toy
-  model: identical values, 4 calls instead of 9 for 3 samples).
+  model: identical values, 4 calls instead of 9 for 3 samples). On the cFMD case study,
+  SHAP and the report take 17 min instead of 51.
 - **TabPFN's fixed setting is fitted once, not once per inner fold.** TabPFN has no
   real hyperparameters, so scoring its single setting on every inner fold chose nothing
   and cost about 20 s per fold (26 min of the amplicon demo). It is now fitted once on
-  the training rows, which keeps the check that stops the run when TabPFN fails and the
-  dummy fallback would take its place.
+  the training rows, which still stops the run when TabPFN cannot run (see the fix
+  below). On the cFMD case study, TabPFN's tuning over the five outer folds takes 3 min
+  instead of 11; with the faster SHAP above, the whole run takes 52 min instead of
+  1 h 37 min.
+- **Fixed: a failed TabPFN fit stops the run, with TabPFN's own error.** TabPFN runs in
+  a separate R process, behind a majority-class stand-in that answered when a fit
+  failed. The check added in 1.6.0, which should then stop the run, never fired: the
+  stand-in sat on TabPFN inside its preprocessing graph (the filters and scaling in
+  front of every learner), mlr3 recorded a failure in training only there, and the check
+  counted the failures of the graph as a whole; a failure in prediction was not
+  recorded at all. A run without the TabPFN weights and token therefore finished and
+  reported the stand-in's chance-level scores as TabPFN's, without a warning. TabPFN
+  now has no stand-in: any TabPFN error, in training or in prediction, in any step,
+  stops the run with `TabPFN failed (train)` or `TabPFN failed (predict)` followed by
+  TabPFN's message, for example its licence error; so do samples for which TabPFN
+  returns no probabilities. `tests/test_training_helpers.R` checks the three cases with
+  a toy learner.
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the
@@ -111,11 +134,13 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   being tuned, the random forest's scores on the amplicon demo changed. A learner now
   gives the same results alone or next to others, in any order. The outer folds get
   their own seed as well; before, they depended on the random draws of the plots made
-  before them. Runs of earlier versions are not reproduced exactly, and a run folder
-  written by 1.6.0 or earlier should not be resumed: a rerun now stops with a
-  message when an outer fold's saved predictions or tuning were made for other samples
-  than the same fold uses now, and asks for a new run folder (`dataset.version`).
-  Before, it reused such folds and credited one group's scores to another.
+  before them. Runs of earlier versions are not reproduced exactly. On the cFMD case
+  study, the five folds now hold out other datasets, so the scores change; the
+  case-study pages show a 1.7.0 run. A run folder written by 1.6.0 or earlier should not
+  be resumed: a rerun now stops with a message when an outer fold's saved predictions or
+  tuning were made for other samples than the same fold uses now, and asks for a new run
+  folder (`dataset.version`). Before, it reused such folds and credited one group's
+  scores to another.
 - **A rerun gives the same numbers, SHAP included, and reuses saved SHAP values.**
   The final models are refit with each learner's own seed, so a rerun explains the
   same model; before, it refit the forest on a different random stream, and on the
@@ -124,10 +149,21 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   they depend on (training and explained samples, SHAP settings, seed, and the model's
   settings, R package versions and probabilities); a rerun that finds all of it
   unchanged reads them back, which for TabPFN saves about 10 s per explained sample.
-  For TabPFN, and for every learner with `preprocessing.learner_fallback: true`, values
-  in which a sample got 0 for every taxon (what failed predictions answered by the
-  stand-in model look like) are flagged in the report and not saved. Permutation
-  importance is seeded too.
+  For every learner with `preprocessing.learner_fallback: true` (not TabPFN, which has
+  no stand-in model; see the fix above), a run in which an explained sample got 0 for
+  every taxon (what failed predictions answered by the stand-in model look like) is
+  flagged in the report, and none of its values are saved. Permutation importance is
+  seeded too.
+- **The image pins every R and Python package, at the versions of the 1.6.0 image.**
+  Before, torch and tabpfn were pinned, but the Python packages they pull in came in
+  their newest versions on the day of the build; `conda/python_constraints.txt`, a list
+  of exact versions used only by the Dockerfile, now fixes each of them.
+  mlr3extralearners (the TabPFN wrapper) and the seven mlr-org packages it needs that are
+  not on CRAN also came as they were on the day of the build, from mlr-org's r-universe
+  repository; the image now installs them from fixed commits of their GitHub
+  repositories, listed in `conda/install_r_packages.R`. CRAN packages come from the same
+  dated snapshot as before. The Ubuntu system libraries are not pinned. Outside the
+  image, `conda/install_r_packages.R` still takes mlr3extralearners from r-universe.
 - **knitr and evaluate are direct dependencies.** The step runner uses evaluate to
   record what each step prints and draws, and the report template uses knitr to lay it
   out as Quarto laid out a chunk's output: knitr is the package Quarto uses to run R
@@ -144,7 +180,8 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   has just built, before any image is published, so an update of knitr, evaluate,
   reticulate, cli or Quarto after which the step runner no longer matches a real render
   is caught first. The wrapper test in `tests/test_summary_helpers.R` now also covers a
-  failing step.
+  failing step and, like `tests/test_runner_fidelity.R`, fails in CI instead of printing
+  SKIP when Quarto or a package it needs is missing.
 
 ## 1.6.0 — 2026-09-29
 

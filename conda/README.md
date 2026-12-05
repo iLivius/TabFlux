@@ -2,8 +2,9 @@
 
 This folder contains three separate Conda environment specifications.
 
-- `tabflux-r.yml`: the R-side environment used to open and run the Quarto
-  notebook from Positron, VS Code, RStudio, or the terminal
+- `tabflux-r.yml`: the R-side environment used to run the workflow (the
+  wrapper, or the steps by hand) from Positron, VS Code, RStudio, or the
+  terminal
 - `tabflux-tabpfn35-gpu.yml`: the Python environment used only when the
   workflow runs `tabpfn` through `reticulate`, TabPFN-3.5 generation; this is
   the environment every shipped config names
@@ -37,16 +38,19 @@ conda env create -f conda/tabflux-tabpfn-gpu.yml    # TabPFN v2.5
 
 Which environment runs is decided by `runtime.tabpfn` in the config: a non-empty
 `env_name` or `model_version` there wins over the matching `TABPFN_*` variable.
-All three shipped configs (the template `config.yaml` and the two cFMD ones) name
-`tabflux-tabpfn35-gpu` and `v3.5`, so switch generation by editing the config, not
-the environment variables.
+All four shipped configs (the template `config.yaml`, the two cFMD ones and the
+amplicon demo `config_metaflux_demo.yaml`) name `tabflux-tabpfn35-gpu` and
+`v3.5`, so switch generation by editing the config, not the environment
+variables.
 
 `TABPFN_CONDA_ROOT`, `TABPFN_ENV_NAME`, `TABPFN_PYTHON` and `TABPFN_MODEL_VERSION`
 are read only for a `runtime.tabpfn` field set to `""` in the config (a field left
-out takes the built-in default: `tabflux-tabpfn35-gpu`, `v3.5`); `TABPFN_TOKEN` and
-`TABPFN_NO_BROWSER` have no config field. Put them in `~/.Renviron` or the shell environment: under
-`quarto render` a project-level `.Renviron` is read after Python has been bound,
-so only `HF_TOKEN` is reliably picked up from there.
+out takes the built-in default: `env_name` `tabflux-tabpfn35-gpu`, `model_version`
+`v3.5`, the other two empty); `TABPFN_TOKEN` and `TABPFN_NO_BROWSER` have no config
+field. Put them in `~/.Renviron` or the shell environment: in a run started by the
+wrapper (`scripts/run_multi_tax_levels.R`), R starts in `analysis/` and does not read a
+project-level `.Renviron` at start-up; step 02 (Methods and Libraries) reads it only
+after it has chosen the Python, so only `HF_TOKEN` is reliably picked up from there.
 
 ```bash
 TABPFN_CONDA_ROOT=/path/to/miniconda3
@@ -56,12 +60,12 @@ TABPFN_TOKEN=...
 TABPFN_NO_BROWSER=1
 ```
 
-`TABPFN_TOKEN` is the API key of a Prior Labs account. Accept the licence once on
-that account; the package uses the key to confirm the acceptance before it downloads
-the 3.5 weights. `TABPFN_NO_BROWSER=1` stops the package from trying to open a
-browser for that acceptance, which a render cannot do. Keep comments off these
-lines: R does not strip a comment written after a value in `.Renviron`. The same
-block, commented, is in `.Renviron.example`.
+`TABPFN_TOKEN` is the API key of a Prior Labs account. Accept the licence once on that
+account; the package uses the key to confirm the acceptance before it downloads the 3.5
+weights. `TABPFN_NO_BROWSER=1` stops the package from trying to open a browser for that
+acceptance, which a run started by the wrapper cannot do. Keep comments off these lines:
+R does not strip a comment written after a value in `.Renviron`. The same block,
+commented, is in `.Renviron.example`.
 
 For TabPFN v2.5 instead: `tabflux-tabpfn-gpu`, `v2.5`, and `HF_TOKEN=hf_xxx`, a
 Hugging Face access token; TabFlux stops without it for v2.x.
@@ -76,8 +80,9 @@ one variable is never overridden.
 - The TabPFN environments are optional. If you run methods such as `ranger`,
   `glmnet`, or `xgboost`, you can skip them.
 - GPU support is strongly recommended for TabPFN in this workflow. CPU-only
-  execution is possible in principle, but repeated resampling and tuning make
-  it much slower in practice.
+  execution is possible in principle, but the repeated fits of the outer folds
+  and, when TabPFN is the best model, the SHAP step make it much slower in
+  practice.
 - `tabflux-tabpfn-gpu` is pinned to a `conda-forge` CUDA-enabled PyTorch build,
   which is usually easier to solve under strict channel-priority setups than a
   separate `pytorch-cuda` metapackage. `tabflux-tabpfn35-gpu` takes torch from
@@ -88,5 +93,8 @@ one variable is never overridden.
   the 3.5 weights after a one-time licence acceptance on a Prior Labs account
   (`TABPFN_TOKEN` when nothing can open a browser), the v2.5 weights with
   `HF_TOKEN`.
+- `python_constraints.txt` fixes the version of every Python package in the
+  Docker image (see the comment at its top). The conda environments do not
+  use it.
 - Full install instructions, container included, are in
   `docs/getting-started/installation.md`.

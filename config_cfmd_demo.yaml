@@ -14,7 +14,7 @@
 #   mkdir -p out ~/.cache/tabpfn
 #   docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 #     -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-#     ghcr.io/ilivius/tabflux:1.6.0
+#     ghcr.io/ilivius/tabflux:1.7.0
 
 methods:
   pick:
@@ -148,7 +148,8 @@ preprocessing:
   smote: "none"          # as in the full run; class balancing is a separate question
   smote_imbalance_threshold: 1.5
   # Feature filter in front of every learner. IGNORED when selecting is true:
-  # wrapper selection replaces filtering and the notebook forces "minimal".
+  # wrapper selection replaces filtering and step 10
+  # (Prepare Modeling Inputs) forces "minimal".
   filtering: "minimal"
   selecting: true
   # Cheaper tuners for big data (row-subsample budgets, one Hyperband
@@ -178,8 +179,8 @@ importance:
   method: "shap"
   # Restrict the (expensive) importance step to these taxonomic levels when
   # running the multi-level wrapper; empty list = every level. SHAP on TabPFN
-  # predicts through a fresh process per call and can cost an hour or more
-  # per level, so name the levels you will actually report.
+  # costs about 10 s per explained sample (one prediction call, each in a fresh
+  # process), so name the levels you will actually report.
   levels: []            # every level; the demo has one, and SHAP is its point
   shap_sample_size: 100
   shap_max_rows: 100        # training rows explained, any learner; the step costs rows x features x classes.

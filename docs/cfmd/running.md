@@ -17,8 +17,8 @@ analysis.
   `preprocessing.min_samples_per_class = 50`.
 - **Three grouped folds** — `outer: cv`, `outer_folds: 3`, nested, SHAP on 100 rows;
   no class balancing, no calibration.
-- **34 min** on the workstation described under [what it costs](#what-it-costs): 12 min
-  to the metrics, 22 min of SHAP, the rest rendering.
+- **26 min** on the workstation described under [what it costs](#what-it-costs): 6 min
+  to the metrics, 20 min of SHAP.
 
 | category | samples | datasets |
 |---|---:|---:|
@@ -31,7 +31,7 @@ analysis.
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.6.0                   # the image's default command
+  ghcr.io/ilivius/tabflux:1.7.0                   # the image's default command
 ```
 
 `-e TABPFN_TOKEN` passes the Prior Labs token from your shell; see
@@ -68,37 +68,39 @@ design choices follow from the [structure of the database](database.md):
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.6.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
+  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
 ```
 
 ## What it costs
 
-The full run takes **1 h 37 min** on a 16-core Threadripper with one RTX 4090. Only
+The full run takes **52 min** on a 16-core Threadripper with one RTX 4090. Only
 TabPFN uses the card; the forest, XGBoost, the feature selection inside every fold and
-the SHAP pass are CPU work. The run writes the time of every stage to
+most of the SHAP pass are CPU work (each SHAP call on TabPFN spends most of its time
+starting a fresh process). The run writes the time of every stage to
 `metrics/timings.csv` — seconds and minutes per learner, per fold and for the final
 models.
 
 | learner | tuning, summed over the five outer folds | final model |
 |---|---:|---:|
-| TabPFN | 11 min 5 s | 1 min 59 s |
-| random forest | 10 min 4 s | 1 min 34 s |
-| XGBoost | 10 min 49 s | 1 min 47 s |
+| TabPFN | 3 min 1 s | 33 s |
+| random forest | 9 min 17 s | 1 min 33 s |
+| XGBoost | 10 min 13 s | 1 min 46 s |
 
 The final model of each learner is tuned once on all the training data, before the folds
-start. Per fold, each learner takes 1.6–2.2 min, except fold 3 at 2.7–3.5 min: its
-selection kept 550 SGBs. The outer loop — selection, tuning and scoring, three learners,
-all five folds — accounts for 37.5 min of the wall clock; the SHAP pass and the report
-take 51 min after it.
+start. Per fold, TabPFN takes 0.6–0.7 min, the forest 1.6–2.6 min and XGBoost
+1.9–2.4 min; the slowest fold is fold 5, whose selection kept 300 SGBs. The outer
+loop — selection, tuning and scoring, three learners, all five folds — accounts for
+28.0 min of the wall clock; the SHAP pass and the report take 17.2 min after it.
 TabPFN is not trained — the training table is passed as context at prediction time — and
 has one fixed setting, so its line is the cost of fitting that setting once on each
 training set, as a check that it runs.
 
 The inner resampling, which ranks candidate settings inside each outer fold and whose
-scores are never reported, is k-fold over the groups (`evaluation.inner_folds`, 5 here)
-above `max(inner_folds, 10)` groups and leave-one-group-out below it. Whole groups stay
-together either way. The bound only changes how the forest's and XGBoost's candidates
-are ordered — a learner with one candidate setting has nothing to rank.
+scores are never part of the performance estimate, is k-fold over the groups
+(`evaluation.inner_folds`, 5 here) above `max(inner_folds, 10)` groups and
+leave-one-group-out below it. Whole groups stay together either way. The bound only
+changes how the forest's and XGBoost's candidates are ordered — a learner with one
+candidate setting has nothing to rank.
 
 ## Practicalities
 

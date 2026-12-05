@@ -3,7 +3,10 @@
 # =============================================================================
 # Report section "Feature Importance". This code was the chunk "importance" of
 # the former notebook analysis/tabflux.qmd; it is copied below unchanged, apart
-# from one warning, reworded so it no longer speaks of renders.
+# from one warning, reworded so it no longer speaks of renders, and the check
+# for samples answered by the stand-in model with the comment above it, which
+# no longer cover TabPFN (TabPFN has no stand-in any more: a failed TabPFN call
+# stops the run) and say "run" instead of "render".
 #
 # What it is for
 #   Finds the taxa the best model relies on to tell the classes apart (on its
@@ -60,7 +63,7 @@
 #      samples and settings (saved_shap_matches()); else iml Shapley computes
 #      them sample by sample, prints the model-call count and saves them, unless
 #      a sample got 0 for every taxon from a learner backed by the dummy stand-in
-#      model for failed calls (TabPFN, or any with preprocessing.learner_fallback):
+#      model for failed calls (any but TabPFN, with preprocessing.learner_fallback):
 #      then a warning and no save. Then a global ranking (mean |phi| per taxon, bar
 #      chart); a per-sample table with raw count, proportion and the value the
 #      model saw; per taxon x class the strength (mean |phi|) and direction
@@ -427,18 +430,18 @@ if (target %in% colnames(meta_df)) {
       # every draw, however its taxa were changed. Two causes:
       #  * failed prediction calls answered by the stand-in (dummy) model,
       #    which ignores the taxa. Only a learner with the stand-in behind it
-      #    can do this: TabPFN always, every other learner only when
-      #    preprocessing.learner_fallback is true (prepare_method_learner()
-      #    and configure_final_learner(), R/tabflux_training_helpers.R).
-      #    Without it, a failed call stops the render instead;
+      #    can do this: every learner except TabPFN, and only when
+      #    preprocessing.learner_fallback is true (configure_final_learner(),
+      #    R/tabflux_training_helpers.R). Without it, and always for TabPFN
+      #    (prepare_method_learner()), a failed call stops the run instead;
       #  * a model that is certain about the sample whichever partner sample
       #    iml mixes in, e.g. a kknn on a table where one class dominates.
       #    These zeros are a real result.
       # So the check runs only for learners with the stand-in. A flagged
       # sample is shown in this report, but the values are not saved, so the
-      # next render computes them again instead of reading the zeros back.
+      # next run computes them again instead of reading the zeros back.
       # Every other learner's values are saved as they are.
-      has_stand_in <- identical(method, "tabpfn") || isTRUE(learner_fallback)
+      has_stand_in <- isTRUE(learner_fallback) && !identical(method, "tabpfn")
       n_flat_samples <- 0L
       if (has_stand_in) {
         flat_sample <- tapply(shap_all$phi, shap_all$sample_id, function(phi) all(phi == 0, na.rm = TRUE))

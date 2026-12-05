@@ -25,21 +25,23 @@ both rules. Mean over the five folds, ± the standard deviation across them:
 
 | | balanced accuracy, largest probability | balanced accuracy, default rule | accuracy, largest probability | accuracy, default rule | log-loss |
 |---|---:|---:|---:|---:|---:|
-| TabPFN | 0.621 ± 0.118 | 0.662 ± 0.121 | 0.823 | 0.801 | 0.572 ± 0.118 |
-| Random forest | 0.552 ± 0.128 | 0.626 ± 0.157 | 0.807 | 0.743 | 0.677 ± 0.163 |
-| XGBoost | 0.582 ± 0.098 | 0.634 ± 0.103 | 0.805 | 0.801 | 0.565 ± 0.177 |
+| TabPFN | 0.666 ± 0.143 | 0.690 ± 0.141 | 0.867 | 0.844 | 0.508 ± 0.364 |
+| Random forest | 0.610 ± 0.170 | 0.669 ± 0.128 | 0.799 | 0.805 | 0.663 ± 0.470 |
+| XGBoost | 0.621 ± 0.167 | 0.684 ± 0.154 | 0.802 | 0.880 | 0.566 ± 0.421 |
 
 ![Balanced accuracy of each learner under the two decision rules](../assets/cfmd_cmp_rule.png#only-light)
 ![Balanced accuracy of each learner under the two decision rules](../assets/cfmd_cmp_rule_dark.png#only-dark)
 
-- The rule moves each learner more than the learners differ: +0.041 (TabPFN), +0.074
-  (forest), +0.052 (XGBoost), against a gap of 0.028 between the first and second learner
-  under the default rule.
-- The cost is accuracy, through dairy recall: the forest loses 0.064 accuracy (dairy
-  recall 0.998 → 0.843), TabPFN 0.022, XGBoost 0.004.
+- The rule moves each learner more than the learners differ: +0.023 (TabPFN), +0.059
+  (forest), +0.063 (XGBoost), against gaps of 0.006 (TabPFN to XGBoost) and 0.021
+  (TabPFN to the forest) under the default rule.
+- Accuracy moves both ways. The default rule lowers dairy recall (TabPFN 0.989 → 0.919,
+  forest 0.997 → 0.848, XGBoost 0.997 → 0.943) and raises `fermented_beverages`
+  recall (0.640 → 0.777, 0.040 → 0.846, 0.050 → 0.905). Net, TabPFN loses 0.023
+  accuracy, the forest gains 0.006 and XGBoost 0.078.
 - **Rules must match across learners.** TabPFN has the same correction built in
   (`balance_probabilities`). With it on and the trees on the largest probability, the
-  comparison reads 0.662 against 0.552 and 0.582: most of that gap comes from the rule,
+  comparison reads 0.690 against 0.610 and 0.621: most of that gap comes from the rule,
   not the learner. TabFlux turns TabPFN's option off and applies its own rule to every
   learner.
 
@@ -52,21 +54,21 @@ Pooled recall over the out-of-fold predictions, largest probability → default 
 
 | category | n | TabPFN | random forest | XGBoost |
 |---|---:|---:|---:|---:|
-| `dairy` | 2,467 | 0.988 → 0.926 | 0.998 → 0.843 | 0.993 → 0.942 |
-| `fermented_beverages` | 422 | 0.055 → 0.062 | 0.026 → 0.059 | 0.064 → 0.085 |
-| `fruits_and_vegetables` | 224 | 0.576 → 0.580 | 0.411 → 0.688 | 0.424 → 0.558 |
-| `meat` | 197 | 0.838 → 0.838 | 0.761 → 0.756 | 0.822 → 0.853 |
-| `fermented_meat` | 154 | 0.825 → 0.857 | 0.481 → 0.838 | 0.701 → 0.844 |
-| `fish` | 141 | 0.418 → 0.645 | 0.390 → 0.631 | 0.270 → 0.454 |
-| `fermented_grains` | 75 | 0.013 → 0.240 | 0.000 → 0.320 | 0.000 → 0.253 |
+| `dairy` | 2,467 | 0.989 → 0.919 | 0.997 → 0.848 | 0.997 → 0.943 |
+| `fermented_beverages` | 422 | 0.640 → 0.777 | 0.040 → 0.846 | 0.050 → 0.905 |
+| `fruits_and_vegetables` | 224 | 0.719 → 0.750 | 0.670 → 0.723 | 0.737 → 0.830 |
+| `meat` | 197 | 0.822 → 0.812 | 0.741 → 0.711 | 0.761 → 0.756 |
+| `fermented_meat` | 154 | 0.851 → 0.870 | 0.799 → 0.844 | 0.779 → 0.831 |
+| `fish` | 141 | 0.553 → 0.674 | 0.603 → 0.837 | 0.539 → 0.695 |
+| `fermented_grains` | 75 | 0.013 → 0.360 | 0.000 → 0.360 | 0.000 → 0.293 |
 
-- Largest probability: all three keep ≥ 0.988 of dairy and recall at most 1 of the 75
+- Largest probability: all three keep 0.989–0.997 of dairy and recall at most 1 of the 75
   `fermented_grains` samples.
-- Default rule: `fermented_grains` 0.24–0.32, `fish` 0.45–0.65, dairy 0.84–0.94.
-- The forest gains most from the rule on `fermented_meat` (0.481 → 0.838) and
-  `fruits_and_vegetables` (0.411 → 0.688).
-- `fermented_beverages` stays below 0.09 under both rules: most of its samples are one
-  dataset that none of the learners transfers to
+- Default rule: `fermented_grains` 0.29–0.36, `fish` 0.67–0.84, dairy 0.85–0.94.
+- The trees gain most from the rule on `fermented_beverages` (forest 0.040 → 0.846,
+  XGBoost 0.050 → 0.905), TabPFN on `fermented_grains` (0.013 → 0.360).
+- Most `fermented_beverages` samples are one dataset. Under the default rule all three
+  learners recognise it; under the largest probability only TabPFN does
   ([results](results.md#per-category)).
 
 ## Per fold
@@ -78,16 +80,16 @@ Paired differences in balanced accuracy, default rule:
 
 | fold | n test | TabPFN − forest | TabPFN − XGBoost |
 |---|---:|---:|---:|
-| 1 | 1433 | +0.052 | −0.012 |
-| 2 | 487 | −0.018 | +0.059 |
-| 3 | 608 | +0.002 | +0.037 |
-| 4 | 552 | +0.076 | +0.077 |
-| 5 | 600 | +0.068 | −0.023 |
-| **mean** | | **+0.036** | **+0.028** |
+| 1 | 550 | +0.070 | +0.006 |
+| 2 | 1280 | +0.025 | +0.072 |
+| 3 | 741 | −0.003 | −0.009 |
+| 4 | 762 | +0.063 | +0.039 |
+| 5 | 347 | −0.050 | −0.080 |
+| **mean** | | **+0.021** | **+0.006** |
 
-- TabPFN is ahead of the forest in four folds and of XGBoost in three.
+- TabPFN is ahead of the forest in three folds and of XGBoost in three.
 - Five paired differences from folds that share training data: too few to call a winner.
-- Fold means run from 0.46 to 0.77. Which datasets are held out moves the score more than
+- Fold means run from 0.52 to 0.83. Which datasets are held out moves the score more than
   which learner is used.
 
 ## XGBoost's configuration
@@ -97,7 +99,7 @@ Settings that decide what XGBoost can reach here
 
 | setting | value | why |
 |---|---|---|
-| tuner | random search, 80 settings (40 with `fast_tuning`) | early stopping sets the number of rounds, so there is no budget for Hyperband to grow |
+| tuner | random search, 40 settings here (`fast_tuning: true`; 80 without it) | early stopping sets the number of rounds, so there is no budget for Hyperband to grow |
 | boosting rounds | early stopping on a 20 % validation slice, 10 rounds of patience, at most 1,000; final refit on the inner folds' mean | the right number depends on `eta`; early stopping finds it per fit |
 | `eta` | 0.01–1, log scale | below 0.01, 1,000 rounds cannot move the model far from its starting score |
 | decision rule | default rule, as for every learner | see above |
@@ -105,12 +107,12 @@ Settings that decide what XGBoost can reach here
 - The `eta` floor: a log-scale range reaching down to 1e-4 would put half the draws
   below 0.01, where they are wasted; the floor at 0.01 spends every draw on a rate that
   can learn within 1,000 rounds.
-- With these settings XGBoost has the lowest log-loss of the three, 0.565, and the
-  smallest fold-to-fold spread in balanced accuracy, ± 0.103.
+- With these settings XGBoost comes within 0.006 of TabPFN in balanced accuracy and has
+  the highest accuracy of the three, 0.880.
 
 ## Limits of this comparison
 
-- One run, five folds, folds that share training data. A difference of 0.03 in balanced
+- One run, five folds, folds that share training data. A difference of 0.02 in balanced
   accuracy is inside the fold-to-fold spread and does not rank the learners.
 - The largest-probability columns are recomputed from models that were tuned and whose
   features were selected under the default rule. Tuned and selected under the
