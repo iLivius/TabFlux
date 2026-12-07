@@ -8,8 +8,9 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   chunks of the former notebook are now the step files
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from eight messages that spoke of the notebook, its chunks or
-  rendering, three comments in step 13, and the lines of steps 14 and 19 changed by the
-  TabPFN fix (*Fixed: a failed TabPFN fit stops the run*, below); each file starts with
+  rendering, three comments in step 13, and the lines of steps 14 and 19 changed by two
+  fixes (*Fixed: a failed TabPFN fit stops the run* and *Fixed: a method whose final
+  model cannot be loaded or refit stops the run*, below); each file starts with
   a header saying what the step takes in, does and produces, and which steps must run
   before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
@@ -102,7 +103,28 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   stops the run with `TabPFN failed (train)` or `TabPFN failed (predict)` followed by
   TabPFN's message, for example its licence error; so do samples for which TabPFN
   returns no probabilities. `tests/test_training_helpers.R` checks the three cases with
-  a toy learner.
+  a toy learner. A TabPFN model saved by 1.6.0 or earlier still carries the stand-in: a
+  rerun into such a run folder no longer reuses it but fits TabPFN again from its saved
+  tuning, and so it does when the saved file cannot be read.
+- **Fixed: a method whose final model cannot be loaded or refit stops the run.** Step 14
+  (Benchmark) printed one line and went on without the method. The external test then
+  left the method out without a word; the internal test and the feature importance read
+  its saved file again and fitted it, or failed with a less clear error; and in a run
+  without nested folds the outer evaluation stopped with "attempt to apply
+  non-function". Step 14 now stops and names the method; for a saved model that cannot
+  be read, the message says which file to delete (step 13 then refits the method from
+  its saved tuning). See *Troubleshooting*. With `preprocessing.learner_fallback: true`,
+  a failed refit of a learner other than TabPFN is still answered by the majority-class
+  stand-in, as during tuning.
+- **Fixed: a nested outer fold cut off halfway resumes.** When a run stopped inside a
+  nested outer fold after some of its learners had finished, the rerun stopped with
+  "attempt to apply non-function". The learners that had finished are now fitted again
+  from their saved models, with the same seed, so they give the same model; the others
+  go on as before (refit from their saved tuning, or tuned if none was saved).
+- **The fallback warning counts fits.** With `preprocessing.learner_fallback: true`, the
+  warning "n of m tuning evaluations failed" counted n in fits (one per evaluation and
+  inner fold) and m in evaluations, so n could exceed m. It now reads "n of m fits
+  during tuning failed (e evaluations, each fitted on k inner folds)".
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the

@@ -181,9 +181,8 @@ cannot fix:
   predicted class.
 
 `preprocessing.learner_fallback: true` runs each fit in a separate R process, inside a
-safety net: an error is logged, a majority-class stand-in scores that setting, and the
-run carries on with a warning that counts the failed tuning evaluations. TabPFN always
-runs in a separate process too, but without the stand-in: any TabPFN error, in
-training or in prediction, stops the run with TabPFN's own message. If no tuning
-evaluation of a learner produces a score, there is no tuned model to refit: the run
-stops and names the learner.
+safety net: an error is logged, a majority-class stand-in scores that fit, and the run
+carries on with a warning that counts the failed fits. TabPFN always runs in a separate
+process too, but without the stand-in: any TabPFN error, in training or in prediction,
+stops the run with TabPFN's own message. If no tuning evaluation of a learner produces
+a score, there is no tuned model to refit: the run stops and names the learner.

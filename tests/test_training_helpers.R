@@ -1,8 +1,9 @@
 # Tests for R/tabflux_training_helpers.R: the MLP tuning setup, the
 # class-prior correction, the stop when tuning produced no usable setting, the
 # test for a search space with a single setting (TabPFN is then fitted once),
-# the stop when a TabPFN fit fails, and the per-learner seeds (one random
-# stream per learner).
+# the stop when a TabPFN fit fails, the check that keeps a saved TabPFN model
+# from 1.6.0 or earlier from being reused, the count in the fallback warning,
+# and the per-learner seeds (one random stream per learner).
 # Run from the project root: Rscript tests/test_training_helpers.R
 suppressMessages({library(mlr3); library(mlr3tuning); library(mlr3torch); library(mlr3pipelines)
                   library(mlr3learners); library(mlr3hyperband); library(paradox); library(data.table)})
@@ -198,6 +199,55 @@ cat("PASS: samples returned without probabilities stop the tuning; no stand-in a
 working_tuning <- tune_like_tabpfn(lrn("classif.debug", predict_type = "prob"))
 stopifnot(nrow(working_tuning$archive$data) == 1, sum(working_tuning$archive$data$errors) == 0)
 cat("PASS: the same learner without errors is tuned as usual\n")
+
+# ── a saved TabPFN model from 1.6.0 or earlier is not reused ─────────────────
+# TabFlux 1.6.0 saved TabPFN with a majority-class stand-in
+# (classif.featureless) as its fallback model. train_methods() must fit TabPFN
+# again rather than reuse such a file, or one that cannot be read; a model
+# saved with LearnerClassifNoStandIn is reused. saved_learner_is_current()
+# makes that decision. classif.debug stands in for TabPFN again; nothing is
+# trained, because the fallback model is set before training.
+saved_dir <- file.path(tempdir(), "saved_tabpfn")
+dir.create(saved_dir, showWarnings = FALSE)
+current_file <- file.path(saved_dir, "current_tuned_learner.rds")
+current_inner <- prepare_method_learner("tabpfn", lrn("classif.debug", predict_type = "prob"), eval_metrics = NULL)
+saveRDS(as_learner(po("scale") %>>% current_inner), current_file)
+old_file <- file.path(saved_dir, "old_tuned_learner.rds")
+old_inner <- lrn("classif.debug", predict_type = "prob")
+old_inner$encapsulate("callr", fallback = lrn("classif.featureless", predict_type = "prob"))   # as 1.6.0 did
+saveRDS(as_learner(po("scale") %>>% old_inner), old_file)
+broken_file <- file.path(saved_dir, "broken_tuned_learner.rds")
+writeLines("a file cut short", broken_file)
+invisible(capture.output({   # the function prints why it refuses a file
+  current_ok <- saved_learner_is_current(current_file, "tabpfn")
+  old_ok <- saved_learner_is_current(old_file, "tabpfn")
+  broken_ok <- saved_learner_is_current(broken_file, "tabpfn")
+}))
+stopifnot(isTRUE(current_ok), isFALSE(old_ok), isFALSE(broken_ok))
+cat("PASS: a saved TabPFN model is reused only if it can be read and no stand-in can answer for it\n")
+stopifnot(isTRUE(saved_learner_is_current(broken_file, "ranger")))
+cat("PASS: the saved models of the other learners are not checked here\n")
+
+# ── the fallback warning counts failed fits out of all fits ──────────────────
+# With preprocessing.learner_fallback, the fallback learner scores a failed
+# fit and train_methods() warns. Each setting is fitted once per inner fold,
+# and the archive counts failed fits per setting. Here classif.debug fails in
+# training with probability 0, 0.5 or 1 (3 settings, each evaluated once on 4
+# folds = 12 fits; the setting at 1 fails all 4): the warning must count the
+# failed fits out of 12, not out of the 3 settings.
+fallback_debug <- lrn("classif.debug", predict_type = "prob", error_train = to_tune(c(0, 0.5, 1)))
+fallback_debug$encapsulate("evaluate", fallback = lrn("classif.featureless", predict_type = "prob"))
+fallback_tuning <- ti(tsk("sonar"), fallback_debug, rsmp("cv", folds = 4), msr("classif.bacc"),
+                      trm("none"), store_benchmark_result = TRUE)
+set.seed(3)
+invisible(capture.output(suppressWarnings(tnr("grid_search")$optimize(fallback_tuning))))
+n_failed <- sum(fallback_tuning$archive$data$errors)
+fits_message <- failed_tuning_fits_message("debug", fallback_tuning)
+stopifnot(n_failed >= 4, n_failed <= 8,
+          startsWith(fits_message, sprintf("debug: %d of 12 fits during tuning failed (3 evaluations, each fitted on 4 inner folds)", n_failed)))
+cat("PASS: the fallback warning counts failed fits out of evaluations x inner folds\n")
+stopifnot(is.null(failed_tuning_fits_message("debug", working_tuning)))
+cat("PASS: no warning when no fit failed\n")
 
 # ── one random stream per learner ────────────────────────────────────────────
 # Every learner tunes and refits from its own seed (learner_seed()), derived

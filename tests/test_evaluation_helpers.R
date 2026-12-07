@@ -14,8 +14,9 @@
 #      This is the equivalence that makes the hand-written loop a faithful
 #      implementation of nested resampling rather than a look-alike.
 #   3. run_outer_evaluation() end to end on a toy task, nested = FALSE and
-#      nested = TRUE, with resume-from-disk, and a stop when a fold's saved
-#      predictions or tuning were made for other samples than the fold uses now.
+#      nested = TRUE, with resume-from-disk (also of a fold cut off halfway),
+#      and a stop when a fold's saved predictions or tuning were made for
+#      other samples than the fold uses now.
 suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3tuning); library(mlr3pipelines)
   library(mlr3hyperband)   # train_methods() tunes ranger with tnr("hyperband")
@@ -203,6 +204,24 @@ res_partial <- run_outer_evaluation(
   train_args = train_args, fs_args = list(seed = 1, num_threads = 1), save_dir = partial_dir)
 ok("a cut-off fold on the same samples resumes from its saved tuning",
    setequal(res_partial$results$prediction[[1]]$row_ids, outer_g$test_set(1)))
+# ... and a fold cut off after its learner had finished (tuning and fitted
+# model saved, predictions not yet): train_methods() skips that learner, and
+# the fold loads its saved model and fits it again with the same refit seed.
+# Before, this stopped with "attempt to apply non-function". The new fit must
+# give the saved model again, so the predictions equal the ones just made. A
+# refit by train_methods() itself would give the same predictions, so the
+# printed output is checked too: train_methods() must have skipped ranger, not
+# refit it from its saved tuning.
+unlink(file.path(partial_dir, "outer_fold_01", "predictions_ranger.rds"))
+finished_output <- capture.output(
+  res_finished <- run_outer_evaluation(
+    task = task_g, outer_resampling = outer_g, methods = methods, nested = TRUE, selecting = FALSE,
+    train_args = train_args, fs_args = list(seed = 1, num_threads = 1), save_dir = partial_dir)
+)
+cat(finished_output, sep = "\n")   # into the log, as the other calls print
+ok("a fold cut off after a learner finished reuses its saved model, same predictions",
+   !any(grepl("Refit from saved tuning archive: ranger", finished_output, fixed = TRUE)) &&
+     isTRUE(all.equal(res_finished$results$prediction[[1]]$prob, res_partial$results$prediction[[1]]$prob)))
 
 # ── call_by_name(): the recorded call must carry names, not values ──────────
 # (a do.call() copy of a large fold task can exceed R's serialisation limit

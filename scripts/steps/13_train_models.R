@@ -29,9 +29,12 @@
 #     worker may be sent).
 #   - files: <method>_tuned_instance.rds / _tuned_learner.rds from an earlier run in
 #     the same folder: a method with a finished search and a saved model is
-#     skipped (nothing is loaded); one with only the archive, or an unfinished
-#     one, has its best saved setting refit without a new search. Neither file is
-#     checked against the current data.
+#     skipped (nothing is loaded), except TabPFN: its saved model is read to check
+#     it, and one saved by TabFlux 1.6.0 or earlier (with a stand-in that could
+#     answer for it) or one that cannot be read is refit from the archive
+#     (saved_learner_is_current(), R/tabflux_training_helpers.R); one with only
+#     the archive, or an unfinished one, has its best saved setting refit without
+#     a new search. Neither file is checked against the current data.
 #
 # What it does
 #   1. Builds the untuned learners, all predicting class probabilities. With TabPFN

@@ -132,6 +132,21 @@ samples between the folds (`execution.seed`, `evaluation.outer`, `evaluation.out
 folder: change `dataset.version` and run again. When a fold stopped before its
 predictions were saved, the message names the fold's tuning files instead.
 
+**`<method>: the saved model … cannot be read`** — step 14 (Benchmark) could not read
+the final model that step 13 (Train models) saved for that method, usually because an
+earlier run was stopped while the file was being written. Delete the file named in the
+message and run again: step 13 then refits the method from its saved tuning
+(`<method>_tuned_instance.rds`) without tuning again. The same message starting with
+`Outer fold <n>:` names a model saved in that fold's folder (nested runs); after you
+delete it, the fold refits the method from its saved tuning. A TabPFN model that cannot
+be read never causes this message: TabPFN is fitted again from its saved tuning, by step
+13 for the final model and by the fold for a fold's model.
+
+**`<method>: no tuned model, neither in memory nor in …`** — step 14 found no final
+model for a method in `methods.pick`. Step 13 makes one for every method: in a run by
+hand ([Run it step by step](getting-started/interactive.md)), run step 13 first; a
+method added to `methods.pick` after step 13 ran has none.
+
 **Container outputs are owned by root** — the container ran without
 `--user "$(id -u):$(id -g)"`, or Docker created a missing `out/` itself. Run
 `mkdir -p out` and add `--user` next time. To take over what is already there, without

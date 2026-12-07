@@ -25,8 +25,8 @@ from a finished run folder without computing, see
 |---|---|---|
 | `<method>_tuned_learner.rds`, `<method>_tuned_instance.rds` | the final tuned learner and its tuning archive; reused by a rerun into the same run folder | Train models |
 | `<method>_shap_values.rds` | the raw Shapley values of the explained model, with what they depend on (training samples, explained samples, SHAP settings, seed, the model's settings, R package versions and probabilities); a rerun reads them back when all of it is unchanged | Feature Importance |
-| `timings.csv` | wall clock per learner for the final models | Train models |
-| `outer_fold_NN/` | one folder per outer fold: that fold's `predictions_<method>.rds` and, in a nested run, its `selected_features.csv` (when feature selection is on), `<method>_tuned_*.rds` and `timings.csv`. It is the resume cache: a rerun skips every fold whose predictions are there, and stops with a message if a fold's saved predictions or tuning were made for other samples than the fold uses now (then use a new run folder: change `dataset.version`) | Benchmark |
+| `timings.csv` | wall clock per learner for the final models; a resumed run that fits some of them rewrites it with only those | Train models |
+| `outer_fold_NN/` | one folder per outer fold: that fold's `predictions_<method>.rds` and, in a nested run, its `selected_features.csv` (when feature selection is on), `<method>_tuned_*.rds` and `timings.csv`. It is the resume cache: a rerun skips every fold whose predictions are there (in a nested fold cut off halfway, it refits the learners that had finished from their saved models), and stops with a message if a fold's saved predictions or tuning were made for other samples than the fold uses now (then use a new run folder: change `dataset.version`) | Benchmark |
 | `feature_name_map.csv` | original taxon name → model-safe column name, and the label the figures show (`feature_label`: the original name; at ASV level the ID plus the last two named ranks of its taxonomy) | Import Data |
 | `normalization.json`, `reference_features.csv` | the normalisation settings and the full pre-selection feature space, for aligning new data | Normalize Abundances |
 | `calibration.json` | the Platt correction fitted on the out-of-fold probabilities, for rescaling probabilities on new data; written whenever `calibration: platt` is set on a binary target, external test set or not | Benchmark |
@@ -38,7 +38,7 @@ from a finished run folder without computing, see
 | `metrics/oof_predictions.csv` | every sample's out-of-fold prediction by every method: name, group, truth, response, probabilities, right or wrong | Benchmark |
 | `metrics/per_class_recall_oof.csv` | per-class recall, one column per method, with what each class is mistaken for; the last row is the mean, which is balanced accuracy | Benchmark |
 | `metrics/predictions.csv` | the out-of-fold prediction of the best method only | Benchmark |
-| `metrics/timings.csv` | wall clock per learner for the final models and for every outer fold, gathered from the `timings.csv` files above, plus the outer loop as a whole, in seconds and minutes | Benchmark |
+| `metrics/timings.csv` | wall clock per learner for the final models and for every outer fold, gathered from the `timings.csv` files above (a resumed run rewrites each with only the learners it fitted, also in a nested outer fold), plus the outer loop as a whole, in seconds and minutes | Benchmark |
 | `metrics/test_metrics.csv` | scores on the internal test set (`evaluation.test_split > 0`) | Save Metrics |
 | `metrics/test_predictions.csv`, `test_metrics_by_group.csv` | predictions and per-group scores on the internal test set | Prediction |
 | `metrics/per_class_recall_test.csv`, `per_class_recall_external.csv` | the same per-class table for the internal and external test sets | Prediction, External Test Set |

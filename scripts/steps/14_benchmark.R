@@ -3,8 +3,11 @@
 # =============================================================================
 # Report section "Benchmark". This code was the chunk "benchmarking" of the former
 # notebook analysis/tabflux.qmd; it is copied below unchanged, apart from the
-# error handler of the final refit, which now lets a TabPFN error stop the run
-# (TabPFN has no stand-in model any more).
+# loading of the final models (point 2 below): a model that cannot be read, set
+# to one thread or refit now stops the run, and so does a method without a
+# model. Before, the method was left out with a printed line. (With
+# preprocessing.learner_fallback, a failed refit of any learner but TabPFN is
+# still answered by the majority-class stand-in, as during tuning.)
 #
 # What it is for
 #   Answers the main question of a run: how well does each method predict the
@@ -17,8 +20,8 @@
 # Takes in
 #   - <method>_tuned_learner (made by step 13 Train models): each tuned model, in
 #     memory or else the <method>_tuned_learner.rds step 13 saved (a resumed run
-#     has only the file for methods finished earlier; a method with neither is
-#     skipped with a message)
+#     has only the file for methods finished earlier; a method with neither
+#     stops the run)
 #   - task_train (step 09 Define Task, cut to the selected taxa by step 11 if
 #     selecting): training samples x taxa, what the final models are fit on
 #   - task_train_base (step 09): the same samples with every candidate taxon; the
@@ -40,7 +43,9 @@
 #   - files: the .rds models above; timings.csv in the run folder and in each
 #     outer_fold_NN/; on a rerun into the same folder, each fold's saved
 #     predictions_<method>.rds (if all are there, the fold is not recomputed)
-#     and, nested, its saved tuning (<method>_tuned_instance.rds)
+#     and, nested, its saved tuning and model (<method>_tuned_instance.rds,
+#     <method>_tuned_learner.rds: in a fold cut off halfway, a learner with both
+#     saved is fitted again from its saved model, not tuned again)
 #
 # What it does
 #   1. Defines get_final_preproc_summary() (used in point 2) and sets the future
@@ -76,8 +81,9 @@
 #      an overview of the best model's out-of-fold predictions.
 #
 # Produces
-#   - learners_best (the final fitted models; a method that could not be loaded
-#     or refit is missing, except TabPFN, whose failed refit stops the run)
+#   - learners_best (the final fitted models, one per method; a model that
+#     cannot be loaded or refit stops the run, apart from a failed refit under
+#     preprocessing.learner_fallback, see above)
 #     -> step 15 Prediction, 18 External Test and 19 Feature Importance
 #   - bench_df (one row per method) and bench_spread (mean and SD across folds) ->
 #     steps 16 Performance Comparison, 17 Save Metrics and 18; bench_df also 15
@@ -243,7 +249,7 @@ if (num_jobs > 1) {
 # methods meet exactly the same folds and the design is printed there.
 
 # Load each tuned learner in priority order: (1) in memory from the training
-# chunk, (2) saved .rds on disk, (3) skip with a warning. They come back already
+# chunk, (2) saved .rds on disk, (3) neither: stop. They come back already
 # fitted (train_methods() refits the best setting on all of task_train before
 # saving), and every fold refits them anyway. The learner$train(task_train)
 # below is for get_final_preproc_summary(): it refreshes the pipeop outputs so
@@ -262,17 +268,24 @@ for (method in names(methods)) {
   } else if (file.exists(learner_path)) {
     # Priority 2: .rds file from a previous session
     cat("\nMethod:", method, "->", learner_path, "| file exists, loading from disk\n")
+    # A file that cannot be read (for example cut short when a run was
+    # stopped while step 13 saved it) stops the run, and so does a method
+    # without a model (below). Before, the method was left out of
+    # learners_best with a printed line: step 18 (External Test) then left it
+    # out without a word; steps 15 and 19 (19 only for the best model) read
+    # its saved file again and fitted it, or failed there with a less clear
+    # error; and a run without nested folds stopped in the outer evaluation
+    # below ("attempt to apply non-function").
     learner <- tryCatch(
       readRDS(learner_path),
       error = function(e) {
-        cat("  !!! Error loading", learner_name, ":", e$message, "\n")
-        return(NULL)
+        stop(sprintf("%s: the saved model %s cannot be read (%s). Delete the file and run again: step 13 (Train models) then refits %s from its saved tuning.",
+                     method, learner_path, conditionMessage(e), method), call. = FALSE)
       }
     )
-    if (is.null(learner)) next
   } else {
-    cat("\nMethod:", method, "| SKIP: No tuned model found in memory or disk.\n")
-    next
+    stop(sprintf("%s: no tuned model, neither in memory nor in %s. Step 13 (Train models) makes one for every method in methods.pick: run step 13 first.",
+                 method, learner_path), call. = FALSE)
   }
   
   # Torch (MLP) models are saved in a "marshalled" form — converted to plain
@@ -286,11 +299,9 @@ for (method in names(methods)) {
   learner <- tryCatch(
     set_threads(learner, n = 1),
     error = function(e) {
-      cat("  !!! Error setting threads for", method, ":", e$message, "\n")
-      return(NULL)
+      stop(sprintf("%s: could not set the model to one thread: %s", method, conditionMessage(e)), call. = FALSE)
     }
   )
-  if (is.null(learner)) next
 
   cat("  --> Training learner:", method, "\n")
   # The learner's refit seed of the final-model step (seed + 200), the one
@@ -304,18 +315,16 @@ for (method in names(methods)) {
   # either way. These are the models used for the test sets and SHAP (TabPFN
   # is refit once more for SHAP, with the same seed, Feature Importance chunk).
   set_learner_seed(seed + 200L, method, "refit")
-  tryCatch({
-    learner$train(task_train)
-    learners_best[[method]] <- learner
-    cat("  --> SUCCESS: Trained and stored learner for", method, "\n")
-  }, error = function(e) {
-    # A failed TabPFN fit stops the run here too: TabPFN has no stand-in
-    # model (prepare_method_learner(), R/tabflux_training_helpers.R), and
-    # leaving it out would drop it from steps 15, 18 and 19 with only this
-    # line as a sign. Any other learner is left out, as before.
-    if (identical(method, "tabpfn")) stop(e)
-    cat("Error training", method, ":", e$message, "\n")
-  })
+  # A failed fit stops the run with the learner's own error, which names it
+  # (for TabPFN "TabPFN failed (train): ..."; TabPFN has no stand-in model,
+  # see prepare_method_learner(), R/tabflux_training_helpers.R). Before, the
+  # error was printed and the learner left out, with the consequences given
+  # above. With preprocessing.learner_fallback, a learner other than TabPFN
+  # raises no error here: the majority-class stand-in answers instead, as
+  # during tuning (configure_final_learner()).
+  learner$train(task_train)
+  learners_best[[method]] <- learner
+  cat("  --> SUCCESS: Trained and stored learner for", method, "\n")
 }
 
 # For each fitted learner, print the taxa that survived its preprocessing

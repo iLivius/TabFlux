@@ -159,7 +159,9 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
 #                   code path.
 # Each fold writes its tuning files and predictions to
 # <save_dir>/outer_fold_<i>/. A rerun skips folds whose predictions are on
-# disk, so a crashed overnight run resumes where it stopped. It stops with a
+# disk, so a crashed overnight run resumes where it stopped; in a nested fold
+# cut off halfway, the learners that had finished are fitted again from their
+# saved models, not tuned again. It stops with a
 # message if a fold's saved predictions or tuning were made for other samples
 # than the fold uses now (a run folder from an earlier version, or rendered
 # before a change that moves samples between the folds).
@@ -287,6 +289,26 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
              seed = fold_seed),
         train_args
       ))
+
+      # A fold cut off after some of its learners had finished: train_methods()
+      # skips a learner whose tuning and fitted model are both saved in
+      # fold_dir, and returns only the learners it fitted in this call. Load
+      # each skipped learner's saved model and fit it again on the fold's
+      # training part, with the refit seed train_methods() used: that gives the
+      # saved model again. Fitting again, rather than predicting with the saved
+      # model, is needed for TabPFN, whose saved model cannot predict in a new R
+      # session; for the others it costs one fit.
+      for (m in setdiff(names(methods), names(fold_learners))) {
+        learner_file <- file.path(fold_dir, paste0(m, "_tuned_learner.rds"))
+        learner <- tryCatch(readRDS(learner_file), error = function(e) {
+          stop(sprintf("Outer fold %d: the saved model %s cannot be read (%s). Delete it and run again: the fold then refits %s from its saved tuning.",
+                       i, learner_file, conditionMessage(e), m), call. = FALSE)
+        })
+        learner$unmarshal()   # MLP models are saved packed; for the others this does nothing
+        set_learner_seed(fold_seed, m, "refit")
+        learner$train(fold_train)
+        fold_learners[[m]] <- learner
+      }
       preds <- lapply(names(methods), function(m) fold_learners[[m]]$predict(fold_test))
       names(preds) <- names(methods)
     } else {

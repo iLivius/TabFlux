@@ -852,6 +852,63 @@ set_learner_seed <- function(step_seed, method, purpose = c("tune", "refit")) {
            kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
 }
 
+# Can a saved TabPFN model be reused, or must train_methods() fit it again?
+# Why: TabFlux 1.6.0 and earlier ran TabPFN behind a majority-class stand-in
+# (classif.featureless, which ignores the taxa) that answered when a TabPFN fit
+# failed. A tabpfn_tuned_learner.rds saved then still carries that stand-in,
+# and every later fit of the saved model (the final refit in step 14 Benchmark,
+# an outer fold resumed by run_outer_evaluation()) would let it answer again,
+# without a word. A model saved now carries LearnerClassifNoStandIn (above) as
+# its fallback, which never answers. A file that cannot be read (for example
+# cut short when a run was stopped while saving it) cannot be reused either.
+# Input:  learner_file - path of a saved <method>_tuned_learner.rds;
+#         method       - the learner's short name ("tabpfn").
+# Output: TRUE if train_methods() may reuse the file; FALSE, with a printed
+#         reason, for a TabPFN model that is old or cannot be read:
+#         train_methods() then refits TabPFN from its saved tuning archive and
+#         overwrites the file. Any other learner: TRUE, without reading the file
+#         (its saved model has no stand-in unless learner_fallback asked for one).
+saved_learner_is_current <- function(learner_file, method) {
+  if (method != "tabpfn") return(TRUE)
+
+  saved <- tryCatch(readRDS(learner_file), error = function(e) NULL)
+  if (is.null(saved)) {
+    cat(" The saved TabPFN model cannot be read; TabPFN is fitted again:", learner_file, "\n")
+    return(FALSE)
+  }
+
+  # base_learner() is the learner at the end of the preprocessing graph, here
+  # TabPFN; its fallback is the model mlr3 would let answer in its place.
+  fallback <- tryCatch(saved$base_learner()$fallback, error = function(e) NULL)
+  if (!inherits(fallback, "LearnerClassifNoStandIn")) {
+    cat(" The saved TabPFN model is from TabFlux 1.6.0 or earlier, with a stand-in that could answer for it; TabPFN is fitted again:",
+        learner_file, "\n")
+    return(FALSE)
+  }
+  TRUE
+}
+
+# The warning text when the fallback (majority-class) learner scored some fits
+# during tuning (only with preprocessing.learner_fallback; never for TabPFN).
+# Why counted in fits: the tuning archive has one row per evaluation, a setting
+# scored once, fitted on every inner fold; its `errors` column counts the failed
+# fits of that row. (Hyperband and successive halving evaluate a promising
+# setting again at a higher budget, more trees or more rows, and each of those
+# evaluations is a row of its own.) In 1.6.0 the warning set the count of failed
+# fits against the number of rows, so it could read "12 of 3 ... failed".
+# Input:  method   - the learner's short name;
+#         instance - the finished tuning instance from ti() and the tuner.
+# Output: one string, or NULL when no fit failed. train_methods() passes it to
+#         report_warning().
+failed_tuning_fits_message <- function(method, instance) {
+  n_failed <- sum(instance$archive$data$errors, na.rm = TRUE)
+  if (!isTRUE(n_failed > 0)) return(NULL)
+  n_evaluations <- nrow(instance$archive$data)
+  n_folds <- instance$objective$resampling$iters   # the inner folds each evaluation was fitted on
+  sprintf("%s: %d of %d fits during tuning failed (%d evaluations, each fitted on %d inner folds) and were scored by the fallback (majority-class) learner.",
+          method, n_failed, n_evaluations * n_folds, n_evaluations, n_folds)
+}
+
 # Tune each selected method, save the results, and return the fitted learners.
 #
 # The main loop of the "Train models" chunk. For each method in `methods`:
@@ -1059,7 +1116,10 @@ train_methods <- function(methods,
 
     # Reuse a tuning run already on disk instead of starting over. Three cases:
     #   archive + fitted learner present -> nothing to do, `next` (the model is
-    #     NOT loaded here; the Benchmark chunk reads the .rds itself);
+    #     not kept here; the Benchmark chunk reads the .rds itself). Only a saved
+    #     TabPFN model is read, to check it (saved_learner_is_current(), above):
+    #     one from TabFlux 1.6.0 or earlier, or one that cannot be read, is
+    #     treated as missing, as in the next case;
     #   archive present, learner missing -> skip tuning, refit the best setting
     #     from the saved archive below (no new tuning happens). This branch
     #     also catches an archive whose tuning did NOT finish (e.g. a crash
@@ -1077,7 +1137,8 @@ train_methods <- function(methods,
       # schedule, so a check on it would never pass and every re-render would
       # refit and overwrite the saved model. $result is set by the tuner when it finishes
       # and stays NULL after a crash, which is what "finished" has to mean here.
-      if (!is.null(instance$result) && file.exists(learner_file)) {
+      if (!is.null(instance$result) && file.exists(learner_file) &&
+          saved_learner_is_current(learner_file, method)) {
         next
       } else {
         cat("Refit from saved tuning archive:", method, "\n")
@@ -1112,13 +1173,9 @@ train_methods <- function(methods,
       # classif.featureless, which ignores the taxa and answers the majority
       # class. That is a plausible-looking number on an unbalanced problem, so
       # a silent fallback would ship a dummy under the learner's name. Count
-      # the failures and say so.
-      n_err <- tryCatch(sum(instance$archive$data$errors, na.rm = TRUE), error = function(e) 0L)
-      if (isTRUE(n_err > 0)) {
-        msg <- sprintf("%s: %d of %d tuning evaluations failed and were scored by the fallback (majority-class) learner.",
-                       method, n_err, nrow(instance$archive$data))
-        report_warning(msg, call. = FALSE)
-      }
+      # the failures and say so (failed_tuning_fits_message(), above).
+      msg <- failed_tuning_fits_message(method, instance)
+      if (!is.null(msg)) report_warning(msg, call. = FALSE)
       saveRDS(instance, instance_file)
     }
 
