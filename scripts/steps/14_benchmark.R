@@ -14,10 +14,13 @@
 #     preprocessing summary is left out, fold_metrics gets the column stand_in,
 #     metrics/stand_in_log.csv is written, and a method the stand-in answered
 #     for in some outer folds gets a warning after the benchmark table.
-#   - the comment above get_final_preproc_summary(): it no longer gives a
-#     separate R process as a cause of missing step outputs, because with
-#     preprocessing.learner_fallback the final models are now fitted in this
-#     R session.
+#   - get_final_preproc_summary(): its comment no longer gives a separate R
+#     process as a cause of missing step outputs, because with
+#     preprocessing.learner_fallback the pipelines of the final models now
+#     run in this R session, and its warning no longer asks about that or
+#     about a failed fit (a model whose fit failed is not passed in): it
+#     names the cause left, a graph without a scaling step
+#     (preprocessing.filtering false and no class balancing).
 #
 # What it is for
 #   Answers the main question of a run: how well does each method predict the
@@ -191,13 +194,14 @@ measure = c('accuracy' = "classif.acc")
 #     oversampling; the filters are not reported.
 #   - no such pipeop, or no Task output (filtering is FALSE, so there is no
 #     scale step either): warn, print a per-filter table (taxa considered /
-#     kept) and return it with NA for the rest. That table is empty whenever
-#     the graph is robustify-only, i.e. with filtering "minimal" or selecting
-#     TRUE. (A model whose fit failed is not passed in, see below. In 1.6.0
-#     and earlier, with preprocessing.learner_fallback on, every learner but
-#     TabPFN was fitted in a separate R process, which kept no step outputs
-#     here: the warning's question about "fallback encapsulation" dates from
-#     then.)
+#     kept) and return it with NA for the rest. That table is always empty
+#     here: with filtering FALSE the graph has no filter step either. (A model
+#     whose fit failed is not passed in, see below. In 1.6.0 and earlier, with
+#     preprocessing.learner_fallback on, every learner but TabPFN was fitted
+#     in a separate R process, which kept no step outputs here, and the
+#     warning asked whether the learner was trained with "fallback
+#     encapsulation" or its training failed. Neither can cause the warning
+#     now, so it names the one cause left: no scaling step.)
 # Reads the pipeop outputs kept by keep_results = TRUE in
 # configure_final_learner(); learner$train() below refreshes them.
 get_final_preproc_summary <- function(graph_learner, after = smote) {
@@ -217,7 +221,7 @@ get_final_preproc_summary <- function(graph_learner, after = smote) {
   if (is.null(po_out) || !("Task" %in% class(po_out))) {
     report_warning(
       sprintf(
-        "The specified pipeop '%s' has no valid Task output. Was the graph learner trained with fallback encapsulation or did training fail? Only filter summary will be shown.",
+        "The graph has no step '%s' with a Task output (with preprocessing.filtering false and no class balancing there is no scaling step). Only the filter summary is shown.",
         after
       )
     )

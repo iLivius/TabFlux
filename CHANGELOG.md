@@ -9,9 +9,9 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from seven messages that spoke of the notebook, its chunks or
   rendering, three comments in step 13, and the lines of steps 02, 03, 13 to 15 and 17
-  to 19 changed by seven fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
+  to 19 changed by eight fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
   *Fixed: a method whose final model cannot be loaded or refit stops the run*,
-  *Every answer of the majority-class stand-in is recorded* and the four fixes after
+  *Every answer of the majority-class stand-in is recorded* and the five entries after
   it, below); each file starts with a header saying what the step takes in, does and
   produces, and which steps must run before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
@@ -219,6 +219,18 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   and recorded like every other answer. Step 19 no longer starts worker processes for
   SHAP, which never used them. Runs with the configs shipped with TabFlux, which all use
   SHAP, were not affected.
+- **Step 14's warning about a missing scaling step names its cause.** With
+  `preprocessing.filtering: false` and `selecting: false` the learner graph has no
+  scaling step, and without class balancing step 14 warned for every learner: "The
+  specified pipeop 'scale' has no valid Task output. Was the graph learner trained with
+  fallback encapsulation or did training fail? Only filter summary will be shown."
+  Neither causes the warning any more: with `learner_fallback` on, the preprocessing
+  steps of every final model now run in the run's own R process, which keeps their
+  outputs, and step 14 leaves out the summary of a model whose fit failed. The warning
+  now reads: "The graph has no step 'scale' with a Task output (with
+  preprocessing.filtering false and no class balancing there is no scaling step). Only
+  the filter summary is shown." (1.6.0 raised the old text inside `suppressWarnings()`,
+  so it was never shown; TabFlux's own warnings now reach the report, see below.)
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the
