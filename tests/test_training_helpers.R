@@ -9,14 +9,18 @@
 # warnings and records of each result (stand_in.csv,
 # metrics/stand_in_log.csv), the count in the tuning warning, the per-learner
 # seeds (one random stream per learner), that a package a run loads
-# (mlr3fselect) does not make the stand-in answer, and that parallel workers
-# know the column role of mlr3fairness (loaded with dataset.pta) once
-# add_mlr3_worker_package() has put it on mlr3's list.
+# (mlr3fselect) does not make the stand-in answer, that the stand-in's answers
+# in the worker processes of permutation importance reach the main R process
+# (build_predict_probabilities(), collect_stand_in_rows() in
+# R/tabflux_prediction_helpers.R), and that parallel workers know the column
+# role of mlr3fairness (loaded with dataset.pta) once add_mlr3_worker_package()
+# has put it on mlr3's list.
 # Run from the project root: Rscript tests/test_training_helpers.R
 suppressMessages({library(mlr3); library(mlr3tuning); library(mlr3torch); library(mlr3pipelines)
                   library(mlr3learners); library(mlr3hyperband); library(paradox); library(data.table)})
 source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_training_helpers.R"))
+source(file.path("R", "tabflux_prediction_helpers.R"))   # build_predict_probabilities(), collect_stand_in_rows()
 # call a helper with only the arguments it declares, so the test does not
 # depend on argument order
 call_declared <- function(f, ...) { a <- list(...); do.call(f, a[intersect(names(a), names(formals(f)))]) }
@@ -566,16 +570,97 @@ stopifnot(length(skip_report$warnings) == 1,
 rows_before <- log_rows(failed_predict)
 invisible(failed_predict$predict(iris_task))
 invisible(failed_predict$predict(iris_task))
-importance_report <- catch_warnings(report_importance_stand_in(failed_predict, rows_before, "glmnet", reports_dir, "SHAP"))
+importance_report <- catch_warnings(report_importance_stand_in(failed_predict$state$log, rows_before, "glmnet", reports_dir, "SHAP"))
 importance_row <- read_record(reports_dir)
 stopifnot(importance_report$value == 2, length(importance_report$warnings) == 1,
           startsWith(importance_report$warnings, "glmnet, importance: the majority-class stand-in answered 2 of the model's predictions for the SHAP, because the prediction failed: "),
           nrow(importance_row) == 1, importance_row$answered == "2 predictions (SHAP)")
 rows_before <- log_rows(working_fit)
 invisible(working_fit$predict(iris_task))
-quiet_importance <- catch_warnings(report_importance_stand_in(working_fit, rows_before, "glmnet", reports_dir, "SHAP"))
+quiet_importance <- catch_warnings(report_importance_stand_in(working_fit$state$log, rows_before, "glmnet", reports_dir, "SHAP"))
 stopifnot(quiet_importance$value == 0, length(quiet_importance$warnings) == 0, nrow(read_record(reports_dir)) == 0)
 cat("PASS: report_importance_skip() and report_importance_stand_in() warn and record, and the record is cleared when the stand-in did not answer\n")
+
+# ── permutation importance: the stand-in's answers in worker processes ───────
+# iml's permutation importance (FeatureImp, step 19) makes most of its
+# predictions in worker processes, with copies of the model: the logs of those
+# copies, where mlr3 notes each answer of the stand-in, stay in the workers.
+# The prediction function of build_predict_probabilities() therefore sends the
+# log rows of each answer as a signal, and collect_stand_in_rows() gathers
+# them in this R process (both R/tabflux_prediction_helpers.R). The claims,
+# with a pipeline whose learner fails 30% of its predictions at random
+# (classif.debug, error_predict = 0.3) behind the stand-in, on iris with the
+# target renamed "target" as in TabFlux's tasks:
+#   1. in two worker processes the rows sent back count the stand-in's
+#      answers, while the model's own log in this R process misses those made
+#      in the workers;
+#   2. the count is the same as in this R process alone, where the model's own
+#      log sees every prediction: nothing is lost on the way back. (The
+#      learner draws its failures from the random stream of each taxon, the
+#      same wherever the taxon is shuffled.)
+#   3. report_importance_stand_in() warns and records them from those rows;
+#   4. the workers print no mlr3 log lines when this R process prints none
+#      (mlr3's log is switched off above): the function takes this session's
+#      threshold into them.
+suppressMessages(library(iml))
+perm_data <- as.data.table(iris)
+setnames(perm_data, "Species", "target")
+perm_task <- as_task_classif(perm_data, target = "target", id = "iris_perm")
+perm_model <- set_stand_in(debug_pipeline(error_predict = 0.3), TRUE)
+perm_model$train(perm_task)
+perm_template <- as.data.frame(perm_task$data()[1, , drop = FALSE])
+perm_template$target <- factor(perm_template$target, levels = perm_task$class_names)
+perm_predict <- build_predict_probabilities(perm_task$feature_names, perm_template, perm_task$class_names,
+                                            perm_task$col_roles, stand_in_log_messages)
+perm_x <- as.data.frame(perm_task$data(cols = perm_task$feature_names))
+perm_predictor <- Predictor$new(model = perm_model, data = perm_x, y = perm_task$truth(),
+                                predict.function = perm_predict, type = "prob")
+# One permutation importance, as step 19 runs it: the count of answers in the
+# rows sent back, and in the model's own log in this R process. With seed 4,
+# the first prediction, which FeatureImp makes in this R process before the
+# workers start, gets no answer from the stand-in, so the workers are the
+# first to read the stand-in messages: they have them only because
+# build_predict_probabilities() takes them with force() (without it, they
+# would look for stand_in_log_messages, which a worker does not have).
+permutation_with_stand_in <- function() {
+  set.seed(4L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+  rows_before <- log_rows(perm_model)
+  run <- collect_stand_in_rows(FeatureImp$new(perm_predictor, loss = "ce", n.repetitions = 5,
+                                              compare = "difference"))
+  list(sent_back = stand_in_calls_in_log(run$log), own_log = stand_in_calls(perm_model, rows_before),
+       log = run$log)
+}
+future::plan(future::multisession, workers = 2)
+# What the workers print comes back to this R process (future passes it on);
+# keep it to check claim 4.
+worker_output <- capture.output(perm_in_workers <- permutation_with_stand_in())
+future::plan(future::sequential)
+# Run in this R process, FeatureImp has future attach every package loaded so
+# far (see the comment above future::plan() in step 19). One of them, ps
+# (tools to list processes), has a function ps() that would then hide
+# paradox's ps(), with which train_methods() builds the search spaces in the
+# sections below. So take the packages this run attaches off the search path
+# again.
+attached_before <- search()
+perm_in_session <- permutation_with_stand_in()
+for (attached in setdiff(search(), attached_before)) detach(attached, character.only = TRUE)
+stopifnot(perm_in_workers$sent_back > 0, perm_in_workers$own_log == 0)
+cat(sprintf("PASS: in two worker processes, %d answers of the stand-in come back; the model's own log saw %d of them\n",
+            perm_in_workers$sent_back, perm_in_workers$own_log))
+stopifnot(!any(grepl("[mlr3]", worker_output, fixed = TRUE)))
+cat("PASS: the workers print no mlr3 log lines, like this R process\n")
+stopifnot(perm_in_session$sent_back == perm_in_session$own_log,
+          perm_in_workers$sent_back == perm_in_session$sent_back)
+cat("PASS: the same count as in this R process alone, where the model's own log sees every prediction\n")
+perm_report <- catch_warnings(report_importance_stand_in(perm_in_workers$log, 0L, "debug", reports_dir,
+                                                         "permutation importance"))
+perm_row <- read_record(reports_dir)
+stopifnot(perm_report$value == perm_in_workers$sent_back, length(perm_report$warnings) == 1,
+          startsWith(perm_report$warnings, sprintf("debug, importance: the majority-class stand-in answered %d of the model's predictions for the permutation importance, because the prediction failed: ",
+                                                   perm_in_workers$sent_back)),
+          nrow(perm_row) == 1, perm_row$where == "importance",
+          perm_row$answered == sprintf("%d predictions (permutation importance)", perm_in_workers$sent_back))
+cat("PASS: report_importance_stand_in() warns and records the answers sent back\n")
 
 # The small helpers of the warnings: how a result is named (a fold's folder
 # puts the fold in front), counts with their noun, and the failure message,

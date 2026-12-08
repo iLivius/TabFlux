@@ -53,8 +53,9 @@ return samples without probabilities, and the stand-in then answers for it. If i
 answered any of the predictions SHAP made, the report warns, the answer is recorded in
 `metrics/stand_in_log.csv`, and none of the run's values are saved to the `.rds` file, so
 the next run computes them again. The same check runs for permutation importance, which
-saves nothing; there it sees only the predictions made in the main R process, not those
-of the worker processes it uses for every learner but `mlp` and `tabpfn`.
+saves nothing. It also sees the predictions made in the worker processes (see
+[below](#permutation-importance)): each answer of the stand-in there is sent back to
+the main R process.
 
 ### The per-class figure
 
@@ -88,7 +89,8 @@ figure on seven food categories.
 ### Cost, and how to bound it
 
 Shapley values are computed by permuting features many times per sample, so the cost
-grows with samples × taxa × permutations. These settings bound it:
+grows with samples × taxa × permutations. SHAP runs in the main R process, one explained
+sample after another. These settings bound it:
 
 - `importance.shap_sample_size` (default 100): how many permutation draws back each
   Shapley value — more draws, less noise, proportionally more time.
@@ -107,10 +109,20 @@ grows with samples × taxa × permutations. These settings bound it:
 
 ## Permutation importance
 
-`perm` shuffles one feature at a time and records how much a metric drops. It is cheaper
-and works for any model, but it is unsigned: it says a taxon matters, not for which
-class. The shuffles are seeded from the run seed, so a rerun gives the same scores.
-Output: `metrics/permutation_importance.csv`.
+`perm` shuffles one feature at a time and records how much a metric drops. For the R
+learners it is cheaper than SHAP (not for TabPFN, where each of the 100 shuffles per
+taxon is a call of about 10 s), but it is unsigned: it says a taxon matters, not for
+which class. The shuffles are seeded from the run seed, so a rerun gives the same
+scores. The work is spread over `execution.num_threads` worker R processes, except for
+`mlp`, whose network (held by torch, outside R) cannot be copied into another R
+process, and `tabpfn`, which already uses the GPU or several cores. For these two,
+permutation importance currently stops the run in step 19 ("[conflicted] set_names
+found in 2 packages"); the best model is known only at run time, so use `shap` when
+`mlp` or `tabpfn` is among the learners. Each taxon draws its shuffles
+from its own random stream, so the scores do not depend on the number of workers. With
+`preprocessing.learner_fallback: true`, the answers the stand-in gives in the workers
+are counted too (see [above](#same-values-on-every-run)). Output:
+`metrics/permutation_importance.csv`.
 
 ## Reading the result
 

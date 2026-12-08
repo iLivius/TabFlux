@@ -974,9 +974,13 @@ saved_learner_is_current <- function(learner_file, method) {
 # (stand_in_log_messages below). A fit starts a new log, and each prediction
 # adds to it. The final models of step 14 are the same R objects in steps 15,
 # 18 and 19, so their logs keep growing: each check reads only the rows
-# written since a row count taken just before (log_rows()). The message texts
-# are mlr3's (version 1.8, the one in the container image) and could change in
-# another version; tests/test_training_helpers.R checks them.
+# written since a row count taken just before (log_rows()). Permutation
+# importance (step 19) predicts mostly in worker processes, with copies of the
+# model whose logs stay there; its prediction function sends the rows of each
+# answer back (build_predict_probabilities(), R/tabflux_prediction_helpers.R).
+# The message texts are mlr3's (version 1.8, the one in the container image)
+# and could change in another version; tests/test_training_helpers.R checks
+# them.
 
 # The two log messages that mark an answer of the stand-in:
 #   all     - it answered for every sample of a prediction, because the fit
@@ -1126,15 +1130,22 @@ stand_in_answer <- function(learner, since = 0L) {
 # row `since`? Each answered prediction adds one row (stand_in_log_messages).
 # Used for the feature importance (step 19), which makes many predictions with
 # one model.
-# Input: a learner; since - log_rows(), taken before the predictions.
+# Input: log   - a learner's log, or the rows sent back from the worker
+#                processes of permutation importance (collect_stand_in_rows(),
+#                R/tabflux_prediction_helpers.R); NULL for none;
+#        since - log_rows(), taken before the predictions; 0 = the whole log.
 # Output: a count, 0 when the stand-in did not answer.
-stand_in_calls <- function(learner, since = 0L) {
-  log <- learner$state$log
+stand_in_calls_in_log <- function(log, since = 0L) {
   if (is.null(log) || nrow(log) <= since) return(0L)
   new_rows <- log[seq.int(since + 1L, nrow(log)), ]
   new_messages <- log_messages(new_rows$condition)
   sum(startsWith(new_messages, stand_in_log_messages[["all"]]) |
         startsWith(new_messages, stand_in_log_messages[["missing"]]))
+}
+
+# The same, for a learner: the rows of its log after row `since`.
+stand_in_calls <- function(learner, since = 0L) {
+  stand_in_calls_in_log(learner$state$log, since)
 }
 
 # Did the learner's last fit fail, so that the stand-in answers every
@@ -1379,17 +1390,24 @@ report_importance_skip <- function(learner, method, dir) {
 # After the feature importance's predictions (step 19): did the stand-in
 # answer some of them? If so, warn and record it ("importance"); if not,
 # clear an older record.
-# Input:  learner - the model explained; since - log_rows(learner), taken
-#         before the first of those predictions; method - its name;
-#         dir     - the run folder;
-#         what    - "permutation importance" or "SHAP", for the warning.
+# Input:  log    - the log rows to check, shaped like a learner's log: for
+#                  SHAP, which predicts in this R process, the model's own log
+#                  (learner$state$log); for permutation importance, which
+#                  predicts mostly in worker processes, the rows sent back
+#                  from wherever a prediction ran (collect_stand_in_rows(),
+#                  R/tabflux_prediction_helpers.R);
+#         since  - how many rows of `log` came before these predictions:
+#                  log_rows(learner), taken before the first of them (SHAP),
+#                  or 0 (rows sent back are all new);
+#         method - the model's name; dir - the run folder;
+#         what   - "permutation importance" or "SHAP", for the warning.
 # Output: the number of predictions the stand-in answered (0 = none).
-report_importance_stand_in <- function(learner, since, method, dir, what) {
-  n_answered <- stand_in_calls(learner, since)
+report_importance_stand_in <- function(log, since, method, dir, what) {
+  n_answered <- stand_in_calls_in_log(log, since)
   if (n_answered == 0) {
     record_stand_in(dir, method, "importance", answered = NULL)
   } else {
-    answer <- stand_in_answer(learner, since)
+    answer <- stand_in_answer_in_log(log, since)
     report_warning(sprintf("%s, importance: the majority-class stand-in answered %d of the model's predictions for the %s, because %s. The importance values are partly the stand-in's. %s",
                            method, n_answered, what, answer$cause, stand_in_warning_end), call. = FALSE)
     record_stand_in(dir, method, "importance", sprintf("%d predictions (%s)", n_answered, what), answer$cause)

@@ -13,7 +13,17 @@
 # the stand-in of this run before its refit, and ends with the table of every
 # stand-in answer in the run. Also changed: the probabilities handed to iml
 # are matched to the samples by mlr3's row id rather than by position,
-# because the stand-in's answers come back last.
+# because the stand-in's answers come back last. And the function that hands
+# iml the model's probabilities is now made by build_predict_probabilities()
+# (R/tabflux_prediction_helpers.R), so that it also works in the worker
+# processes (background R processes that share iml's work), where
+# permutation importance stopped with "object 'feature_cols' not found", and
+# reports the stand-in's answers given there, which the model's log in this
+# R session does not hold. The worker processes are now started for
+# permutation importance only (SHAP never used them), and with one thread
+# there is one of them; before, future then did their work in this R
+# session, where permutation importance fails (see the comment above
+# future::plan() below).
 #
 # What it is for
 #   Finds the taxa the best model relies on to tell the classes apart (on its
@@ -67,16 +77,20 @@
 #   of 3: a copy that fits does not make up for a step 14 model that did not.
 #   4. Wraps the model for iml (an R package that explains a model by querying
 #      it): a function that turns iml's table into an mlr3 task and returns class
-#      probabilities, behind cache_reference_predictions(), which answers iml's
+#      probabilities (made by build_predict_probabilities(), so that it carries
+#      what it needs into worker processes and reports the stand-in's answers
+#      from there), behind cache_reference_predictions(), which answers iml's
 #      repeated requests on the training table from one stored prediction.
 #   5. Sets how iml's permutation importance spreads its work (future package;
-#      SHAP does not use it): over num_threads background R processes, or
-#      "sequential" (one at a time in this R session) for mlp and TabPFN, which
-#      already use several cores or the GPU. Set back to sequential at the end.
+#      SHAP does not use it): over num_threads background R processes (one
+#      with one thread), except for mlp and TabPFN, which run "sequential"
+#      (one at a time in this R session): mlp's network, held by torch outside
+#      R, cannot be copied into another R process, and TabPFN already uses the
+#      GPU or several cores. Set back to sequential at the end.
 #   6. perm: iml FeatureImp shuffles each taxon 100 times; bar chart and CSV of the
 #      median rise in classification error, with 5th-95th percentile bars.
-#      Stand-in answers among its predictions made in this R session are
-#      warned about and recorded (not those made in the worker processes).
+#      Stand-in answers among its predictions, in this R session or in a
+#      worker process, are warned about and recorded.
 #   7. shap: reads the values back if <method>_shap_values.rds matches the model,
 #      samples and settings (saved_shap_matches()); else iml Shapley computes
 #      them sample by sample, prints the model-call count and saves them, unless
@@ -115,7 +129,8 @@
 #   - TabPFN + SHAP: set_learner_seed(seed + 200, "tabpfn", "refit") before the
 #     re-train; set.seed(seed) and sample() again above tabpfn_shap_max_rows rows.
 #   - perm: set.seed(seed + 400, kind named) right before FeatureImp; future then
-#     gives each taxon its own random stream for its shuffles.
+#     gives each taxon its own random stream for its shuffles, so the scores do
+#     not depend on the number of worker processes, or on whether there are any.
 #   - shap: per explained sample set.seed(seed + 400 + its task row id, kind
 #     named); iml Shapley then draws which samples to mix in and the taxon order.
 #     No model call (ranger draws one number per call) falls in between: the
@@ -293,45 +308,26 @@ if (target %in% colnames(meta_df)) {
   # iml (behind FeatureImp and Shapley below) treats the model as a black box it
   # queries through a Predictor object: data + labels + a function returning
   # class probabilities for any data frame. iml hands over plain data frames but
-  # our learner expects an mlr3 task, so predict.function below stamps iml's
-  # newdata onto task_template to restore column names, types and factor levels,
-  # wraps it in a task, re-applies the original column roles (e.g. "group"), and
-  # returns a plain probability data frame.
+  # our learner expects an mlr3 task, so the function stamps iml's newdata onto
+  # task_template to restore column names, types and factor levels, wraps it in
+  # a task, and returns a plain probability data frame.
+  # build_predict_probabilities() (R/tabflux_prediction_helpers.R) makes it
+  # and puts feature_cols, task_template, the classes and task_roles inside
+  # it: permutation importance calls it in worker processes, which have none
+  # of this step's objects. (The
+  # notebook wrote the function out here, and permutation importance stopped
+  # with "object 'feature_cols' not found" whenever it used worker processes.)
+  # It also gets the beginnings of the stand-in's log messages
+  # (stand_in_log_messages, R/tabflux_training_helpers.R), so that it can
+  # report the stand-in's answers from the workers (perm branch below).
   # The function is wrapped by cache_reference_predictions()
   # (R/tabflux_prediction_helpers.R): iml asks again, for every explained
   # sample, for the predictions on temp_tab and on the sample itself, which it
   # only uses for its printout; those come from one stored prediction of
   # temp_tab. The values iml computes are unchanged; for TabPFN this removes
   # two of the three ~10 s calls per sample.
-  predict_probabilities <- function(model, newdata) {
-      newdata <- as.data.frame(newdata)[, feature_cols, drop = FALSE]
-      # Copy the template row for every new sample so column types and factor
-      # levels stay exactly as in training
-      pred_data <- task_template[rep(1, nrow(newdata)), , drop = FALSE]
-      pred_data[, feature_cols] <- newdata
-      if ("target" %in% names(pred_data)) {
-        # Fill target with a dummy level; the actual value is not used during prediction
-        pred_data$target <- factor(rep(levels(temp_targ)[1], nrow(pred_data)), levels = levels(temp_targ))
-      }
-      pred_task <- mlr3::as_task_classif(pred_data, target = "target")
-      # Restore non-feature roles (group, stratum, etc.) so the learner doesn't complain
-      for (role_name in setdiff(names(task_roles), c("feature", "target"))) {
-        role_cols <- setdiff(intersect(task_roles[[role_name]], names(pred_data)), "target")
-        if (length(role_cols)) {
-          pred_task$set_col_roles(role_cols, role_name)
-        }
-      }
-      # iml expects one row of probabilities per row of newdata, in the same
-      # order. mlr3 numbers the rows of pred_task 1, 2, ... (its row ids) and
-      # usually returns them in that order, but not when the majority-class
-      # stand-in answered for the samples the learner returned without
-      # probabilities (preprocessing.learner_fallback): mlr3 then puts the
-      # stand-in's rows last. Matching by row id puts every row back in its
-      # place, so the importance pairs each sample with its own prediction.
-      prediction <- model$predict(pred_task)
-      sample_order <- match(pred_task$row_ids, prediction$row_ids)
-      as.data.frame(prediction$prob[sample_order, , drop = FALSE])
-  }
+  predict_probabilities <- build_predict_probabilities(feature_cols, task_template, levels(temp_targ), task_roles,
+                                                       stand_in_log_messages)
   predict_with_cache <- cache_reference_predictions(predict_probabilities, temp_tab)
   temp_pred = Predictor$new(
     model = imodel,
@@ -341,14 +337,38 @@ if (target %in% colnames(meta_df)) {
     type = "prob"
   )
 
-  # Parallelise the permutation/SHAP model queries over num_threads background
-  # R processes ("multisession"), but keep mlp and tabpfn sequential: they
-  # already run multi-threaded (or on the GPU) internally, and adding R
-  # workers on top would start more jobs than there are cores and slow
-  # everything down.
+  # Worker processes for permutation importance: iml's FeatureImp below spreads
+  # the shuffled copies of the table over num_threads background R processes
+  # ("multisession"; with one thread, one such process). iml's Shapley never
+  # uses them (SHAP runs here, one explained sample after another), so they
+  # are started for perm only. Not for mlp and tabpfn, which stay
+  # "sequential", in this R session:
+  #   - mlp: torch keeps the network outside R, and R reaches it through an
+  #     "external pointer" (an address valid only in the R process that made
+  #     it). The copy a worker gets is empty, and its predictions stop with
+  #     "external pointer is not valid";
+  #   - tabpfn: it already runs on the GPU (or on several cores), and R
+  #     workers on top would only compete for it.
+  # Run in this R session, though, FeatureImp has future attach here every
+  # package loaded so far, and conflicted (step 02) then stops the run on a
+  # function name that two of them share ("[conflicted] set_names found in 2
+  # packages"). So permutation importance fails for mlp and tabpfn at
+  # present. For the same reason one thread still means one worker process:
+  # asked for a single worker, future would do the work in this R session
+  # instead, unless the 1 is wrapped in I() ("take it as it is"). Larger
+  # numbers stay as they are: I() would also switch off the check (of the
+  # parallelly package) that refuses to start far more worker processes than
+  # the cores this R process may use.
+  # A worker predicts with its own copy of the model; the answers the
+  # majority-class stand-in gives there are reported back (perm branch
+  # below). The scores are the same with any number of worker processes (see
+  # the seed in the perm branch).
   future::plan(sequential)
-  if (!method %in% c("mlp", "tabpfn"))
-    future::plan(future::multisession, workers = num_threads)
+  if (explain_model && importance_method == "perm" && !method %in% c("mlp", "tabpfn")) {
+    perm_workers <- num_threads
+    if (num_threads == 1) perm_workers <- I(1)
+    future::plan(future::multisession, workers = perm_workers)
+  }
   
   if (!explain_model) {
     report_importance_skip(failed_model, method, save_dir)
@@ -364,24 +384,25 @@ if (target %in% colnames(meta_df)) {
     # below). Hard-coded, not in the config; lower it if this step is too slow.
     # The shuffles are random draws (one stream per feature, through future,
     # taken from the generator at this point): seeded here, the scores are the
-    # same on every render instead of depending on what ran before.
-    # rows_before marks where the model's log stands before the predictions,
-    # for the stand-in check after them. Counting rows draws no random number.
-    rows_before <- log_rows(imodel)
+    # same on every render instead of depending on what ran before, and the
+    # same with any number of worker processes.
+    # Did the majority-class stand-in (learner_fallback) answer some of these
+    # predictions? Most of them are made in the worker processes, by copies of
+    # the model whose logs stay there. The prediction function reports each
+    # answer from wherever it runs (build_predict_probabilities()), and
+    # collect_stand_in_rows() (both R/tabflux_prediction_helpers.R) gathers
+    # those reports while FeatureImp runs; it draws no random number. Then a
+    # warning and a record "importance" (report_importance_stand_in(),
+    # R/tabflux_training_helpers.R).
     set.seed(seed + 400L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
-    feat_imp = FeatureImp$new(
+    permutation_run <- collect_stand_in_rows(FeatureImp$new(
       temp_pred,
       loss = "ce",
       n.repetitions = 100,
       compare = "difference"
-    )
-    # Did the majority-class stand-in answer some of these predictions
-    # (learner_fallback)? Then a warning and a record "importance"
-    # (report_importance_stand_in(), R/tabflux_training_helpers.R). Only the
-    # predictions made in this R session are seen: under the multisession
-    # plan above, the shuffled tables are predicted by copies of the model in
-    # the worker processes, whose logs stay there.
-    report_importance_stand_in(imodel, rows_before, method, save_dir, "permutation importance")
+    ))
+    feat_imp <- permutation_run$value
+    report_importance_stand_in(permutation_run$log, 0L, method, save_dir, "permutation importance")
     
     # One row per feature; nothing limits how many features are ranked or
     # plotted. distinct() is only a safety net against duplicated feature
@@ -507,7 +528,7 @@ if (target %in% colnames(meta_df)) {
       # reading them back. Otherwise they are saved. (Before, the notebook
       # flagged samples that got 0 for every taxon, a guess that also caught
       # models that are simply certain about a sample.)
-      n_stand_in_predictions <- report_importance_stand_in(imodel, rows_before, method, save_dir, "SHAP")
+      n_stand_in_predictions <- report_importance_stand_in(imodel$state$log, rows_before, method, save_dir, "SHAP")
       if (n_stand_in_predictions == 0) {
         saveRDS(list(inputs = shap_inputs, reference_prob = reference_prob, shap_all = shap_all), shap_file)
       }

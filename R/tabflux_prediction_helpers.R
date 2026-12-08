@@ -16,10 +16,14 @@
 #
 # Also here: the fold spread behind the benchmark table, ROC and calibration
 # curve points, the two plots every prediction set gets (right/wrong per
-# class, train-vs-test dumbbell), and cache_reference_predictions(), which
-# spares the importance chunk the predictions iml repeats for every explained
-# sample, with shap_model_identity() and saved_shap_matches(), which decide
-# when SHAP values saved by an earlier render can be reused.
+# class, train-vs-test dumbbell), build_predict_probabilities(), which makes
+# the function through which iml asks the importance chunk's model for
+# probabilities, with collect_stand_in_rows(), which gathers the stand-in
+# answers that function reports from iml's worker processes, and
+# cache_reference_predictions(), which spares the importance chunk the
+# predictions iml repeats for every explained sample, with
+# shap_model_identity() and saved_shap_matches(), which decide when SHAP
+# values saved by an earlier render can be reused.
 #
 # Sourced by analysis/tabflux.qmd. Scoring goes through
 # R/tabflux_scoring_helpers.R (score_prediction_metrics, score_base_metrics,
@@ -499,6 +503,193 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
 }
 
 
+# ── The prediction function handed to iml (SHAP, permutation importance) ─────
+
+# Build the function through which iml asks the model for class probabilities.
+#
+# iml treats the model as a black box: it hands over a plain data frame of
+# samples x taxa and wants back a data frame of class probabilities, one row
+# per sample, in the same order. Our model is an mlr3 learner, which predicts
+# on an mlr3 task, so the function rebuilds a task around iml's data: it copies
+# the template row (a row of the training task) once per sample, so that
+# column names, types and factor levels are those of training, writes iml's
+# values into the taxon columns, puts a dummy class into the target column,
+# and makes the task. It would also copy the training task's other column
+# roles (e.g. "group"), but the template holds only the target and the taxa
+# (task_train$data() leaves the other columns out), so there are none to
+# copy; a prediction does not need them.
+#
+# Why a function that builds the function, instead of writing it out in step
+# 19: for permutation importance iml spreads its work over worker R processes
+# (through the future package, which runs R code in parallel). It sends them
+# the prediction function, the model and the data, but none of the other
+# objects of the step's workspace: the steps run in R's global environment,
+# and R sends a function written there without that environment's objects
+# (in a worker, the function looks for them in the worker's own global
+# environment, which is empty). When step 19 still wrote the function out
+# itself, the function looked up feature_cols, task_template, the classes
+# and the column roles there, so permutation importance stopped with
+# "object 'feature_cols' not found" whenever it used workers.
+# Made here, the function keeps those four objects with it: they are the
+# arguments of this call, and R sends a function to a worker together with
+# the variables of the call that made it. force() makes R take each
+# argument's value now; otherwise R would only note where to find it, and
+# look for it in the worker, in vain.
+# The probabilities are the same as from the former function in step 19.
+#
+# The function also reports the answers of the majority-class stand-in
+# (preprocessing.learner_fallback). When the stand-in answers a prediction,
+# mlr3 writes a row in the model's log (stand_in_log_messages,
+# R/tabflux_training_helpers.R). In a worker process that log belongs to the
+# worker's copy of the model and never comes back, so the stand-in check of
+# step 19 could not see those answers. Now, after each prediction, the
+# function looks at the rows the prediction added to the log; if the stand-in
+# answered, it sends those rows on as a signal (an R condition of class
+# "tabflux_stand_in_rows", raised with signalCondition()). future hands the
+# signals of its worker processes on to the main R process, and
+# collect_stand_in_rows() below receives them there, from the workers and
+# from the main process alike. A signal nobody waits for does nothing: SHAP,
+# which predicts in the main R process, reads the model's own log instead.
+#
+# Input:  feature_cols  - the taxon columns of the training task, in its order
+#                         (task_train$feature_names in step 19);
+#         task_template - a one-row data frame with the target and the taxon
+#                         columns of the training task (task_train$data()[1, ]),
+#                         the target as a factor with the training classes
+#                         (step 19 builds it);
+#         class_levels  - the classes of the target, in their order;
+#         task_roles    - the training task's column roles
+#                         (task_train$col_roles);
+#         stand_in_messages - the beginnings of the two log messages that
+#                         mark an answer of the stand-in
+#                         (stand_in_log_messages, R/tabflux_training_helpers.R);
+#                         an argument, because a worker process has none of
+#                         TabFlux's objects;
+#         log_threshold - which messages mlr3's logger prints; by default
+#                         the threshold of this R session, which step 03 set
+#                         from execution.log_threshold, taken when the
+#                         function is made, so that the worker processes print
+#                         what this session prints (see the function body).
+# Output: function(model, newdata) returning a data frame of class
+#         probabilities, one row per row of newdata, in the same order, and
+#         signalling the stand-in's answers (above). Step 19 wraps it in
+#         cache_reference_predictions() below and hands it to iml::Predictor.
+build_predict_probabilities <- function(feature_cols, task_template, class_levels, task_roles,
+                                        stand_in_messages,
+                                        log_threshold = lgr::get_logger("mlr3")$threshold) {
+  force(feature_cols)
+  force(task_template)
+  force(class_levels)
+  force(task_roles)
+  force(stand_in_messages)
+  force(log_threshold)
+
+  function(model, newdata) {
+    newdata <- as.data.frame(newdata)[, feature_cols, drop = FALSE]
+    # Copy the template row for every new sample so column types and factor
+    # levels stay exactly as in training
+    pred_data <- task_template[rep(1, nrow(newdata)), , drop = FALSE]
+    pred_data[, feature_cols] <- newdata
+    if ("target" %in% names(pred_data)) {
+      # Fill target with a dummy level; the actual value is not used during prediction
+      pred_data$target <- factor(rep(class_levels[1], nrow(pred_data)), levels = class_levels)
+    }
+    pred_task <- mlr3::as_task_classif(pred_data, target = "target")
+    # Restore non-feature roles (group, stratum, etc.) so the learner doesn't complain
+    for (role_name in setdiff(names(task_roles), c("feature", "target"))) {
+      role_cols <- setdiff(intersect(task_roles[[role_name]], names(pred_data)), "target")
+      if (length(role_cols)) {
+        pred_task$set_col_roles(role_cols, role_name)
+      }
+    }
+    # A worker process starts with lgr's default threshold ("info"), not with
+    # the one of this R session (execution.log_threshold): there, mlr3 would
+    # print an ERROR block of several lines for every prediction that fails
+    # and the stand-in answers, and future would pass them all on into the
+    # report.
+    # mlr3 hands the threshold to its own worker processes; iml does not, so
+    # the function does it. In this R session it changes nothing.
+    lgr::get_logger("mlr3")$set_threshold(log_threshold)
+    # Where the model's log stands before this prediction (0 rows before its
+    # first message), for the stand-in check after it.
+    log_rows_before <- if (is.null(model$state$log)) 0L else nrow(model$state$log)
+    prediction <- model$predict(pred_task)
+
+    # Did the stand-in answer this prediction? Then send the rows it added to
+    # the log (see above). The same reading of the log as stand_in_calls() in
+    # R/tabflux_training_helpers.R, written out here because a worker process
+    # has none of TabFlux's functions.
+    log_now <- model$state$log
+    if (!is.null(log_now) && nrow(log_now) > log_rows_before) {
+      new_rows <- log_now[seq.int(log_rows_before + 1L, nrow(log_now)), ]
+      new_messages <- vapply(new_rows$condition,
+                             function(condition) paste(conditionMessage(condition), collapse = "\n"),
+                             character(1))
+      stand_in_answered <- startsWith(new_messages, stand_in_messages[["all"]]) |
+        startsWith(new_messages, stand_in_messages[["missing"]])
+      if (any(stand_in_answered)) {
+        # withRestarts() offers a way to silence the signal where it is raised
+        # (a "muffle" restart, as R's warnings offer). future takes it: it keeps
+        # the signal and passes it on to the main R process when it collects
+        # the work. Without it, a signal raised while future runs in the main R
+        # process itself would reach collect_stand_in_rows() twice, once
+        # directly and once from future.
+        withRestarts(
+          signalCondition(structure(
+            class = c("tabflux_stand_in_rows", "condition"),
+            list(message = "the majority-class stand-in answered a prediction", call = NULL,
+                 rows = new_rows)
+          )),
+          muffleStandInRows = function() NULL
+        )
+      }
+    }
+
+    # iml expects one row of probabilities per row of newdata, in the same
+    # order. mlr3 numbers the rows of pred_task 1, 2, ... (its row ids) and
+    # usually returns them in that order, but not when the majority-class
+    # stand-in answered for the samples the learner returned without
+    # probabilities (preprocessing.learner_fallback): mlr3 then puts the
+    # stand-in's rows last. Matching by row id puts every row back in its
+    # place, so the importance pairs each sample with its own prediction.
+    sample_order <- match(pred_task$row_ids, prediction$row_ids)
+    as.data.frame(prediction$prob[sample_order, , drop = FALSE])
+  }
+}
+
+
+# Run iml's permutation importance (step 19: FeatureImp$new(...)) and gather,
+# while it runs, the stand-in answers that the prediction function of
+# build_predict_probabilities() above reports, from the worker processes and
+# from this R process.
+#
+# How: withCallingHandlers() runs `expr` with a listener for those signals
+# (conditions of class "tabflux_stand_in_rows"). The listener keeps the log
+# rows each signal carries and lets the prediction go on. R evaluates an
+# argument only when it is first used, so `expr` runs inside
+# withCallingHandlers(), with the listener on for every prediction it makes.
+# The rows are kept in an environment, which the listener can add to (a list
+# changed inside the listener would be a copy, lost when it returns).
+#
+# Input:  expr - the call to run, e.g. FeatureImp$new(predictor, ...).
+# Output: a list: value - what expr returned (the FeatureImp object); log -
+#         the gathered rows, one table shaped like a learner's log (columns
+#         stage, class, condition), with no rows when the stand-in did not
+#         answer. Step 19 hands log to report_importance_stand_in()
+#         (R/tabflux_training_helpers.R).
+collect_stand_in_rows <- function(expr) {
+  gathered <- new.env(parent = emptyenv())
+  gathered$rows <- list()
+  value <- withCallingHandlers(
+    expr,
+    tabflux_stand_in_rows = function(signal) {
+      gathered$rows[[length(gathered$rows) + 1L]] <- signal$rows
+    }
+  )
+  list(value = value, log = data.table::rbindlist(gathered$rows))
+}
+
+
 # ── Reusing predictions on the explained rows (SHAP, permutation importance) ──
 
 # Wrap the prediction function handed to iml so that the predictions on the
@@ -535,6 +726,10 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
 #         is the function that makes (once) and returns the stored table; read
 #         it through stored_reference_prediction() below.
 cache_reference_predictions <- function(predict_fun, reference) {
+  # Take the function now: until its first use R would keep only a note to
+  # look up predict_probabilities in step 19's workspace, which iml's worker
+  # processes do not have (see build_predict_probabilities() above).
+  force(predict_fun)
   reference <- as.data.frame(reference)
   feature_cols <- names(reference)
   reference_matrix <- unname(as.matrix(reference))

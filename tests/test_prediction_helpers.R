@@ -17,6 +17,7 @@ source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_wa
 source(file.path("R", "tabflux_scoring_helpers.R"))
 source(file.path("R", "tabflux_evaluation_helpers.R"))
 source(file.path("R", "tabflux_prediction_helpers.R"))
+source(file.path("R", "tabflux_training_helpers.R"))   # stand_in_log_messages, for build_predict_probabilities()
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
 
 # ── toy data: 4 sites, binary target with signal ─────────────────────────────
@@ -328,5 +329,73 @@ stopifnot(!"mlr3filters" %in% filtered_kknn$packages,
           "mlr3filters" %in% names(filtered_identity$packages),
           !"mlr3filters" %in% names(identity_before$packages))
 cat("PASS: the identity names the filter step's package, which mlr3 leaves out\n")
+
+# ── build_predict_probabilities(): the function iml calls, in any R process ──
+# Step 19 hands iml a function that turns iml's plain data frame into an mlr3
+# task and returns the model's class probabilities. iml's permutation
+# importance (FeatureImp) spreads its work over worker R processes (through
+# the future package, which runs R code in parallel) and sends them that
+# function, the model and the data, but none of the objects of the step's
+# workspace, so a function that reads objects from there stops ("object
+# 'feature_cols' not found"). The claims: (1) the built function gives the
+# model's own
+# probabilities, sample by sample; (2) it works in two worker processes, where
+# a function that reads its objects from this R session's workspace fails,
+# which shows that the check really runs in workers; (3) the importance it
+# gives there is the same as in this R session, number for number (each taxon
+# draws its shuffles from its own random stream, wherever it runs). On the toy
+# grouped task above, with a kknn model, as step 19 builds the inputs.
+pi_model <- lrn("classif.kknn", predict_type = "prob", k = 7)$train(task)
+pi_feature_cols <- task$feature_names
+pi_template <- as.data.frame(task$data()[1, , drop = FALSE])
+pi_template$target <- factor(pi_template$target, levels = task$class_names)
+pi_predict <- build_predict_probabilities(pi_feature_cols, pi_template, task$class_names, task$col_roles,
+                                         stand_in_log_messages)
+pi_x <- as.data.frame(task$data(cols = pi_feature_cols))
+expected_prob <- as.data.frame(pi_model$predict(task)$prob)
+built_prob <- pi_predict(pi_model, pi_x)
+stopifnot(identical(names(built_prob), names(expected_prob)),
+          isTRUE(all.equal(unname(as.matrix(built_prob)), unname(as.matrix(expected_prob)))))
+cat("PASS: build_predict_probabilities() gives the model's own probabilities, sample by sample\n")
+# With the stand-in answering for the samples a learner returned without
+# probabilities (preprocessing.learner_fallback), mlr3 puts the stand-in's
+# rows last; the built function must still give each sample its own row.
+# classif.debug leaves half the samples without probabilities, at random: the
+# same seed before both predictions gives both the same draws. The reference
+# is the same learner without the stand-in, which keeps the samples in order.
+debug_with_stand_in <- lrn("classif.debug", predict_type = "prob", predict_missing = 0.5)
+debug_with_stand_in$encapsulate("evaluate", fallback = lrn("classif.featureless", predict_type = "prob"))
+debug_with_stand_in$train(task)
+debug_reference <- lrn("classif.debug", predict_type = "prob", predict_missing = 0.5)$train(task)
+set.seed(8); reference_prob <- debug_reference$predict(task)$prob
+set.seed(8); built_debug_prob <- as.matrix(pi_predict(debug_with_stand_in, pi_x))
+answered <- !is.na(reference_prob[, "case"])
+stopifnot(any(!answered),
+          isTRUE(all.equal(unname(built_debug_prob[answered, ]), unname(reference_prob[answered, ]))),
+          all(abs(built_debug_prob[!answered, "case"] - mean(task$truth() == "case")) < 1e-12))
+cat("PASS: when the stand-in answers for samples without probabilities, each sample still gets its own row\n")
+permutation_scores <- function(predict_fun) {
+  predictor <- Predictor$new(model = pi_model, data = pi_x, y = task$truth(),
+                             predict.function = predict_fun, type = "prob")
+  set.seed(42L + 400L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+  tryCatch(FeatureImp$new(predictor, loss = "ce", n.repetitions = 5, compare = "difference")$results,
+           error = function(e) e)
+}
+# Written out here the way the notebook wrote its function in the importance
+# chunk, shortened: it reads pi_feature_cols from this R session's workspace.
+workspace_predict <- function(model, newdata) {
+  newdata <- as.data.frame(newdata)[, pi_feature_cols, drop = FALSE]
+  as.data.frame(model$predict_newdata(newdata)$prob)
+}
+future::plan(future::multisession, workers = 2)
+from_workspace <- suppressWarnings(permutation_scores(workspace_predict))   # muffles future.apply's "Caught simpleError" warning
+in_workers <- permutation_scores(pi_predict)
+future::plan(future::sequential)
+in_session <- permutation_scores(pi_predict)
+stopifnot(inherits(from_workspace, "error"),
+          grepl("pi_feature_cols", conditionMessage(from_workspace), fixed = TRUE))   # the object's name only: R translates the rest of the message
+cat("PASS: in two worker processes, a prediction function that reads this R session's workspace fails\n")
+stopifnot(is.data.frame(in_workers), identical(in_workers, in_session))
+cat("PASS: the built function works there, and the permutation importance is the same as in this R session\n")
 
 cat("\nAll prediction-helper tests passed.\n")

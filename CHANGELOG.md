@@ -9,9 +9,9 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from seven messages that spoke of the notebook, its chunks or
   rendering, three comments in step 13, and the lines of steps 02, 03, 13 to 15 and 17
-  to 19 changed by six fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
+  to 19 changed by seven fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
   *Fixed: a method whose final model cannot be loaded or refit stops the run*,
-  *Every answer of the majority-class stand-in is recorded* and the three fixes after
+  *Every answer of the majority-class stand-in is recorded* and the four fixes after
   it, below); each file starts with a header saying what the step takes in, does and
   produces, and which steps must run before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
@@ -133,8 +133,7 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   the outer folds, the test sets or in the feature importance, and samples a learner
   returned without probabilities went unreported, and TabPFN's stand-in sat inside its
   pipeline, where no check saw it. Now every learner, TabPFN included, has the stand-in
-  behind its whole pipeline, and every answer is reported where it happens (for
-  permutation importance, only the predictions made in the main R process): a warning
+  behind its whole pipeline, and every answer is reported where it happens: a warning
   that names the learner, the result and the cause; a row in the new
   `metrics/stand_in_log.csv`; and the new columns `stand_in` of
   `metrics/fold_metrics.csv` (per outer fold: `none`, `all samples`,
@@ -202,6 +201,24 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   02 now puts mlr3fairness on mlr3's list when `dataset.pta` is set. TabPFN, which
   always tunes in one process, and runs with `num_jobs: 1` were not affected; no config
   shipped with TabFlux sets `dataset.pta`.
+- **Fixed: permutation importance stopped with "object 'feature_cols' not found".** Step
+  19 has iml spread permutation importance over worker R processes
+  (`execution.num_threads` of them; `auto` = all cores) for every learner but `mlp` and
+  `tabpfn`; iml sends them the function that asks the model for probabilities, but none
+  of the objects that function read from step 19's workspace. So
+  `importance.method: perm` stopped the run in step 19 whenever it used worker
+  processes. The function is now made by a helper and carries those objects with it;
+  the scores do not depend on the number of worker processes. With
+  `execution.num_threads: 1` the future package did that work in the run's own R
+  process, where it stopped with "[conflicted] set_names found in 2 packages"; one
+  worker process now does it. `mlp` and `tabpfn` still run it in the run's own R
+  process, where it still stops with that error; use `importance.method: shap` when
+  either can be the best model. With
+  `preprocessing.learner_fallback: true`, the function also reports the answers the
+  majority-class stand-in gives in the worker processes, so that they are warned about
+  and recorded like every other answer. Step 19 no longer starts worker processes for
+  SHAP, which never used them. Runs with the configs shipped with TabFlux, which all use
+  SHAP, were not affected.
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the

@@ -209,8 +209,8 @@ with `learner_fallback: false`. TabPFN is the exception: it runs in an R process
 own, and a crash there reaches the run as an ordinary error (`TabPFN failed (train)` or
 `TabPFN failed (predict)`), which the stand-in answers.
 
-Every answer is reported where it happens (for permutation importance, only the
-predictions made in the main R process; see [Explaining a model](importance.md)):
+Every answer is reported where it happens, also in the worker processes of permutation
+importance (see [Explaining a model](importance.md)):
 
 - a warning in the report, naming the learner and the result, for example
   `tabpfn, outer fold 2, test part: the majority-class stand-in answered for all 12
