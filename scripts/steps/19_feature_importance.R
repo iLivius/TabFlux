@@ -11,7 +11,9 @@
 # about and records stand-in answers among the importance's predictions (SHAP
 # values with any are not saved), gives a model read back from its .rds file
 # the stand-in of this run before its refit, and ends with the table of every
-# stand-in answer in the run.
+# stand-in answer in the run. Also changed: the probabilities handed to iml
+# are matched to the samples by mlr3's row id rather than by position,
+# because the stand-in's answers come back last.
 #
 # What it is for
 #   Finds the taxa the best model relies on to tell the classes apart (on its
@@ -191,7 +193,7 @@ if (target %in% colnames(meta_df)) {
     if ("unmarshal" %in% names(imodel)) {
       try(imodel$unmarshal(), silent = TRUE)
     }
-    set_stand_in(imodel, method, learner_fallback)   # this run's stand-in, as in the Benchmark chunk
+    set_stand_in(imodel, learner_fallback)   # this run's stand-in, as in the Benchmark chunk
     set_learner_seed(seed + 200L, method, "refit")   # same model as the Benchmark chunk's refit
     imodel$train(task_train)
   }
@@ -319,7 +321,16 @@ if (target %in% colnames(meta_df)) {
           pred_task$set_col_roles(role_cols, role_name)
         }
       }
-      as.data.frame(model$predict(pred_task)$prob)
+      # iml expects one row of probabilities per row of newdata, in the same
+      # order. mlr3 numbers the rows of pred_task 1, 2, ... (its row ids) and
+      # usually returns them in that order, but not when the majority-class
+      # stand-in answered for the samples the learner returned without
+      # probabilities (preprocessing.learner_fallback): mlr3 then puts the
+      # stand-in's rows last. Matching by row id puts every row back in its
+      # place, so the importance pairs each sample with its own prediction.
+      prediction <- model$predict(pred_task)
+      sample_order <- match(pred_task$row_ids, prediction$row_ids)
+      as.data.frame(prediction$prob[sample_order, , drop = FALSE])
   }
   predict_with_cache <- cache_reference_predictions(predict_probabilities, temp_tab)
   temp_pred = Predictor$new(

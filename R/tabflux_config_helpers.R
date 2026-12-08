@@ -166,8 +166,10 @@ tabflux_default_config <- function() {
     #                           TabPFN included: it answers for a fit or
     #                           prediction that fails, and every answer is
     #                           warned about and recorded
-    #                           (metrics/stand_in_log.csv). FALSE: the first
-    #                           failure stops the run
+    #                           (metrics/stand_in_log.csv); a crash in a
+    #                           learner's compiled code still ends the run
+    #                           (TabPFN excepted). FALSE: the first failure
+    #                           stops the run
     preprocessing = list(
       min_samples_per_class = 5L,
       samples_to_keep = 1,

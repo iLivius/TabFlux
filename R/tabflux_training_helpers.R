@@ -705,7 +705,7 @@ configure_final_learner <- function(final_learner,
     set_threads(final_learner, n = ceiling(num_threads / num_jobs))
   }
 
-  set_stand_in(final_learner, method, learner_fallback)
+  set_stand_in(final_learner, learner_fallback)
 
   final_learner
 }
@@ -969,26 +969,45 @@ stand_in_learner <- function() {
 #                            preprocessing steps and the learner, from
 #                            build_training_graph() and as_learner()), new or
 #                            read back from a saved .rds file;
-#         method           - its short name ("glmnet", "tabpfn", ...);
 #         learner_fallback - the config setting, TRUE or FALSE.
 #   TRUE  - mlr3 runs every fit and prediction of the pipeline inside a safety
 #           net (its "encapsulation") that catches an error, logs it and lets
-#           the stand-in answer. For the other learners the net is a separate
-#           R process ("callr"), so that even a crash in a learner's compiled
-#           code cannot end the run. TabPFN already runs in a separate process
-#           of its own (prepare_method_learner()), so its pipeline stays in
-#           this R session ("evaluate"): there the net catches the plain R
-#           error that prepare_method_learner() raises for any TabPFN failure.
+#           the stand-in answer. The net is "evaluate": the pipeline runs in
+#           this R session, or in the parallel worker that runs it, and the
+#           net catches any R error raised there, also the one that
+#           prepare_method_learner() raises for any TabPFN failure (TabPFN
+#           itself runs in a separate R process of its own).
+#           Why not "callr", a new R process for every fit and prediction, as
+#           TabFlux 1.6.0 and earlier used for every learner but TabPFN:
+#           mlr3fselect (step 02) adds a column role, "always_included", to
+#           every task, and for a prediction mlr3 loads in the new process only
+#           the packages the pipeline names, not mlr3fselect. (For a fit it
+#           also loads the mlr3 extensions listed in
+#           mlr_reflections$loaded_packages, mlr3fselect among them, so the
+#           fits worked.) The robustify and colapply steps that start nearly
+#           every pipeline of step 10 failed on the unknown role at every
+#           prediction, and the stand-in answered all of them.
+#           mlr3fairness, which step 02 attaches only with dataset.pta, adds
+#           the role "pta" and is not in loaded_packages: with dataset.pta
+#           set, the same steps failed on "pta" in the new process at every
+#           fit too. In this R session, where mlr3fairness is attached, they
+#           now work. A parallel worker loads the packages of loaded_packages,
+#           so it knows "always_included" but not "pta": with dataset.pta set,
+#           the same steps fail on "pta" in a worker, with or without
+#           learner_fallback. "evaluate" does not change that (see the comment
+#           on mlr3fairness in step 02).
+#           What "evaluate" cannot do: catch a crash in a learner's compiled
+#           code (C, C++, Fortran), which raises no R error. Such a crash ends
+#           the run, as it does with learner_fallback off.
 #   FALSE - no net and no stand-in: an error stops the run.
 # A saved model keeps the net it was saved with. Every step that reads a model
 # back from a file calls this function before fitting it again, so that the
 # setting of the current run decides, not that of the run that saved it.
 # Output: the same learner, changed in place (R6, see the top of this file),
 #         returned invisibly. Fit it (again) before it predicts.
-set_stand_in <- function(learner, method, learner_fallback) {
+set_stand_in <- function(learner, learner_fallback) {
   if (isTRUE(learner_fallback)) {
-    net <- if (method == "tabpfn") "evaluate" else "callr"
-    learner$encapsulate(net, fallback = stand_in_learner())
+    learner$encapsulate("evaluate", fallback = stand_in_learner())
   } else {
     learner$encapsulate("none")
   }

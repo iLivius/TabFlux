@@ -79,7 +79,7 @@ environment first.
 | `filtering` | the cheap filter inside the learner graph; ignored while `selecting` is on |
 | `selecting` | wrapper feature selection: information-gain filter, then recursive elimination with the one-standard-error rule |
 | `fast_tuning` | the cheaper tuners; forced off below 500 samples or 25 features |
-| `learner_fallback` | `false` (default): the first fit or prediction that fails stops the run. `true`: a majority-class stand-in that ignores the taxa answers for it, for every learner, TabPFN included, and the run carries on; every answer gets a warning and a row in `metrics/stand_in_log.csv`. See [When a fit or a prediction fails](../workflow/learners.md#when-a-fit-or-a-prediction-fails) |
+| `learner_fallback` | `false` (default): the first fit or prediction that fails stops the run. `true`: a majority-class stand-in that ignores the taxa answers for it, for every learner, TabPFN included, and the run carries on; every answer gets a warning and a row in `metrics/stand_in_log.csv`. A crash in a learner's compiled code still ends the run, except in TabPFN, which runs in an R process of its own. See [When a fit or a prediction fails](../workflow/learners.md#when-a-fit-or-a-prediction-fails) |
 | `normalization`, `pseudocount` | `tss_log` (default), `tss`, `tss_clr`, `none`; the constant added before the log |
 | `relative_to` | what relative abundances divide by: `level` (default; the sample's reads at the modelled level) or `all_reads` (every read, also those not named at that rank); see *From table to features* |
 | `calibration` | `platt` (fitted on out-of-fold predictions, applied to the external set; binary only) or `none` |

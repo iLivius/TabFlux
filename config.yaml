@@ -170,7 +170,8 @@ preprocessing:
   fast_tuning: true
   # true = a fit or prediction that fails is answered by a majority-class
   # stand-in that ignores the taxa, for every learner, so the run carries on;
-  # each answer is warned about and listed in metrics/stand_in_log.csv.
+  # each answer is warned about and listed in metrics/stand_in_log.csv. A
+  # crash in a learner's compiled code still ends the run (TabPFN excepted).
   # false = the first failure stops the run.
   learner_fallback: false
   # Per-sample sequencing-depth normalization applied before the modeling task

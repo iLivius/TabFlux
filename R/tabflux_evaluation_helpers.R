@@ -333,7 +333,7 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
                        i, learner_file, conditionMessage(e), m), call. = FALSE)
         })
         learner$unmarshal()   # MLP models are saved packed; for the others this does nothing
-        set_stand_in(learner, m, train_args$learner_fallback)
+        set_stand_in(learner, train_args$learner_fallback)
         set_learner_seed(fold_seed, m, "refit")
         learner$train(fold_train)
         fold_learners[[m]] <- learner

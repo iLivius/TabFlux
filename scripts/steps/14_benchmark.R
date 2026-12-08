@@ -2,7 +2,7 @@
 # Step 14 of 19: Benchmark
 # =============================================================================
 # Report section "Benchmark". This code was the chunk "benchmarking" of the former
-# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from two
+# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from three
 # changes:
 #   - the loading of the final models (point 2 below): a model that cannot be
 #     read, set to one thread or refit now stops the run, and so does a method
@@ -14,6 +14,10 @@
 #     preprocessing summary is left out, fold_metrics gets the column stand_in,
 #     metrics/stand_in_log.csv is written, and a method the stand-in answered
 #     for in some outer folds gets a warning after the benchmark table.
+#   - the comment above get_final_preproc_summary(): it no longer gives a
+#     separate R process as a cause of missing step outputs, because with
+#     preprocessing.learner_fallback the final models are now fitted in this
+#     R session.
 #
 # What it is for
 #   Answers the main question of a run: how well does each method predict the
@@ -186,10 +190,14 @@ measure = c('accuracy' = "classif.acc")
 #     output: return the taxa the learner saw and the class counts after
 #     oversampling; the filters are not reported.
 #   - no such pipeop, or no Task output (filtering is FALSE, so there is no
-#     scale step either, or the learner ran in a separate R process with the
-#     fallback model): warn, print a per-filter table (taxa considered / kept)
-#     and return it with NA for the rest. That table is empty whenever the
-#     graph is robustify-only, i.e. with filtering "minimal" or selecting TRUE.
+#     scale step either): warn, print a per-filter table (taxa considered /
+#     kept) and return it with NA for the rest. That table is empty whenever
+#     the graph is robustify-only, i.e. with filtering "minimal" or selecting
+#     TRUE. (A model whose fit failed is not passed in, see below. In 1.6.0
+#     and earlier, with preprocessing.learner_fallback on, every learner but
+#     TabPFN was fitted in a separate R process, which kept no step outputs
+#     here: the warning's question about "fallback encapsulation" dates from
+#     then.)
 # Reads the pipeop outputs kept by keep_results = TRUE in
 # configure_final_learner(); learner$train() below refreshes them.
 get_final_preproc_summary <- function(graph_learner, after = smote) {
@@ -330,7 +338,7 @@ for (method in names(methods)) {
   # The majority-class stand-in of this run (preprocessing.learner_fallback),
   # or none: a model read from its .rds file keeps the one of the run that
   # saved it (set_stand_in(), R/tabflux_training_helpers.R).
-  set_stand_in(learner, method, learner_fallback)
+  set_stand_in(learner, learner_fallback)
 
   cat("  --> Training learner:", method, "\n")
   # The learner's refit seed of the final-model step (seed + 200), the one

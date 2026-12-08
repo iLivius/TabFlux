@@ -9,11 +9,11 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from seven messages that spoke of the notebook, its chunks or
   rendering, three comments in step 13, and the lines of steps 03, 13 to 15 and 17 to 19
-  changed by three fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
-  *Fixed: a method whose final model cannot be loaded or refit stops the run* and
-  *Every answer of the majority-class stand-in is recorded*, below); each file starts
-  with a header saying what the step takes in, does and produces, and which steps must
-  run before it. For each
+  changed by five fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
+  *Fixed: a method whose final model cannot be loaded or refit stops the run*,
+  *Every answer of the majority-class stand-in is recorded* and the two fixes after it,
+  below); each file starts with a header saying what the step takes in, does and
+  produces, and which steps must run before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
   which runs the 19 steps one after another in one R process, so each step finds what
   the earlier ones made. The step runner saves what each step printed and drew in the
@@ -152,6 +152,40 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   say so. With `learner_fallback: false` (the default) a failure still stops the run;
   the new file and columns are written anyway. See *When a fit or a prediction fails* in
   the documentation.
+- **Fixed: with `preprocessing.learner_fallback: true`, the stand-in answered every
+  prediction of every learner but TabPFN, in nearly every configuration.** In 1.6.0 and
+  earlier, with the setting on, these learners ran each fit and prediction in a new R
+  process. mlr3fselect, which the run loads, adds a column role to every task, and for a
+  prediction mlr3 loads in that process only the packages the learner names, not
+  mlr3fselect (for a fit it loads mlr3fselect too, so the fits worked, except with
+  `dataset.pta` set: mlr3fairness, which adds a column role of its own, is not loaded
+  there for a fit either). The preprocessing steps that start nearly every pipeline (any
+  `filtering` but `false`, or `selecting` on, which forces `minimal`) then failed on the
+  unknown role at every prediction. The majority-class stand-in therefore answered every
+  prediction of these pipelines, in tuning, on the outer folds, on the test sets and in
+  the feature importance: their scores and importance were the stand-in's. In 1.6.0 only
+  the tuning warning showed it. With `filtering: false` and `selecting` off the pipeline
+  has neither step, and the predictions were the learners' own, except with class
+  balancing on a grouped task, where the step that drops the grouping column inside the
+  graph failed the same way. The fits and predictions now run where the rest of the run
+  does, in its R process or, during parallel tuning, in its worker processes, as
+  TabPFN's pipeline already did; no R process is started for each. A crash in a
+  learner's compiled code now ends the run, as with `learner_fallback: false`, instead
+  of being answered by the stand-in. Runs with `learner_fallback: false`, the default
+  and the setting of every config shipped with TabFlux, were not affected.
+- **Fixed: external predictions and feature importance could give a sample another
+  sample's prediction.** When a stand-in answered for the samples a learner returned
+  without probabilities (with `learner_fallback: true`; in 1.6.0 also TabPFN's own
+  stand-in, whatever the setting), mlr3 returns their rows last. Steps 18 (External Test
+  Set) and 19 (Feature Importance) took the rows by position, so in
+  `external_predictions.csv`, in the tables and figure made from it
+  (`per_class_recall_external.csv`, `external_calibration.csv`, P(positive class) per
+  sample) and in the permutation importance and SHAP values, every sample from the first
+  one without probabilities onward could carry another sample's prediction, also samples
+  the learner had answered itself. The rows are now matched to the samples by mlr3's row
+  id. The other scores, `external_test_metrics.csv`, `external_test_metrics_ci.csv` and
+  `external_test_metrics_by_group.csv` among them, were not affected: they are computed
+  from mlr3's predictions, where each row keeps its id.
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the

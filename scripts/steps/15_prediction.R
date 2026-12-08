@@ -125,7 +125,7 @@ for (method in names(methods)) {
     }
     best_model <- readRDS(path)
     if ("unmarshal" %in% names(best_model)) try(best_model$unmarshal(), silent = TRUE)
-    set_stand_in(best_model, method, learner_fallback)   # this run's stand-in, as in the Benchmark chunk
+    set_stand_in(best_model, learner_fallback)   # this run's stand-in, as in the Benchmark chunk
     set_learner_seed(seed + 200L, method, "refit")   # same model as the Benchmark chunk's refit
     best_model$train(task_train)
   }

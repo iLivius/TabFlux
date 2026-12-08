@@ -345,8 +345,8 @@ rs_si <- mlr3::rsmp("cv", folds = 2); rs_si$instantiate(task_si)
 stand_in_dir <- file.path(tempdir(), "stand_in_folds")
 unlink(stand_in_dir, recursive = TRUE)
 stand_in_learners <- list(
-  glmnet = set_stand_in(as_learner(po("nop") %>>% lrn("classif.debug", predict_type = "prob")), "glmnet", TRUE),
-  kknn = set_stand_in(as_learner(po("nop") %>>% lrn("classif.debug", predict_type = "prob", error_train = 1)), "kknn", TRUE)
+  glmnet = set_stand_in(as_learner(po("nop") %>>% lrn("classif.debug", predict_type = "prob")), TRUE),
+  kknn = set_stand_in(as_learner(po("nop") %>>% lrn("classif.debug", predict_type = "prob", error_train = 1)), TRUE)
 )
 run_with_stand_in <- function() {
   fold_warnings <- character()

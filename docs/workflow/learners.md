@@ -203,6 +203,12 @@ an unbalanced target. None of them are the learner's. The stand-in answers:
 - for the samples a learner returns without probabilities (for TabPFN, for every sample
   of that prediction).
 
+The stand-in cannot answer for a crash in a learner's compiled code (C, C++, Fortran)
+during a fit or a prediction, which raises no R error: such a crash ends the run, as
+with `learner_fallback: false`. TabPFN is the exception: it runs in an R process of its
+own, and a crash there reaches the run as an ordinary error (`TabPFN failed (train)` or
+`TabPFN failed (predict)`), which the stand-in answers.
+
 Every answer is reported where it happens (for permutation importance, only the
 predictions made in the main R process; see [Explaining a model](importance.md)):
 

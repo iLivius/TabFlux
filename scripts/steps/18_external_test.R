@@ -6,7 +6,9 @@
 # from the records of the majority-class stand-in (preprocessing.learner_fallback,
 # see "The majority-class stand-in" in R/tabflux_training_helpers.R): each
 # model's predictions are checked for answers of the stand-in, which are warned
-# about and recorded.
+# about and recorded; and each sample's prediction is matched to the sample by
+# mlr3's row id rather than by position (point 5), because the stand-in's
+# answers come back last.
 #
 # What it is for
 #   An optional check on an independent dataset that played no part in training
@@ -69,9 +71,10 @@
 #   4. Reads labels (target column) and groups (test_group) from the metadata,
 #      both optional. Scoreable = predicted and labelled with a training class.
 #   5. For each model: class probabilities on task_train's taxa for every
-#      predicted sample; with evaluation.prior_correction on (the default) the
-#      label is the class with the highest probability divided by its share of
-#      the training samples. With 2+ scoreable samples also metrics, a bootstrap
+#      predicted sample, each matched to its sample by row id; with
+#      evaluation.prior_correction on (the default) the label is the class
+#      with the highest probability divided by its share of the training
+#      samples. With 2+ scoreable samples also metrics, a bootstrap
 #      95 % interval per metric (the metrics recomputed on 1000 random
 #      resamples of the scored samples), and metrics per test_group group (2+
 #      samples). The model's log is then checked for answers of the
@@ -352,7 +355,15 @@ for (method in names(learners_best)) {
   # no target column) are interpreted exactly like training rows.
   pred_all <- model$predict_newdata(newdata, task = task_train)
   if (eval_prior_correction) pred_all <- apply_prior_correction(pred_all, task_train$truth())
-  prob_df <- as.data.frame(pred_all$prob)
+  # Put the predictions in the order of the samples in newdata, the order of
+  # the column Sample below. mlr3 numbers the rows of newdata 1, 2, ... (its
+  # row ids) and usually returns them in that order, but not when the
+  # majority-class stand-in answered for the samples a learner returned
+  # without probabilities (preprocessing.learner_fallback): mlr3 then puts the
+  # stand-in's rows last, and by position samples would get each other's
+  # predictions. Matching by row id puts every prediction next to its sample.
+  sample_order <- match(seq_len(nrow(newdata)), pred_all$row_ids)
+  prob_df <- as.data.frame(pred_all$prob[sample_order, , drop = FALSE])
   names(prob_df) <- paste0("prob_", names(prob_df))
 
   # check.names = FALSE keeps the "prob_<class>" column names exactly as
@@ -361,7 +372,7 @@ for (method in names(learners_best)) {
   external_predictions[[method]] <- data.frame(
     method = method,
     Sample = rownames(newdata),
-    response = as.character(pred_all$response),
+    response = as.character(pred_all$response)[sample_order],
     prob_df,
     stringsAsFactors = FALSE,
     check.names = FALSE
