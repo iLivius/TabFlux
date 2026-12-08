@@ -4,7 +4,10 @@
 # Report section "Methods and Libraries". This code was the chunk "sourcing pkgs"
 # of the former notebook analysis/tabflux.qmd; it is copied below unchanged,
 # apart from two messages, reworded so they no longer speak of the notebook or
-# of rendering.
+# of rendering, and an addition for dataset.pta: new last lines have mlr3's
+# parallel workers (the extra R processes that run tuning fits at the same
+# time) load mlr3fairness, and the comment where mlr3fairness joins the
+# packages says so.
 #
 # What it is for
 #   Gets the R session ready for modelling: reads the config, keeps the classifiers
@@ -45,6 +48,10 @@
 #      torch and sklearn import; prints the Python set-up and TabPFN's versions.
 #   6. Sources the nine other helper files in R/ (training, scoring, data,
 #      selection, evaluation, prediction, cFMD, figures, summary).
+#   7. With dataset.pta set, puts mlr3fairness on mlr3's list of packages for
+#      its parallel workers (add_mlr3_worker_package()), so that they know the
+#      column role "pta" that mlr3fairness adds (mlr3 sorts the columns of a
+#      task into roles such as feature, target and group).
 #
 # Produces
 #   - tabflux_config -> steps 03 Set Parameters and 04 Report title only;
@@ -52,6 +59,8 @@
 #   - methods (short name -> label, e.g. ranger = "Random Forest") -> steps 13 Train
 #     models, 14 Benchmark, 15 Prediction and 19 Feature Importance
 #   - the helper functions and attached packages -> every later step
+#   - with dataset.pta set: mlr3fairness on mlr3's list of packages for its
+#     parallel workers -> the parallel tuning of steps 13 and 14
 #   - TabPFN runs: the bound Python and the variables above -> every TabPFN fit and
 #     prediction (steps 13-15, 18, 19; worker processes inherit the variables);
 #     TABPFN_MODEL_VERSION also fixes TabPFN's tuning settings (tabpfn_search_params()).
@@ -300,7 +309,8 @@ base_pkgs <- c(
 # not a passive dependency: on load it registers an extra 'pta' column role on
 # every mlr3 task. Parallel tuning workers that have not loaded it then reject
 # those tasks ("extra elements {'pta'}"), so keeping it out of sessions that
-# don't use fairness metrics avoids the mismatch entirely.
+# don't use fairness metrics avoids the mismatch there. When it is loaded, the
+# end of this step has the workers load it too (add_mlr3_worker_package()).
 pta_setting <- tabflux_config$dataset$pta
 pta_configured <- length(pta_setting) > 0 && nzchar(trimws(as.character(pta_setting[[1]])))
 if (pta_configured) base_pkgs <- c(base_pkgs, "mlr3fairness")
@@ -486,4 +496,15 @@ source(file.path(WORKDIR, "R", "tabflux_cfmd_helpers.R"))
 #                           in the Feature Importance chunk.
 source(file.path(WORKDIR, "R", "tabflux_figure_helpers.R"))
 source(file.path(WORKDIR, "R", "tabflux_summary_helpers.R"))    # lodo_chance_level(), shorten_heldout_label() — the per-group figure below draws chance and its axis labels exactly as the multi-level wrapper does
+
+# With a protected attribute (dataset.pta), mlr3fairness is attached above and
+# every task carries its column role "pta". Tuning with more than one worker
+# (execution.num_jobs above 1, or auto, the default) runs in worker processes.
+# Before a fit, a worker loads the packages the learner names and those on
+# mlr3's own list; mlr3fairness is on neither, because it does not put itself
+# on mlr3's list. Put it there, or the workers reject the task at every
+# preprocessing step that rewrites column roles, which nearly every learner
+# graph has, and every parallel tuning fit of such a graph fails
+# (add_mlr3_worker_package(), R/tabflux_training_helpers.R).
+if (pta_configured) add_mlr3_worker_package("mlr3fairness")
 # ---- End of step code ----

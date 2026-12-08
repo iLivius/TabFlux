@@ -8,8 +8,10 @@
 # prediction's rows after the stand-in answered for some samples, the
 # warnings and records of each result (stand_in.csv,
 # metrics/stand_in_log.csv), the count in the tuning warning, the per-learner
-# seeds (one random stream per learner), and that a package a run loads
-# (mlr3fselect) does not make the stand-in answer.
+# seeds (one random stream per learner), that a package a run loads
+# (mlr3fselect) does not make the stand-in answer, and that parallel workers
+# know the column role of mlr3fairness (loaded with dataset.pta) once
+# add_mlr3_worker_package() has put it on mlr3's list.
 # Run from the project root: Rscript tests/test_training_helpers.R
 suppressMessages({library(mlr3); library(mlr3tuning); library(mlr3torch); library(mlr3pipelines)
                   library(mlr3learners); library(mlr3hyperband); library(paradox); library(data.table)})
@@ -701,5 +703,42 @@ robust_pipeline$train(role_task, row_ids = 1:150)
 invisible(robust_pipeline$predict(role_task, row_ids = 151:208))
 stopifnot(!fit_failed(robust_pipeline), is.null(stand_in_answer(robust_pipeline)))
 cat("PASS: with mlr3fselect loaded, the preprocessing pipeline behind the stand-in fits and predicts without it\n")
+
+# ── with dataset.pta, parallel workers know mlr3fairness's column role ───────
+# A run with dataset.pta loads mlr3fairness (step 02), which adds the column
+# role "pta" to every task. Before each fit in a parallel worker, mlr3 has the
+# worker load the packages on mlr_reflections$loaded_packages, and mlr3fairness
+# does not put itself there: the workers did not know the role, the steps of
+# ppl("robustify") rejected the task (they rewrite its column roles), and
+# every parallel tuning fit of such a graph failed. Step 02 now calls
+# add_mlr3_worker_package("mlr3fairness"). resample() runs its folds in the
+# workers the way tuning does (both go through mlr3's benchmark machinery, on
+# the future plan set here: 2 worker processes). First the failure without
+# the helper, which shows that the folds really run in workers that lack the
+# package; then the same folds with it, plain and behind the stand-in, which
+# must not answer. Loaded at the end of the file, after mlr3fselect: the role
+# is then on every task made after this line.
+suppressMessages(library(mlr3fairness))
+pta_task <- tsk("sonar")
+stopifnot("pta" %in% names(pta_task$col_roles))
+pta_pipeline <- as_learner(ppl("robustify") %>>% lrn("classif.rpart", predict_type = "prob"))
+pta_folds <- rsmp("cv", folds = 2)$instantiate(pta_task)   # the same two folds for all three runs below
+future::plan(future::multisession, workers = 2)
+# The expected failure. future.apply also warns "Caught simpleError. Canceling
+# all iterations ..."; muffled, so that the test's output shows no warning.
+without_helper <- suppressWarnings(tryCatch(resample(pta_task, pta_pipeline, pta_folds),
+                                            error = function(e) e))
+stopifnot(inherits(without_helper, "error"),
+          grepl("extra elements {'pta'}", conditionMessage(without_helper), fixed = TRUE))
+cat("PASS: without mlr3fairness on mlr3's list, parallel workers reject a task with the 'pta' role\n")
+add_mlr3_worker_package("mlr3fairness")
+stopifnot("mlr3fairness" %in% mlr_reflections$loaded_packages)
+with_helper <- resample(pta_task, pta_pipeline, pta_folds)
+stopifnot(all(is.finite(with_helper$score(msr("classif.ce"))$classif.ce)))
+pta_behind_stand_in <- set_stand_in(pta_pipeline$clone(deep = TRUE), TRUE)
+with_stand_in <- resample(pta_task, pta_behind_stand_in, pta_folds)
+stopifnot(nrow(with_stand_in$errors) == 0)
+cat("PASS: with add_mlr3_worker_package(), the same folds run in the workers, also behind the stand-in, which does not answer\n")
+future::plan(future::sequential)
 
 cat("\nAll training-helper tests passed.\n")

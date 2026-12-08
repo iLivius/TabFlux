@@ -8,11 +8,11 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   chunks of the former notebook are now the step files
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from seven messages that spoke of the notebook, its chunks or
-  rendering, three comments in step 13, and the lines of steps 03, 13 to 15 and 17 to 19
-  changed by five fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
+  rendering, three comments in step 13, and the lines of steps 02, 03, 13 to 15 and 17
+  to 19 changed by six fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
   *Fixed: a method whose final model cannot be loaded or refit stops the run*,
-  *Every answer of the majority-class stand-in is recorded* and the two fixes after it,
-  below); each file starts with a header saying what the step takes in, does and
+  *Every answer of the majority-class stand-in is recorded* and the three fixes after
+  it, below); each file starts with a header saying what the step takes in, does and
   produces, and which steps must run before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
   which runs the 19 steps one after another in one R process, so each step finds what
@@ -186,6 +186,22 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   id. The other scores, `external_test_metrics.csv`, `external_test_metrics_ci.csv` and
   `external_test_metrics_by_group.csv` among them, were not affected: they are computed
   from mlr3's predictions, where each row keeps its id.
+- **Fixed: with `dataset.pta` set, parallel tuning failed in nearly every
+  configuration.** mlr3fairness, which the run loads only when `dataset.pta` is set,
+  adds the column role `pta` to every task. Before each fit in a parallel worker, mlr3
+  has the worker load the packages on a list that mlr3 keeps, and mlr3fairness does
+  not put itself on that list, so the workers did not know the role. The preprocessing
+  steps that rewrite a task's column roles therefore rejected every task ("… but has
+  extra elements {'pta'}"): those that start the learner graph for any `filtering` but
+  `false` (or with `selecting` on), and the step that takes the grouping column out
+  before class balancing on a grouped task. With more than one tuning worker
+  (`execution.num_jobs`; `auto` gives one per inner fold, or per group with
+  `dataset.group`, up to `num_threads`) every tuning fit of the R learners with such a
+  graph failed: with `learner_fallback: false`, the default, the run stopped at the
+  first one; with `true` the majority-class stand-in answered every one of them. Step
+  02 now puts mlr3fairness on mlr3's list when `dataset.pta` is set. TabPFN, which
+  always tunes in one process, and runs with `num_jobs: 1` were not affected; no config
+  shipped with TabFlux sets `dataset.pta`.
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the

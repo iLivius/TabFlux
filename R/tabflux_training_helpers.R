@@ -149,6 +149,40 @@ build_classification_learners <- function(methods, seed, num_jobs) {
   )
 }
 
+# Make mlr3's parallel worker processes load one more package.
+#
+# Why: with more than one tuning worker (execution.num_jobs above 1, or auto,
+# the default, which usually gives one per inner fold), tuning runs its fits
+# in worker R processes (future's "multisession" plan, see train_methods()).
+# Before each fit, mlr3 has the worker load the packages the learner names and
+# those on its list mlr_reflections$loaded_packages. mlr3's rule is that an
+# add-on package that changes mlr_reflections (mlr3's tables of task types,
+# column roles, data types and so on) puts itself on that list when it loads:
+# mlr3fselect and mlr3torch do, mlr3fairness does not. (mlr3 sorts the columns
+# of a task into roles such as feature, target and group.) Step 02 loads
+# mlr3fairness when dataset.pta is set, and from then on every task carries
+# its role "pta", on no column: the pta column itself stays out of the task
+# (step 09). A worker that has not loaded mlr3fairness does not know that
+# role, and every preprocessing step that rewrites the task's column roles
+# rejects the task ("Names must be a permutation of set {...}, but has extra
+# elements {'pta'}"): the steps that start the learner graph for any
+# preprocessing.filtering but false (or with selecting), and the step that
+# takes the grouping column out before class balancing on a grouped task.
+# Without this helper every parallel tuning fit of such a graph fails: the
+# run stops (preprocessing.learner_fallback false) or the majority-class
+# stand-in answers every fit (true).
+# mlr_reflections is an environment, an R object that is changed in place,
+# not copied, so the change made here reaches mlr3's own list.
+# Input:  package - the name of an installed package, e.g. "mlr3fairness".
+# Output: the updated list, invisibly. From then on, in this R session, mlr3
+#         has every worker load the package before it runs a fit or a
+#         prediction. Called by step 02 when dataset.pta is set.
+add_mlr3_worker_package <- function(package) {
+  reflections <- mlr3::mlr_reflections
+  reflections$loaded_packages <- union(reflections$loaded_packages, package)
+  invisible(reflections$loaded_packages)
+}
+
 # Pick the xgboost evaluation metrics that match the target type.
 # Input: dataset_attr ("binary" or "multi-class"), set in the notebook's
 # "pre-process" chunk from the number of target levels.
@@ -988,14 +1022,13 @@ stand_in_learner <- function() {
 #           every pipeline of step 10 failed on the unknown role at every
 #           prediction, and the stand-in answered all of them.
 #           mlr3fairness, which step 02 attaches only with dataset.pta, adds
-#           the role "pta" and is not in loaded_packages: with dataset.pta
-#           set, the same steps failed on "pta" in the new process at every
-#           fit too. In this R session, where mlr3fairness is attached, they
-#           now work. A parallel worker loads the packages of loaded_packages,
-#           so it knows "always_included" but not "pta": with dataset.pta set,
-#           the same steps fail on "pta" in a worker, with or without
-#           learner_fallback. "evaluate" does not change that (see the comment
-#           on mlr3fairness in step 02).
+#           the role "pta" and does not put itself in loaded_packages: with
+#           dataset.pta set, the same steps failed on "pta" in the new process
+#           at every fit too. In this R session, where mlr3fairness is
+#           attached, they now work. A parallel worker loads the packages of
+#           loaded_packages, so it knows "always_included", and "pta" too:
+#           step 02 puts mlr3fairness there when dataset.pta is set
+#           (add_mlr3_worker_package(), above).
 #           What "evaluate" cannot do: catch a crash in a learner's compiled
 #           code (C, C++, Fortran), which raises no R error. Such a crash ends
 #           the run, as it does with learner_fallback off.
