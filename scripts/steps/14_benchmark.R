@@ -2,12 +2,18 @@
 # Step 14 of 19: Benchmark
 # =============================================================================
 # Report section "Benchmark". This code was the chunk "benchmarking" of the former
-# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from the
-# loading of the final models (point 2 below): a model that cannot be read, set
-# to one thread or refit now stops the run, and so does a method without a
-# model. Before, the method was left out with a printed line. (With
-# preprocessing.learner_fallback, a failed refit of any learner but TabPFN is
-# still answered by the majority-class stand-in, as during tuning.)
+# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from two
+# changes:
+#   - the loading of the final models (point 2 below): a model that cannot be
+#     read, set to one thread or refit now stops the run, and so does a method
+#     without a model. Before, the method was left out with a printed line.
+#   - the records of the majority-class stand-in (preprocessing.learner_fallback,
+#     see "The majority-class stand-in" in R/tabflux_training_helpers.R): each
+#     final model gets the stand-in of this run before its refit, a failed
+#     refit is warned about and recorded instead of reported as a success, its
+#     preprocessing summary is left out, fold_metrics gets the column stand_in,
+#     metrics/stand_in_log.csv is written, and a method the stand-in answered
+#     for in some outer folds gets a warning after the benchmark table.
 #
 # What it is for
 #   Answers the main question of a run: how well does each method predict the
@@ -37,15 +43,18 @@
 #     fold picks its tuning folds per method). Step 13 never passes
 #     inner_resampling, so an explicit evaluation.inner reaches only these folds.
 #   - settings from step 03 (seed, save_dir, metrics_dir, the eval_* and tuning
-#     settings, selecting, calibration, group_col), methods (step 02),
-#     selected_feats (step 11), smote (as resolved by step 10), num_jobs (as last
-#     set by step 13: 1 when TabPFN is in the run)
+#     settings, learner_fallback, selecting, calibration, group_col), methods
+#     (step 02), selected_feats (step 11), smote (as resolved by step 10),
+#     num_jobs (as last set by step 13: 1 when TabPFN is in the run)
 #   - files: the .rds models above; timings.csv in the run folder and in each
-#     outer_fold_NN/; on a rerun into the same folder, each fold's saved
-#     predictions_<method>.rds (if all are there, the fold is not recomputed)
-#     and, nested, its saved tuning and model (<method>_tuned_instance.rds,
-#     <method>_tuned_learner.rds: in a fold cut off halfway, a learner with both
-#     saved is fitted again from its saved model, not tuned again)
+#     outer_fold_NN/; stand_in.csv in the run folder (step 13's records of the
+#     majority-class stand-in) and in each outer_fold_NN/; on a rerun into the
+#     same folder, each fold's saved predictions_<method>.rds (if all are
+#     there, the fold is not recomputed, and its stand_in.csv says whether the
+#     stand-in answered for them) and, nested, its saved tuning and model
+#     (<method>_tuned_instance.rds, <method>_tuned_learner.rds: in a fold cut
+#     off halfway, a learner with both saved is fitted again from its saved
+#     model, not tuned again)
 #
 # What it does
 #   1. Defines get_final_preproc_summary() (used in point 2) and sets the future
@@ -54,9 +63,11 @@
 #      their own plan, so code comments saying the folds run in parallel are
 #      outdated.
 #   2. Rebuilds learners_best: each tuned model is unpacked (only MLP models are
-#      stored packed; for the others this does nothing), set to one thread and
+#      stored packed; for the others this does nothing), set to one thread, given
+#      the majority-class stand-in of this run or none (learner_fallback) and
 #      refit on task_train with step 13's refit seed, to rebuild the model step 13
-#      saved; prints what its preprocessing kept.
+#      saved; a failed refit, which only the stand-in lets through, is warned
+#      about and recorded; prints what its preprocessing kept.
 #   3. Runs the outer folds on task_train_base (run_outer_evaluation(),
 #      R/tabflux_evaluation_helpers.R). Nested (evaluation.nested): each fold
 #      repeats feature selection (with selecting) and tuning on its own training
@@ -64,12 +75,17 @@
 #      fold (on selected_feats, with selecting); their selection and tuning saw
 #      every training sample, so the estimate is mildly optimistic. With
 #      evaluation.prior_correction each label is decided again from the class
-#      frequencies of the fold's training part.
+#      frequencies of the fold's training part. Each fold's predictions are
+#      checked for answers of the stand-in, which are warned about and recorded;
+#      a fold read back from disk brings its saved record, and its recorded
+#      answers are warned about again.
 #   4. Scores the folds: bench_df (mean per method of every metric, plus fairness
 #      gaps when fairness_active; rounded to 4 decimals), fold_metrics (per method
-#      x fold), bench_spread (mean and SD across folds) and, with a group column,
-#      a per-group table. Best model: highest balanced accuracy in the rounded
-#      bench_df, ties broken by the lowest log-loss.
+#      x fold, with the stand-in flag of each fold), bench_spread (mean and SD
+#      across folds) and, with a group column, a per-group table. Gathers the
+#      stand-in records into metrics/stand_in_log.csv and warns for each method
+#      the stand-in answered for in some folds. Best model: highest balanced
+#      accuracy in the rounded bench_df, ties broken by the lowest log-loss.
 #   5. Out-of-fold predictions (made by a model that never saw the sample): the
 #      best model's averaged per sample; every method's pooled, with per-class
 #      recall. Binary target: ROC curves and, with calibration = "platt", Platt
@@ -83,7 +99,7 @@
 # Produces
 #   - learners_best (the final fitted models, one per method; a model that
 #     cannot be loaded or refit stops the run, apart from a failed refit under
-#     preprocessing.learner_fallback, see above)
+#     preprocessing.learner_fallback, which the stand-in answers for, see above)
 #     -> step 15 Prediction, 18 External Test and 19 Feature Importance
 #   - bench_df (one row per method) and bench_spread (mean and SD across folds) ->
 #     steps 16 Performance Comparison, 17 Save Metrics and 18; bench_df also 15
@@ -91,11 +107,18 @@
 #     Platt-calibrated columns) and 19 (the model it explains); best_method
 #     (display name) -> step 18 (a table label)
 #   - platt_cal (NULL unless Platt calibration ran) -> step 18
+#   - fold_metrics (also written to metrics/fold_metrics.csv, below) -> step 17
+#     (counts each method's folds the stand-in answered for)
 #   - files in the run folder:
 #       outer_fold_NN/predictions_<method>.rds -> read again on a resumed run;
 #         nested runs add the fold's tuning files, timings.csv and (with
 #         selecting) selected_features.csv, plus feature_selection_stability.csv
 #         when a fold trains on 10 samples or fewer
+#       outer_fold_NN/stand_in.csv, and the rows "final model" in the run
+#         folder's stand_in.csv (records of the majority-class stand-in) ->
+#         read again on a resumed run (the folds') and by steps 15, 18 and 19,
+#         which rewrite metrics/stand_in_log.csv
+#       metrics/stand_in_log.csv (every answer of the stand-in so far) -> the user
 #       metrics/fold_metrics.csv -> scripts/run_multi_tax_levels.R
 #       metrics/lodo_metrics.csv (group column only) -> run_multi_tax_levels.R,
 #         scripts/make_cfmd_comparison.R
@@ -106,7 +129,8 @@
 #       figures/per_group_balanced_accuracy (group column), out_of_fold_by_class,
 #         calibration_curve (binary) (.png, and .svg with svglite) -> the user
 #   - in the report: the printouts of points 2-6 (nested folds add their feature
-#     selection and tuning messages) and the figures of point 6
+#     selection and tuning messages), any stand-in warnings, and the figures of
+#     point 6
 #
 # Random numbers
 #   The parts that compute results first restart R's random-number generator at
@@ -303,6 +327,11 @@ for (method in names(methods)) {
     }
   )
 
+  # The majority-class stand-in of this run (preprocessing.learner_fallback),
+  # or none: a model read from its .rds file keeps the one of the run that
+  # saved it (set_stand_in(), R/tabflux_training_helpers.R).
+  set_stand_in(learner, method, learner_fallback)
+
   cat("  --> Training learner:", method, "\n")
   # The learner's refit seed of the final-model step (seed + 200), the one
   # train_methods() used for the saved model: this fit gives that same model
@@ -316,21 +345,32 @@ for (method in names(methods)) {
   # is refit once more for SHAP, with the same seed, Feature Importance chunk).
   set_learner_seed(seed + 200L, method, "refit")
   # A failed fit stops the run with the learner's own error, which names it
-  # (for TabPFN "TabPFN failed (train): ..."; TabPFN has no stand-in model,
-  # see prepare_method_learner(), R/tabflux_training_helpers.R). Before, the
-  # error was printed and the learner left out, with the consequences given
-  # above. With preprocessing.learner_fallback, a learner other than TabPFN
-  # raises no error here: the majority-class stand-in answers instead, as
-  # during tuning (configure_final_learner()).
+  # (for TabPFN "TabPFN failed (train): ..."). Before, the error was printed
+  # and the learner left out, with the consequences given above. With
+  # preprocessing.learner_fallback the fit raises no error, for any learner:
+  # the majority-class stand-in answers instead, as during tuning. The check
+  # after the fit warns and records it ("final model" in
+  # metrics/stand_in_log.csv): every prediction of this model is then the
+  # stand-in's, and step 19 computes no feature importance for it.
   learner$train(task_train)
   learners_best[[method]] <- learner
-  cat("  --> SUCCESS: Trained and stored learner for", method, "\n")
+  if (report_final_model_stand_in(learner, method, save_dir)) {
+    cat("  --> FIT FAILED: the majority-class stand-in answers for", method, "\n")
+  } else {
+    cat("  --> SUCCESS: Trained and stored learner for", method, "\n")
+  }
 }
 
 # For each fitted learner, print the taxa that survived its preprocessing
 # filters and the class counts after SMOTE, so the benchmark results below
-# can be read knowing what each model saw.
+# can be read knowing what each model saw. A model whose fit failed (the
+# stand-in answers for it, see above) has no such numbers: its pipeline
+# kept nothing, or what an earlier fit kept, so it is left out.
 for (method in names(learners_best)) {
+  if (fit_failed(learners_best[[method]])) {
+    cat(sprintf("\n--- [%s] ---\nThe fit failed: the majority-class stand-in answers for this model.\n", method))
+    next
+  }
   summary <- suppressWarnings(get_final_preproc_summary(learners_best[[method]]))
   if (!is.null(summary)) {
     cat(sprintf("\n--- [%s] ---\n", method))
@@ -527,14 +567,43 @@ fold_class_counts <- purrr::map_dfr(seq_len(nrow(bmr_pred_dt)), function(i) {
 # n_test already exists when a group lookup was used; keep one copy.
 if ("n_test" %in% names(fold_scores)) fold_class_counts$n_test <- NULL
 
+# stand_in: did the majority-class stand-in answer for the fold's test part
+# ("none", "all samples", "samples without probabilities", or "not recorded"
+# for a resumed fold whose predictions were saved before these records
+# existed; run_outer_evaluation())? A fold it answered for is scored on the
+# stand-in's answers, not the learner's, for all its samples or for those the
+# learner returned without probabilities. Text,
+# not a number, so the code that summarises the numeric columns of
+# fold_metrics as metrics (fold_metric_spread()) leaves it alone.
 fold_metrics <- fold_scores %>%
   left_join(fold_class_counts, by = c("learner_id", "iteration")) %>%
+  left_join(outer_evaluation$stand_in, by = c("learner_id", "iteration")) %>%
   mutate(method = recode_method_labels(learner_id)) %>%
   rename_with(~ label_measure_name(.x)) %>%
   mutate(across(where(is.numeric), ~ round(., 4))) %>%
-  relocate(method, iteration, n_test, class_counts) %>%
+  relocate(method, iteration, n_test, class_counts, stand_in) %>%
   arrange(method, iteration)
 readr::write_csv(fold_metrics, file.path(metrics_dir, "fold_metrics.csv"))
+
+# Every answer of the stand-in up to here (tuning, final models, outer folds)
+# in one table, metrics/stand_in_log.csv (gather_stand_in_log(),
+# R/tabflux_training_helpers.R). Steps 15, 18 and 19 add theirs.
+gather_stand_in_log(save_dir, metrics_dir, names(methods))
+
+# Say it next to the benchmark table: a method the stand-in answered for in
+# some outer folds has those folds' scores, and so its mean above, partly
+# from the stand-in. One warning per such method (each fold was warned about
+# on its own in the outer loop, also a fold read back from disk). A fold
+# "not recorded" is not counted: whether the stand-in answered there is not
+# known, and the outer loop warned about it.
+for (m in unique(fold_metrics$learner_id)) {
+  fold_flags <- fold_metrics$stand_in[fold_metrics$learner_id == m]
+  n_answered <- sum(!fold_flags %in% c("none", "not recorded"))
+  if (n_answered > 0) {
+    report_warning(sprintf("%s: the majority-class stand-in answered in %d of %d outer folds (column stand_in of metrics/fold_metrics.csv), so its benchmark scores above are partly the stand-in's. %s",
+                           m, n_answered, length(fold_flags), stand_in_warning_end), call. = FALSE)
+  }
+}
 
 # Mean and SD of every metric across the outer folds: the spread behind
 # bench_df. Reported as "SD across folds" (groups under LODO), not as a

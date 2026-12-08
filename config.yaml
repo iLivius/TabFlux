@@ -168,9 +168,10 @@ preprocessing:
   # repetition). Forced OFF below 500 samples or 25 features, where the
   # shortcuts would save nothing.
   fast_tuning: true
-  # true = every fit runs in a separate R process; a fit that errors is logged
-  # and replaced by a majority-class model, so the run carries on instead of
-  # stopping.
+  # true = a fit or prediction that fails is answered by a majority-class
+  # stand-in that ignores the taxa, for every learner, so the run carries on;
+  # each answer is warned about and listed in metrics/stand_in_log.csv.
+  # false = the first failure stops the run.
   learner_fallback: false
   # Per-sample sequencing-depth normalization applied before the modeling task
   # is built: none | tss | tss_log | tss_clr. Default tss_log = log10 relative

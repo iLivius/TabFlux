@@ -184,9 +184,16 @@ normalize_mlr_measures <- function(measures) {
 # Output: named numeric vector, one entry per measure id.
 #
 # NAs are expected in some folds: AUC is undefined when the held-out set holds
-# a single class (a LODO fold from a one-class group), and probability metrics
-# fail when the fallback learner - the stand-in that ignores all taxa and
-# predicts the majority class after a crash - produced no probabilities.
+# a single class (a LODO fold from a one-class group). The majority-class
+# stand-in of preprocessing.learner_fallback answers with probabilities, the
+# class frequencies, so log-loss, AUC and PR-AUC always get a value where it
+# answered. Its label depends on evaluation.prior_correction. On (the
+# default): every sample gets the first class (for a two-class target, the
+# positive class), so recall is 1, specificity 0 and balanced accuracy 0.5.
+# Off: every sample gets the majority class; when the positive class is the
+# minority (step 06's default), no sample is predicted positive, precision
+# and F1 are NA, and the means in bench_df (aggregate_benchmark_scores())
+# leave those folds out.
 #
 # Binary measures take the FIRST factor level of `truth` as positive. The task
 # chunk sets task$positive <- positive_class, which reorders the levels, so

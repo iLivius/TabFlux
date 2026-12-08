@@ -214,7 +214,7 @@ show_step_output(run_dir, "13_train_models")
 
 Compares the learners on the outer folds built in Define Task. With `evaluation.nested` on, feature selection and tuning are repeated inside every fold, on its training part alone and over the full feature space; with it off, the final learners are only refit and scored.
 
-Reports the mean per method, the per-fold scores (`fold_metrics.csv`) and, under a grouping column, the score per held-out group (`lodo_metrics.csv`). The best method is chosen here on the resampling, never on a test set.
+Reports the mean per method, the per-fold scores (`fold_metrics.csv`) and, under a grouping column, the score per held-out group (`lodo_metrics.csv`). The best method is chosen here on the resampling, never on a test set. With `preprocessing.learner_fallback`, a fold the majority-class stand-in answered for is flagged in the column `stand_in` of `fold_metrics.csv`, and every answer is listed in `metrics/stand_in_log.csv`.
 
 ```{r benchmarking, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
@@ -264,7 +264,7 @@ show_step_output(run_dir, "18_external_test")
 
 #### Feature Importance
 
-Which taxa the best model uses, and in which direction. `importance.method` picks permutation importance (shuffle one taxon, measure how much the error rises) or SHAP (per-sample contribution of each taxon to the predicted probability). Written to `metrics/`. Skipped with `none`.
+Which taxa the best model uses, and in which direction. `importance.method` picks permutation importance (shuffle one taxon, measure how much the error rises) or SHAP (per-sample contribution of each taxon to the predicted probability). Written to `metrics/`. Skipped with `none`, or when the best model's fit failed and the majority-class stand-in of `preprocessing.learner_fallback` answers for it.
 
 ```{r importance, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis

@@ -7,12 +7,13 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
 - **The analysis now runs as 19 R step files; the move changes no result.** The 19
   chunks of the former notebook are now the step files
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
-  line for line, apart from eight messages that spoke of the notebook, its chunks or
-  rendering, three comments in step 13, and the lines of steps 14 and 19 changed by two
-  fixes (*Fixed: a failed TabPFN fit stops the run* and *Fixed: a method whose final
-  model cannot be loaded or refit stops the run*, below); each file starts with
-  a header saying what the step takes in, does and produces, and which steps must run
-  before it. For each
+  line for line, apart from seven messages that spoke of the notebook, its chunks or
+  rendering, three comments in step 13, and the lines of steps 03, 13 to 15 and 17 to 19
+  changed by three fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
+  *Fixed: a method whose final model cannot be loaded or refit stops the run* and
+  *Every answer of the majority-class stand-in is recorded*, below); each file starts
+  with a header saying what the step takes in, does and produces, and which steps must
+  run before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
   which runs the 19 steps one after another in one R process, so each step finds what
   the earlier ones made. The step runner saves what each step printed and drew in the
@@ -87,10 +88,10 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
 - **TabPFN's fixed setting is fitted once, not once per inner fold.** TabPFN has no
   real hyperparameters, so scoring its single setting on every inner fold chose nothing
   and cost about 20 s per fold (26 min of the amplicon demo). It is now fitted once on
-  the training rows, which still stops the run when TabPFN cannot run (see the fix
-  below). On the cFMD case study, TabPFN's tuning over the five outer folds takes 3 min
-  instead of 11; with the faster SHAP above, the whole run takes 52 min instead of
-  1 h 37 min.
+  the training rows, which still stops the run when TabPFN cannot run, unless
+  `preprocessing.learner_fallback` is on (see the fixes below). On the cFMD case study,
+  TabPFN's tuning over the five outer folds takes 3 min instead of 11; with the faster
+  SHAP above, the whole run takes 52 min instead of 1 h 37 min.
 - **Fixed: a failed TabPFN fit stops the run, with TabPFN's own error.** TabPFN runs in
   a separate R process, behind a majority-class stand-in that answered when a fit
   failed. The check added in 1.6.0, which should then stop the run, never fired: the
@@ -99,13 +100,16 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   counted the failures of the graph as a whole; a failure in prediction was not
   recorded at all. A run without the TabPFN weights and token therefore finished and
   reported the stand-in's chance-level scores as TabPFN's, without a warning. TabPFN
-  now has no stand-in: any TabPFN error, in training or in prediction, in any step,
-  stops the run with `TabPFN failed (train)` or `TabPFN failed (predict)` followed by
-  TabPFN's message, for example its licence error; so do samples for which TabPFN
-  returns no probabilities. `tests/test_training_helpers.R` checks the three cases with
-  a toy learner. A TabPFN model saved by 1.6.0 or earlier still carries the stand-in: a
-  rerun into such a run folder no longer reuses it but fits TabPFN again from its saved
-  tuning, and so it does when the saved file cannot be read.
+  itself now has no stand-in: any TabPFN error, in training or in prediction, in any
+  step, stops the run with `TabPFN failed (train)` or `TabPFN failed (predict)` followed
+  by TabPFN's message, for example its licence error; so do samples for which TabPFN
+  returns no probabilities. With `preprocessing.learner_fallback: true`, TabPFN gets the
+  same recorded stand-in as every other learner, behind its whole pipeline (see *Every
+  answer of the majority-class stand-in is recorded*, below).
+  `tests/test_training_helpers.R` checks the three cases with a toy learner, with and
+  without `learner_fallback`. A TabPFN model saved by 1.6.0 or earlier still carries
+  the old stand-in: a rerun into such a run folder no longer reuses it but fits TabPFN
+  again from its saved tuning, and so it does when the saved file cannot be read.
 - **Fixed: a method whose final model cannot be loaded or refit stops the run.** Step 14
   (Benchmark) printed one line and went on without the method. The external test then
   left the method out without a word; the internal test and the feature importance read
@@ -114,17 +118,40 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   non-function". Step 14 now stops and names the method; for a saved model that cannot
   be read, the message says which file to delete (step 13 then refits the method from
   its saved tuning). See *Troubleshooting*. With `preprocessing.learner_fallback: true`,
-  a failed refit of a learner other than TabPFN is still answered by the majority-class
-  stand-in, as during tuning.
+  a failed refit of any learner is answered by the majority-class stand-in instead,
+  with a warning and a record (see below).
 - **Fixed: a nested outer fold cut off halfway resumes.** When a run stopped inside a
   nested outer fold after some of its learners had finished, the rerun stopped with
   "attempt to apply non-function". The learners that had finished are now fitted again
   from their saved models, with the same seed, so they give the same model; the others
   go on as before (refit from their saved tuning, or tuned if none was saved).
-- **The fallback warning counts fits.** With `preprocessing.learner_fallback: true`, the
-  warning "n of m tuning evaluations failed" counted n in fits (one per evaluation and
-  inner fold) and m in evaluations, so n could exceed m. It now reads "n of m fits
-  during tuning failed (e evaluations, each fitted on k inner folds)".
+- **Every answer of the majority-class stand-in is recorded, for every learner.** With
+  `preprocessing.learner_fallback: true`, a fit or prediction that fails is answered by
+  a majority-class stand-in (mlr3's `classif.featureless`, which ignores the taxa), and
+  the run carries on. In 1.6.0 only the fits and predictions that failed during tuning
+  were counted, in one warning; a failed refit of a final model, failed predictions on
+  the outer folds, the test sets or in the feature importance, and samples a learner
+  returned without probabilities went unreported, and TabPFN's stand-in sat inside its
+  pipeline, where no check saw it. Now every learner, TabPFN included, has the stand-in
+  behind its whole pipeline, and every answer is reported where it happens (for
+  permutation importance, only the predictions made in the main R process): a warning
+  that names the learner, the result and the cause; a row in the new
+  `metrics/stand_in_log.csv`; and the new columns `stand_in` of
+  `metrics/fold_metrics.csv` (per outer fold: `none`, `all samples`,
+  `samples without probabilities` or `not recorded`) and `stand_in_folds` of
+  `metrics/benchmark_metrics.csv`. Each folder keeps its record in a `stand_in.csv`, so
+  a resumed run reports the answers of its saved tuning and folds again; fold
+  predictions saved before this change are `not recorded`. Feature importance is not
+  computed for a model whose fit failed, and SHAP values are not saved when the stand-in
+  answered any of SHAP's predictions. The tuning warning counts the fits the stand-in
+  answered for out of all fits; 1.6.0 set the failed fits and predictions against the
+  evaluations, so it could read "12 of 3", and missed samples without probabilities. A
+  model read back from its file gets the stand-in setting of the current run. The
+  configuration page, the comments and the docs said that a learner whose every tuning
+  evaluation fails stops the run; with `learner_fallback` on it never did, and they now
+  say so. With `learner_fallback: false` (the default) a failure still stops the run;
+  the new file and columns are written anyway. See *When a fit or a prediction fails* in
+  the documentation.
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the
@@ -171,11 +198,10 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   they depend on (training and explained samples, SHAP settings, seed, and the model's
   settings, R package versions and probabilities); a rerun that finds all of it
   unchanged reads them back, which for TabPFN saves about 10 s per explained sample.
-  For every learner with `preprocessing.learner_fallback: true` (not TabPFN, which has
-  no stand-in model; see the fix above), a run in which an explained sample got 0 for
-  every taxon (what failed predictions answered by the stand-in model look like) is
-  flagged in the report, and none of its values are saved. Permutation importance is
-  seeded too.
+  With `preprocessing.learner_fallback: true`, values computed while the
+  majority-class stand-in answered some of SHAP's predictions are flagged in the report
+  and not saved (see *Every answer of the majority-class stand-in is recorded*, above).
+  Permutation importance is seeded too.
 - **The image pins every R and Python package, at the versions of the 1.6.0 image.**
   Before, torch and tabpfn were pinned, but the Python packages they pull in came in
   their newest versions on the day of the build; `conda/python_constraints.txt`, a list

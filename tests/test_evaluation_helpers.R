@@ -17,6 +17,12 @@
 #      nested = TRUE, with resume-from-disk (also of a fold cut off halfway),
 #      and a stop when a fold's saved predictions or tuning were made for
 #      other samples than the fold uses now.
+#   4. With preprocessing.learner_fallback, the folds the majority-class
+#      stand-in answered for are flagged, recorded next to their predictions
+#      (the others recorded as "none"), and still flagged, and warned about
+#      again, when a resumed run reads those predictions back; predictions
+#      saved without a record are flagged "not recorded". In a nested run the
+#      answers during a fold's tuning are recorded and gathered too.
 suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3tuning); library(mlr3pipelines)
   library(mlr3hyperband)   # train_methods() tunes ranger with tnr("hyperband")
@@ -313,5 +319,146 @@ for (i in seq_len(rs_p$iters)) {
   stopifnot(identical(as.character(pr$response), want))
 }
 cat("PASS: outer-fold labels use each fold's training class frequencies\n")
+
+# ── 4. the folds the majority-class stand-in answered for ────────────────────
+# Part 4 has a task of its own: 4 groups of 15 samples, each group holding both
+# classes, so a 2-fold split by groups always trains on both. (In the task
+# above each group holds one class: a split that held out both groups of one
+# class would add a warning per fold about the class missing from training,
+# and the exact warning counts below would fail for a reason that has nothing
+# to do with the stand-in.)
+set.seed(1)
+dt_si <- data.table::data.table(target = factor(rep(c("a", "b"), 30)),
+                                group = rep(paste0("g", 1:4), each = 15))
+for (j in 1:5) dt_si[[paste0("f", j)]] <- rnorm(60)
+task_si <- mlr3::as_task_classif(dt_si, target = "target")
+task_si$set_col_roles("group", "group")
+rs_si <- mlr3::rsmp("cv", folds = 2); rs_si$instantiate(task_si)
+# Two learners on this task: a working one and one that fails in
+# training (classif.debug, error_train = 1), both behind a one-step graph with
+# the stand-in that preprocessing.learner_fallback gives them (set_stand_in(),
+# training helpers). The failing learner's folds must be flagged "all
+# samples", with a warning per fold, and recorded in each fold's
+# stand_in.csv; the working learner's folds "none". The learners are named
+# glmnet and kknn only because every learner needs a seed number
+# (learner_seed()); they are not those learners.
+stand_in_dir <- file.path(tempdir(), "stand_in_folds")
+unlink(stand_in_dir, recursive = TRUE)
+stand_in_learners <- list(
+  glmnet = set_stand_in(as_learner(po("nop") %>>% lrn("classif.debug", predict_type = "prob")), "glmnet", TRUE),
+  kknn = set_stand_in(as_learner(po("nop") %>>% lrn("classif.debug", predict_type = "prob", error_train = 1)), "kknn", TRUE)
+)
+run_with_stand_in <- function() {
+  fold_warnings <- character()
+  result <- withCallingHandlers(
+    run_outer_evaluation(task = task_si, outer_resampling = rs_si, methods = c(glmnet = "works", kknn = "fails"),
+      nested = FALSE, selecting = FALSE, learners_best = stand_in_learners, selected_feats = NULL,
+      train_args = list(), fs_args = list(seed = 1, num_threads = 1), save_dir = stand_in_dir),
+    warning = function(w) { fold_warnings <<- c(fold_warnings, conditionMessage(w)); invokeRestart("muffleWarning") })
+  list(result = result, warnings = fold_warnings)
+}
+first_run <- run_with_stand_in()
+flags <- first_run$result$stand_in
+ok("every learner x fold gets a stand-in flag",
+   nrow(flags) == 4 && identical(sort(unique(flags$iteration)), 1:2))
+ok("the folds of the failing learner are flagged 'all samples', the working one's 'none'",
+   all(flags$stand_in[flags$learner_id == "kknn"] == "all samples") &&
+     all(flags$stand_in[flags$learner_id == "glmnet"] == "none"))
+# One warning per answered fold, in fold order, and no other warning.
+ok("each answered fold gets a warning naming the learner and the fold",
+   length(first_run$warnings) == 2 &&
+     startsWith(first_run$warnings[1], "kknn, outer fold 1, test part: the majority-class stand-in answered for all ") &&
+     startsWith(first_run$warnings[2], "kknn, outer fold 2, test part: the majority-class stand-in answered for all "))
+fold_record <- read.csv(file.path(stand_in_dir, "outer_fold_01", "stand_in.csv"), colClasses = "character")
+kknn_row <- fold_record[fold_record$method == "kknn", ]
+glmnet_row <- fold_record[fold_record$method == "glmnet", ]
+ok("the fold's stand_in.csv, next to its predictions, has a row per learner: the answer, or 'none'",
+   nrow(fold_record) == 2 && all(fold_record$where == "test part") &&
+     startsWith(kknn_row$answered, "all ") && startsWith(kknn_row$cause, "the fit failed: ") &&
+     glmnet_row$answered == "none")
+# A resumed run reads the saved predictions back and must keep the flags (the
+# record was saved with them) and warn again about the recorded answers, as
+# the first run did, and about nothing else.
+resumed_run <- run_with_stand_in()
+ok("a resumed run reads the flags back with the saved predictions",
+   identical(resumed_run$result$stand_in, flags))
+ok("a resumed run warns again about each recorded answer, and about nothing else",
+   length(resumed_run$warnings) == 2 &&
+     all(grepl("(read back with the fold's saved results)", resumed_run$warnings, fixed = TRUE)) &&
+     startsWith(resumed_run$warnings[1], "kknn, outer fold 1, test part: the majority-class stand-in answered for all ") &&
+     startsWith(resumed_run$warnings[2], "kknn, outer fold 2, test part: "))
+# Predictions saved before these records existed have no stand_in.csv: their
+# flags must say so ("not recorded", with a warning), never "none".
+invisible(file.remove(file.path(stand_in_dir, "outer_fold_02", "stand_in.csv")))
+unrecorded_run <- run_with_stand_in()
+fold2 <- unrecorded_run$result$stand_in[unrecorded_run$result$stand_in$iteration == 2, ]
+ok("a fold without a record is flagged 'not recorded', with a warning",
+   all(fold2$stand_in == "not recorded") &&
+     any(grepl("^Outer fold 2: the saved predictions of glmnet, kknn in .* have no record", unrecorded_run$warnings)))
+# saved_fold_stand_in() reads one flag per learner from the rows "test part":
+# a learner without a row is "not recorded" even when another learner has
+# one, and an answer that does not start with "all" is for the samples
+# returned without probabilities.
+flag_dir <- file.path(tempdir(), "stand_in_flags")
+unlink(flag_dir, recursive = TRUE); dir.create(flag_dir)
+record_stand_in(flag_dir, "glmnet", "test part", "none")
+record_stand_in(flag_dir, "kknn", "test part", "the samples returned without probabilities (some or all of the 12)",
+                "the learner returned samples without probabilities")
+record_stand_in(flag_dir, "ranger", "tuning", "2 of 6 fits", "the fit failed: x")   # not a test part
+ok("saved flags: 'none', 'samples without probabilities', and 'not recorded' for a learner without a row",
+   identical(saved_fold_stand_in(flag_dir, c("glmnet", "kknn", "ranger")),
+             c(glmnet = "none", kknn = "samples without probabilities", ranger = "not recorded")))
+
+# A nested run with learner_fallback on: train_methods() tunes kknn inside
+# each fold. A preprocessing step that always fails (po("colapply") with a
+# function that stops) makes every fit fail, so the stand-in answers for
+# every fit of the tuning, for the refit and for the fold's test part. Each
+# fold's stand_in.csv must hold a row "tuning" and a row "test part",
+# metrics/stand_in_log.csv must name them "outer fold <i>, tuning" and
+# "outer fold <i>, test part", and a resumed run must warn again about both.
+# Two inner folds (inner_resampling) keep it quick.
+nested_dir <- file.path(tempdir(), "stand_in_nested")
+unlink(nested_dir, recursive = TRUE)
+dir.create(file.path(nested_dir, "metrics"), recursive = TRUE)
+nested_methods <- c(kknn = "K-Nearest Neighbor")
+nested_args <- list(
+  methods = nested_methods,
+  learners = build_classification_learners(nested_methods, seed = 1, num_jobs = 1)$learners,
+  preprocessing_pipe = po("colapply", id = "always_fails", applicator = function(x) stop("this step always fails")),
+  preproc_params = list(), tab = as.data.frame(dt_si),
+  train_measures = c("classif.bacc", "classif.logloss"), fast_tuning = FALSE,
+  learner_fallback = TRUE, num_threads = 1, tuning_workers = 1L, inner_folds = 2L, inner_repeats = 1L,
+  term_min = 0.05, selection_rule = "one_se", eval_metrics = c("error", "logloss"),
+  inner_resampling = rsmp("cv", folds = 2)
+)
+run_nested_with_stand_in <- function() {
+  nested_warnings <- character()
+  invisible(capture.output(result <- withCallingHandlers(
+    run_outer_evaluation(task = task_si, outer_resampling = rs_si, methods = nested_methods,
+      nested = TRUE, selecting = FALSE, train_args = nested_args,
+      fs_args = list(seed = 1, num_threads = 1), save_dir = nested_dir),
+    warning = function(w) { nested_warnings <<- c(nested_warnings, conditionMessage(w)); invokeRestart("muffleWarning") })))
+  list(result = result, warnings = nested_warnings)
+}
+nested_first <- run_nested_with_stand_in()
+nested_record <- read.csv(file.path(nested_dir, "outer_fold_01", "stand_in.csv"), colClasses = "character")
+ok("nested: a fold's stand_in.csv records the answers during its tuning and on its test part",
+   identical(sort(nested_record$where), c("test part", "tuning")) &&
+     grepl("^[0-9]+ of [0-9]+ fits$", nested_record$answered[nested_record$where == "tuning"]) &&
+     all(nested_first$result$stand_in$stand_in == "all samples"))
+ok("nested: the warnings name the fold's tuning, refit and test part",
+   any(startsWith(nested_first$warnings, "kknn, outer fold 1, tuning: the majority-class stand-in answered for ")) &&
+     any(startsWith(nested_first$warnings, "kknn, outer fold 2, refit: the fit of the chosen setting failed")) &&
+     any(startsWith(nested_first$warnings, "kknn, outer fold 2, test part: the majority-class stand-in answered for all ")))
+nested_log <- gather_stand_in_log(nested_dir, file.path(nested_dir, "metrics"), names(nested_methods))
+ok("nested: metrics/stand_in_log.csv names each fold's tuning and test part",
+   identical(nested_log$where, c("outer fold 1, tuning", "outer fold 1, test part",
+                                 "outer fold 2, tuning", "outer fold 2, test part")))
+nested_resumed <- run_nested_with_stand_in()
+ok("nested: a resumed run warns again about the fold's tuning and test part, and about nothing else",
+   length(nested_resumed$warnings) == 4 &&
+     all(grepl("(read back with the fold's saved results)", nested_resumed$warnings, fixed = TRUE)) &&
+     any(startsWith(nested_resumed$warnings, "kknn, outer fold 1, tuning: ")) &&
+     any(startsWith(nested_resumed$warnings, "kknn, outer fold 2, test part: ")))
 
 cat("\nAll evaluation-helper tests passed.\n")

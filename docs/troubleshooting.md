@@ -81,14 +81,17 @@ while training or predicting; its own message follows the colon.
 could not download them: there is no valid token for an account that accepted the
 licence (a missing token, a rejected one and a licence not yet accepted give the same
 message), or the Prior Labs licence server could not be reached ("Could not reach the
-license server …"); see the entry above. Other learners can let a majority-class
-stand-in answer for a failed fit (`preprocessing.learner_fallback`); TabPFN never does,
-so the step that hit the error stops, in a new run usually step 13 (Train models). Fix
-the cause and run again.
+license server …"); see the entry above. The step that hit the error stops, in a new
+run usually step 13 (Train models). Fix the cause and run again. With
+`preprocessing.learner_fallback: true` the run carries on instead: the majority-class
+stand-in answers for TabPFN, and this error is the cause its warnings give; after fixing
+the cause, rerun in a new run folder (see
+[The majority-class stand-in](#the-majority-class-stand-in)).
 
 **`TabPFN returned no probabilities for some samples (NaN)`** — TabPFN ran without an
-error but gave no answer for some samples. The run stops for the same reason: no
-stand-in answers in TabPFN's place.
+error but gave no answer for some samples. The run stops, as for an error above, or, with
+`preprocessing.learner_fallback: true`, the stand-in answers for every sample of that
+prediction.
 
 **MKL / `libmkl_*.so` not found** (conda route, v2.5 environment) — the conda-forge
 PyTorch of `tabflux-tabpfn-gpu` is linked against MKL, which an embedded interpreter
@@ -104,6 +107,39 @@ in separate configurations.
 
 **Everything is very slow** — TabPFN on CPU. Add `--gpus all` (the host needs the NVIDIA
 container toolkit), or keep to a small `input.cfmd.datasets` subset.
+
+## The majority-class stand-in
+
+**Warnings about the majority-class stand-in** — with
+`preprocessing.learner_fallback: true`, a fit or a prediction of the learner the warning
+starts with failed, or the learner returned samples without probabilities, and the
+stand-in answered instead: mlr3's `classif.featureless`, which ignores the taxa. Most of
+these warnings name the result (`tuning`, `final model`, `outer fold <n>, test part`,
+`outer fold <n>, tuning`, `test set`, `external test set` or `importance`), what the
+stand-in answered for, and why, with the learner's own error. Two do not:
+`<method>, refit: the fit of the chosen setting failed (…)` (step 13, or
+`<method>, outer fold <n>, refit: …` in a nested run) gives the error, and the
+predictions of that model are recorded where they are made; the warning after the
+benchmark table counts the outer folds the stand-in answered for. Scores made from
+these answers are the stand-in's, not the learner's: balanced accuracy at chance and AUC
+0.5, while plain accuracy can look good on an unbalanced target. Every answer is listed
+in `metrics/stand_in_log.csv`, and the outer folds concerned in the column `stand_in` of
+`metrics/fold_metrics.csv`.
+Fix the cause, then run again in a new run folder (change `dataset.version`; a rerun on
+the same day, or with `output.run_date` set, goes into the same folder), or delete the
+learner's `<method>_tuned_instance.rds` and `<method>_tuned_learner.rds` and the
+`outer_fold_*/` folders. A rerun into the same folder reuses the saved tuning and fold
+predictions, with the stand-in's answers in them, and reports those answers again, also
+with `learner_fallback: false`. With `learner_fallback: false` the first new failure
+stops the run with the learner's own error
+([When a fit or a prediction fails](workflow/learners.md#when-a-fit-or-a-prediction-fails)).
+
+**`Outer fold <n>: the saved predictions of … in … have no record of the majority-class stand-in`** —
+a rerun read the fold's saved predictions back, but those of the learners named were
+saved without the record of the stand-in's answers (`stand_in.csv` in the fold's
+folder), so whether it answered for them is not known: the column `stand_in` of
+`metrics/fold_metrics.csv` says `not recorded`. Delete the fold's `predictions_*.rds`
+files and run again: the fold is predicted again, with its record.
 
 ## Grouped designs
 

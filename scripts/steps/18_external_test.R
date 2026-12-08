@@ -2,7 +2,11 @@
 # Step 18 of 19: External Test Set
 # =============================================================================
 # Report section "External Test Set". This code was the chunk "external test" of
-# the former notebook analysis/tabflux.qmd; it is copied below unchanged.
+# the former notebook analysis/tabflux.qmd; it is copied below unchanged, apart
+# from the records of the majority-class stand-in (preprocessing.learner_fallback,
+# see "The majority-class stand-in" in R/tabflux_training_helpers.R): each
+# model's predictions are checked for answers of the stand-in, which are warned
+# about and recorded.
 #
 # What it is for
 #   An optional check on an independent dataset that played no part in training
@@ -34,12 +38,16 @@
 #     step 14): cross-validated scores and their spread over the folds; the best
 #     model's Platt calibration, an S-curve that rescales its probabilities
 #     (binary tasks with preprocessing.calibration "platt").
+#   - methods (made by step 02 Methods and Libraries): only its names, the
+#     methods whose stand-in records are gathered.
 #   - settings from step 03 Set Parameters: external_test_configured, the
 #     test_*_path settings, test_group, target, normalization, pseudocount,
-#     relative_to, eval_prior_correction, seed, metrics_dir; also tax_level_key
-#     and input_source, which build_feature_matrix() reads.
+#     relative_to, eval_prior_correction, seed, save_dir, metrics_dir; also
+#     tax_level_key and input_source, which build_feature_matrix() reads.
 #   - files: the external counts (taxa x samples) and metadata tables, and the
-#     taxonomy table if set (input.test_*). Nothing from the run folder.
+#     taxonomy table if set (input.test_*). From the run folder only the
+#     records of the majority-class stand-in (stand_in.csv in the run folder
+#     and its outer_fold_NN/ folders), gathered into metrics/stand_in_log.csv.
 #
 # What it does
 #   1. Reads the counts and, if set, the taxonomy (its rows put in the counts'
@@ -66,7 +74,9 @@
 #      the training samples. With 2+ scoreable samples also metrics, a bootstrap
 #      95 % interval per metric (the metrics recomputed on 1000 random
 #      resamples of the scored samples), and metrics per test_group group (2+
-#      samples).
+#      samples). The model's log is then checked for answers of the
+#      majority-class stand-in (learner_fallback), which are warned about and
+#      recorded ("external test set").
 #   6. One export table: a row per predicted sample x model, plus each
 #      unpredictable sample once. With Platt calibration the best model also
 #      gets a calibrated probability and label, and a raw-vs-calibrated
@@ -81,13 +91,16 @@
 #     scoreable samples), external_calibration.csv (Platt, 2+ scoreable
 #     samples) -> read by the user (docs/reference/output.md); no later step or
 #     wrapper reads them.
+#   - the rows "external test set" of stand_in.csv in the run folder (answers
+#     of the majority-class stand-in), and metrics/stand_in_log.csv written
+#     again -> step 19, the user
 #   - in the report: the skip note, or build_feature_matrix()'s notes (taxa
 #     assigned, reads kept at the rank), sample and taxon counts, notes on
 #     unpredictable samples or missing metadata, a warning when the test_group
-#     column is not in the metadata, the tables, and up to four figures
-#     (printed only, no files): benchmark vs external score (by method, by
-#     metric), balanced accuracy per group, P(positive class) per sample
-#     (binary only).
+#     column is not in the metadata, any stand-in warnings, the tables, and up
+#     to four figures (printed only, no files): benchmark vs external score (by
+#     method, by metric), balanced accuracy per group, P(positive class) per
+#     sample (binary only).
 #
 # Random numbers
 #   - Bootstrap intervals (2+ scoreable samples): set.seed(seed) inside
@@ -322,6 +335,9 @@ external_ci <- list()
 
 for (method in names(learners_best)) {
   model <- learners_best[[method]]
+  # Where this model's log stands before its predictions below; after them,
+  # the new rows show whether the majority-class stand-in answered.
+  rows_before <- log_rows(model)
 
   # Probabilities for every usable sample, labeled or not. predict_newdata()
   # runs the full trained pipeline (imputation, scaling, ...) with the values
@@ -388,7 +404,19 @@ for (method in names(learners_best)) {
       ) %>% mutate(method = method, group = g, n = length(g_rows))
     }
   }
+
+  # Did the majority-class stand-in answer in any of the predictions above
+  # (learner_fallback)? They all predict the external samples (all usable
+  # ones, then the scoreable ones, then each group's), so one record covers
+  # them, counted on the usable samples. Warned about and recorded as
+  # "external test set"; otherwise an older record of it is cleared
+  # (report_stand_in_answer(), R/tabflux_training_helpers.R).
+  report_stand_in_answer(model, rows_before, method, "external test set", nrow(newdata), save_dir)
 }
+
+# Every answer of the stand-in so far, external test set included, in one
+# table (metrics/stand_in_log.csv).
+gather_stand_in_log(save_dir, metrics_dir, names(methods))
 
 # ── 6. Exports ────────────────────────────────────────────────────────────────
 # One row per predicted sample x method, with label, QC, and probabilities

@@ -4,7 +4,10 @@
 # Report section "Train models". This code was the chunk "classification" of
 # the former notebook analysis/tabflux.qmd; it is copied below unchanged, apart
 # from three comments, which now say "stage seed" instead of "step seed" or
-# "this step's seed", and "rerun" instead of "re-render".
+# "this step's seed", and "rerun" instead of "re-render"; the comment on
+# learner_fallback; and one line, with the comment above it, that starts the
+# run folder's record of the majority-class stand-in afresh
+# (start_stand_in_record()).
 #
 # What it is for
 #   Tunes and fits the final model of every picked method on all training samples.
@@ -30,11 +33,13 @@
 #   - files: <method>_tuned_instance.rds / _tuned_learner.rds from an earlier run in
 #     the same folder: a method with a finished search and a saved model is
 #     skipped (nothing is loaded), except TabPFN: its saved model is read to check
-#     it, and one saved by TabFlux 1.6.0 or earlier (with a stand-in that could
-#     answer for it) or one that cannot be read is refit from the archive
-#     (saved_learner_is_current(), R/tabflux_training_helpers.R); one with only
-#     the archive, or an unfinished one, has its best saved setting refit without
-#     a new search. Neither file is checked against the current data.
+#     it, and one saved by TabFlux 1.6.0 or earlier (with a stand-in inside the
+#     pipeline that could answer for it unrecorded) or one that cannot be read is
+#     refit from the archive (saved_learner_is_current(),
+#     R/tabflux_training_helpers.R); one with only the archive, or an unfinished
+#     one, has its best saved setting refit without a new search. Neither file is
+#     checked against the current data. A saved archive is read for answers of
+#     the majority-class stand-in, as after a new search.
 #
 # What it does
 #   1. Builds the untuned learners, all predicting class probabilities. With TabPFN
@@ -42,7 +47,9 @@
 #      (the R processes that tune each R learner in parallel).
 #   2. Sets R's parallel back end (future), picks xgboost's early-stopping metrics
 #      and counts the training data (smallest class, taxa, samples).
-#   3. train_methods(), method by method: joins graph and learner, builds one search
+#   3. Starts the run folder's record of the majority-class stand-in afresh
+#      (stand_in.csv, header only).
+#   4. train_methods(), method by method: joins graph and learner, builds one search
 #      space (preprocessing ranges + the learner's own settings), picks the inner
 #      resampling itself (whole groups when there is a group column; step 09's
 #      inner_resampling, set by an explicit evaluation.inner, is not passed here)
@@ -53,6 +60,10 @@
 #      when evaluation.prior_correction is on) and log-loss, takes one setting
 #      from the Pareto front (settings no other beats on both) by
 #      execution.tuning_selection, refits it on all of task_train, saves it.
+#      With learner_fallback every learner has the majority-class stand-in
+#      behind it: its answers during tuning are warned about and recorded
+#      (stand_in.csv), and so is a refit it answers for (a warning; step 14
+#      records it).
 #
 # Produces
 #   - <method>_tuned_learner, for each method fitted in this run -> step 14 (looked
@@ -63,7 +74,10 @@
 #   - files in the run folder: <method>_tuned_instance.rds (every setting tried, with
 #     scores) -> this step on a later run; <method>_tuned_learner.rds (the refit
 #     model) -> steps 14, 15, 19 when not in memory; timings.csv (time per learner
-#     fitted now) -> step 14, into metrics/timings.csv.
+#     fitted now) -> step 14, into metrics/timings.csv; stand_in.csv (started
+#     afresh, then the rows "tuning": answers of the majority-class stand-in
+#     during tuning, with learner_fallback) -> steps 14, 15, 18 and 19 add
+#     their rows and gather them into metrics/stand_in_log.csv.
 #   - in the report: per method the search space, workers, Pareto-front summary (its
 #     own tuning scores, not comparable between learners), refit and time.
 #
@@ -161,9 +175,11 @@ num_obs <- training_stats$num_obs
 #   inner_folds / inner_repeats – the (repeated) k-fold inner resampling used
 #                      when tuning is not leave-one-group-out
 #                      (evaluation.inner_folds / inner_repeats).
-#   learner_fallback – run each fit in a separate R process and fall back to a
-#                      majority-class model when it errors, so one bad setting
-#                      does not abort hours of tuning.
+#   learner_fallback – put the majority-class stand-in behind every learner,
+#                      TabPFN included: a fit or prediction that fails is
+#                      answered by it, so one bad setting does not abort hours
+#                      of tuning. Every answer is warned about and recorded
+#                      (stand_in.csv, then metrics/stand_in_log.csv).
 #   seed             – seed + 200, the stage seed of the final models. Every
 #                      learner tunes and refits from its own seed derived from
 #                      it and its name (learner_seed(),
@@ -171,6 +187,14 @@ num_obs <- training_stats$num_obs
 #                      model does not depend on which other learners are
 #                      picked, in which order, or on whether a finished
 #                      learner was skipped on a rerun.
+# The run folder's record of the majority-class stand-in (stand_in.csv, see
+# "The majority-class stand-in" in R/tabflux_training_helpers.R) starts afresh:
+# every result recorded there is checked again in this run (tuning here, also
+# when read back from disk; the final models, test sets and importance in
+# steps 14, 15, 18 and 19), so rows left by an earlier run in this folder must
+# go. The outer folds keep their own records, which a resumed run reads back
+# with the fold's saved predictions.
+start_stand_in_record(save_dir)
 set.seed(seed + 200L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")   # own seed AND generator kind, independent of what ran before
 learners_best <- train_methods(
   methods = methods,

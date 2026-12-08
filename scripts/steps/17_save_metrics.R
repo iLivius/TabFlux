@@ -2,7 +2,10 @@
 # Step 17 of 19: Save Metrics
 # =============================================================================
 # Report section "Save Metrics". This code was the chunk "save metrics" of the
-# former notebook analysis/tabflux.qmd; it is copied below unchanged.
+# former notebook analysis/tabflux.qmd; it is copied below unchanged, apart from
+# the column stand_in_folds of benchmark_metrics.csv and of the .rds bundle
+# (point 4 below): in how many outer folds the majority-class stand-in
+# answered for each method (preprocessing.learner_fallback).
 #
 # What it is for
 #   Writes this taxonomic level's performance numbers to the metrics/ folder of
@@ -15,6 +18,8 @@
 # Takes in
 #   - bench_df and bench_spread (made by step 14 Benchmark): the benchmark scores
 #     (mean over the outer folds, one row per method) and their SD across folds
+#   - fold_metrics (step 14): only its columns learner_id and stand_in (did the
+#     majority-class stand-in answer for that outer fold?)
 #   - pred_df and pred_ci (step 15 Prediction): internal test scores and their
 #     bootstrap intervals; both NULL when evaluation.test_split = 0
 #   - task_train, task_test (step 09 Define Task, cut to the selected taxa by step
@@ -38,17 +43,22 @@
 #      the uncertainty: sd across folds on benchmark rows, ci_low / ci_high
 #      (bootstrap 95 % interval) on test rows; the other cells stay empty (NA).
 #   4. Writes the files below, then prints a note and the wide table.
+#      benchmark_metrics.csv, and benchmark_metrics in the .rds bundle, is
+#      bench_df plus the column stand_in_folds (bench_export), counted from
+#      fold_metrics (NA when a fold has no record).
 #
 # Produces
 #   - files in metrics/ of the run folder:
 #       performance_metrics_long.csv -> scripts/run_multi_tax_levels.R checks it
 #         exists, then stacks it with the other levels' copies into
 #         performance_metrics_all_tax_levels.csv
-#       benchmark_metrics.csv (bench_df), test_metrics.csv (pred_df, only with an
-#         internal test set), performance_metrics_wide.csv,
-#         performance_metrics.rds (all six tables as one R object) -> the user
+#       benchmark_metrics.csv (bench_df plus stand_in_folds), test_metrics.csv
+#         (pred_df, only with an internal test set), performance_metrics_wide.csv,
+#         performance_metrics.rds (all six tables as one R object; its
+#         benchmark_metrics with stand_in_folds too) -> the user
 #   - train_metrics_wide, test_metrics_wide, metric_cols, performance_metrics_wide,
-#     performance_metrics_long: no later step uses them
+#     performance_metrics_long, stand_in_folds, bench_export: no later step uses
+#     them
 #   - in the report: the note naming the metrics folder, and the wide table
 #
 # Random numbers
@@ -136,7 +146,22 @@ if (!is.null(pred_ci)) {
 
 # Export everything: two summary CSVs, combined wide + long CSVs, and an RDS bundle
 # so the whole thing can be loaded in one readRDS() call later.
-readr::write_csv(bench_df, file.path(metrics_dir, "benchmark_metrics.csv"))
+# benchmark_metrics.csv gets one more column, stand_in_folds: in how many outer
+# folds the majority-class stand-in answered for the method
+# (preprocessing.learner_fallback; column stand_in of fold_metrics, step 14).
+# Above 0, the method's scores are partly the stand-in's. NA when a fold has
+# no record ("not recorded": saved before these records existed). Added to the
+# exported table only (bench_export: the CSV and the .rds bundle below):
+# bench_df itself keeps scores only, because the code above takes every column
+# of bench_df but the method names as a metric.
+stand_in_folds <- fold_metrics %>%
+  group_by(learner_id) %>%
+  summarise(
+    stand_in_folds = if (any(stand_in == "not recorded")) NA_integer_ else sum(stand_in != "none"),
+    .groups = "drop"
+  )
+bench_export <- bench_df %>% left_join(stand_in_folds, by = "learner_id")
+readr::write_csv(bench_export, file.path(metrics_dir, "benchmark_metrics.csv"))
 if (!is.null(pred_df)) {
   readr::write_csv(pred_df, file.path(metrics_dir, "test_metrics.csv"))
 }
@@ -144,7 +169,7 @@ readr::write_csv(performance_metrics_wide, file.path(metrics_dir, "performance_m
 readr::write_csv(performance_metrics_long, file.path(metrics_dir, "performance_metrics_long.csv"))
 saveRDS(
   list(
-    benchmark_metrics        = bench_df,
+    benchmark_metrics        = bench_export,
     benchmark_spread         = bench_spread,
     test_metrics             = pred_df,   # NULL when no internal test set exists
     test_metrics_ci          = pred_ci,

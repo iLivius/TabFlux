@@ -3,10 +3,15 @@
 # =============================================================================
 # Report section "Feature Importance". This code was the chunk "importance" of
 # the former notebook analysis/tabflux.qmd; it is copied below unchanged, apart
-# from one warning, reworded so it no longer speaks of renders, and the check
-# for samples answered by the stand-in model with the comment above it, which
-# no longer cover TabPFN (TabPFN has no stand-in any more: a failed TabPFN call
-# stops the run) and say "run" instead of "render".
+# from the records of the majority-class stand-in (preprocessing.learner_fallback,
+# see "The majority-class stand-in" in R/tabflux_training_helpers.R). They
+# replace the notebook's check for SHAP samples that got 0 for every taxon,
+# which guessed at stand-in answers: the step now reads them in the model's
+# log, skips the importance when the model to explain is the stand-in, warns
+# about and records stand-in answers among the importance's predictions (SHAP
+# values with any are not saved), gives a model read back from its .rds file
+# the stand-in of this run before its refit, and ends with the table of every
+# stand-in answer in the run.
 #
 # What it is for
 #   Finds the taxa the best model relies on to tell the classes apart (on its
@@ -39,16 +44,25 @@
 #     shap_sample_size_default, tabpfn_shap_max_rows, tabpfn_shap_sample_size,
 #     learner_fallback, num_threads, seed, save_dir, metrics_dir.
 #   - files: <method>_shap_values.rds in the run folder (SHAP), if an earlier run
-#     there saved it; <method>_tuned_learner.rds only when no in-memory copy exists.
+#     there saved it; <method>_tuned_learner.rds only when no in-memory copy
+#     exists; stand_in.csv in the run folder and its outer_fold_NN/ folders
+#     (the records of the majority-class stand-in, written by steps 13, 14, 15
+#     and 18).
 #
 # What it does
 #   1. Takes the training table (task_train's taxa) and labels from task_train
 #      and finds the model; of its three sources only the .rds copy is
-#      re-trained at this point (a TabPFN copy is re-trained in 3).
+#      re-trained at this point, with the majority-class stand-in of this run
+#      (learner_fallback), or none (a TabPFN copy is re-trained in 3).
 #   2. Picks the samples SHAP explains: all, or shap_max_rows drawn at random.
 #   3. TabPFN with SHAP only: a copy of the model gets memory-saving settings and
 #      is re-trained on task_train. SHAP explains this copy, on at most
 #      tabpfn_shap_max_rows samples, tabpfn_shap_sample_size draws each.
+#   Then, for every learner and both methods: if the fit of the model failed
+#   (fit_failed()), the majority-class stand-in answers for it, and the
+#   importance is not computed (a warning and a record instead of 6 and 7).
+#   For TabPFN with SHAP this holds for the model of step 14 and for the copy
+#   of 3: a copy that fits does not make up for a step 14 model that did not.
 #   4. Wraps the model for iml (an R package that explains a model by querying
 #      it): a function that turns iml's table into an mlr3 task and returns class
 #      probabilities, behind cache_reference_predictions(), which answers iml's
@@ -59,27 +73,36 @@
 #      already use several cores or the GPU. Set back to sequential at the end.
 #   6. perm: iml FeatureImp shuffles each taxon 100 times; bar chart and CSV of the
 #      median rise in classification error, with 5th-95th percentile bars.
+#      Stand-in answers among its predictions made in this R session are
+#      warned about and recorded (not those made in the worker processes).
 #   7. shap: reads the values back if <method>_shap_values.rds matches the model,
 #      samples and settings (saved_shap_matches()); else iml Shapley computes
 #      them sample by sample, prints the model-call count and saves them, unless
-#      a sample got 0 for every taxon from a learner backed by the dummy stand-in
-#      model for failed calls (any but TabPFN, with preprocessing.learner_fallback):
-#      then a warning and no save. Then a global ranking (mean |phi| per taxon, bar
-#      chart); a per-sample table with raw count, proportion and the value the
-#      model saw; per taxon x class the strength (mean |phi|) and direction
-#      (Spearman correlation, a correlation on ranks, of that value with phi;
-#      shap_class_summary()), one panel per class (binary: the positive class).
+#      the majority-class stand-in answered some of those predictions
+#      (learner_fallback): then a warning, a record and no save. Then a global
+#      ranking (mean |phi| per taxon, bar chart); a per-sample table with raw
+#      count, proportion and the value the model saw; per taxon x class the
+#      strength (mean |phi|) and direction (Spearman correlation, a correlation
+#      on ranks, of that value with phi; shap_class_summary()), one panel per
+#      class (binary: the positive class).
 #
 # Produces
-#   - objects (shap_all, shap_agg, shap_export, ...): not used later (last step).
+#   - objects (shap_all, shap_agg, shap_export, stand_in_log, ...): not used
+#     later (last step).
 #   - files in the run folder. SHAP: metrics/shap_values.csv, shap_importance.csv,
 #     shap_class_contributions.csv; figures/importance_shap.png,
 #     importance_by_class.png; <method>_shap_values.rds (if saved, see 7). perm:
 #     metrics/permutation_importance.csv, figures/importance_perm.png. Figures
 #     also as .svg when svglite is installed. -> read by the user
 #     (docs/workflow/importance.md); the .rds by this step in a later run.
+#   - the row "importance" of stand_in.csv in the run folder (only when the
+#     importance was skipped because the fit failed, or the stand-in answered
+#     some of its predictions); metrics/stand_in_log.csv, written again whatever
+#     importance.method says (every answer of the majority-class stand-in in
+#     the run) -> the user
 #   - in the report: the skip note, or the bar charts, the SHAP read-back or
-#     recompute note and model-call count, and any all-zero warning.
+#     recompute note and model-call count, and any stand-in warning; at the
+#     end, the table of every stand-in answer in the run, if there was one.
 #
 # Random numbers
 #   - Model read from the .rds only: set_learner_seed(seed + 200, method, "refit")
@@ -168,6 +191,7 @@ if (target %in% colnames(meta_df)) {
     if ("unmarshal" %in% names(imodel)) {
       try(imodel$unmarshal(), silent = TRUE)
     }
+    set_stand_in(imodel, method, learner_fallback)   # this run's stand-in, as in the Benchmark chunk
     set_learner_seed(seed + 200L, method, "refit")   # same model as the Benchmark chunk's refit
     imodel$train(task_train)
   }
@@ -212,6 +236,9 @@ if (target %in% colnames(meta_df)) {
   # inference stays on, and at most tabpfn_shap_max_rows training rows are
   # explained (config importance.*). The clone keeps learners_best untouched;
   # the changed settings only take effect after the re-train on task_train.
+  # benchmark_model keeps the model as found above (step 14's), for the check
+  # after this block.
+  benchmark_model <- imodel
   if (importance_method == "shap" && identical(method, "tabpfn")) {
     imodel <- imodel$clone(deep = TRUE)
     imodel <- set_param_if_present(imodel, c("device", "classif.tabpfn.device"), "auto")
@@ -233,6 +260,24 @@ if (target %in% colnames(meta_df)) {
       shap_row_ids <- sort(sample(shap_row_ids, size = tabpfn_shap_max_rows))
     }
   }
+
+  # Is there a model to explain? With preprocessing.learner_fallback, a model
+  # whose fit failed is answered for by the majority-class stand-in, which
+  # ignores the taxa: every importance would be 0, or noise. Checked on the
+  # model as found above (benchmark_model): if its fit failed, its test-set
+  # scores are the stand-in's, and step 14 said that no importance would be
+  # computed for it. Then on the model iml will query, the TabPFN copy refit
+  # above, whose fit can fail on its own (for the other learners both are the
+  # same model). A model that failed gets a warning and a record instead
+  # (below), with its own error.
+  failed_model <- if (fit_failed(benchmark_model)) {
+    benchmark_model
+  } else if (fit_failed(imodel)) {
+    imodel
+  } else {
+    NULL
+  }
+  explain_model <- is.null(failed_model)
 
   # A single-row data frame with the same column names, column types and
   # factor levels the training task had; used as a template to rebuild a
@@ -294,7 +339,9 @@ if (target %in% colnames(meta_df)) {
   if (!method %in% c("mlp", "tabpfn"))
     future::plan(future::multisession, workers = num_threads)
   
-  if (importance_method == "perm") {
+  if (!explain_model) {
+    report_importance_skip(failed_model, method, save_dir)
+  } else if (importance_method == "perm") {
     # Permutation importance: shuffle one feature column at a time, breaking its
     # link to the labels, and measure how much the model's error rises. A large
     # increase = the feature matters. loss = "ce" is iml's classification error
@@ -307,6 +354,9 @@ if (target %in% colnames(meta_df)) {
     # The shuffles are random draws (one stream per feature, through future,
     # taken from the generator at this point): seeded here, the scores are the
     # same on every render instead of depending on what ran before.
+    # rows_before marks where the model's log stands before the predictions,
+    # for the stand-in check after them. Counting rows draws no random number.
+    rows_before <- log_rows(imodel)
     set.seed(seed + 400L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
     feat_imp = FeatureImp$new(
       temp_pred,
@@ -314,6 +364,13 @@ if (target %in% colnames(meta_df)) {
       n.repetitions = 100,
       compare = "difference"
     )
+    # Did the majority-class stand-in answer some of these predictions
+    # (learner_fallback)? Then a warning and a record "importance"
+    # (report_importance_stand_in(), R/tabflux_training_helpers.R). Only the
+    # predictions made in this R session are seen: under the multisession
+    # plan above, the shuffled tables are predicted by copies of the model in
+    # the worker processes, whose logs stay there.
+    report_importance_stand_in(imodel, rows_before, method, save_dir, "permutation importance")
     
     # One row per feature; nothing limits how many features are ranked or
     # plotted. distinct() is only a safety net against duplicated feature
@@ -371,6 +428,9 @@ if (target %in% colnames(meta_df)) {
     #    it unchanged reads the values back instead of computing them again
     #    (saved_shap_matches()); any difference, and they are computed anew.
     #    For TabPFN that saves about 10 s per sample.
+    # Where the model's log stands before SHAP's first prediction, for the
+    # stand-in check below. Counting rows draws no random number.
+    rows_before <- log_rows(imodel)
     reference_prob <- stored_reference_prediction(predict_with_cache, imodel)
     shap_inputs <- list(
       shap_code_version = 1L,   # raise it when the computation below changes, so older saved values are not reused
@@ -426,33 +486,18 @@ if (target %in% colnames(meta_df)) {
         "SHAP: %d samples explained with %d model prediction calls (%d repeated requests answered from one stored prediction).\n",
         length(shap_row_ids), shap_calls$model_calls, shap_calls$reused_calls
       ))
-      # A sample whose values are all exactly 0 got the same prediction in
-      # every draw, however its taxa were changed. Two causes:
-      #  * failed prediction calls answered by the stand-in (dummy) model,
-      #    which ignores the taxa. Only a learner with the stand-in behind it
-      #    can do this: every learner except TabPFN, and only when
-      #    preprocessing.learner_fallback is true (configure_final_learner(),
-      #    R/tabflux_training_helpers.R). Without it, and always for TabPFN
-      #    (prepare_method_learner()), a failed call stops the run instead;
-      #  * a model that is certain about the sample whichever partner sample
-      #    iml mixes in, e.g. a kknn on a table where one class dominates.
-      #    These zeros are a real result.
-      # So the check runs only for learners with the stand-in. A flagged
-      # sample is shown in this report, but the values are not saved, so the
-      # next run computes them again instead of reading the zeros back.
-      # Every other learner's values are saved as they are.
-      has_stand_in <- isTRUE(learner_fallback) && !identical(method, "tabpfn")
-      n_flat_samples <- 0L
-      if (has_stand_in) {
-        flat_sample <- tapply(shap_all$phi, shap_all$sample_id, function(phi) all(phi == 0, na.rm = TRUE))
-        n_flat_samples <- sum(flat_sample)
-      }
-      if (n_flat_samples > 0) {
-        report_warning(sprintf(
-          "SHAP (%s): %d of the %d explained samples got 0 for every taxon: the model gave the same answer however their taxa were changed. Prediction calls that failed and were answered by the stand-in model (which ignores the taxa) do this; so does a model that is certain about those samples. None of this run's SHAP values were saved, so the next run computes them all again.",
-          methods[[method]], n_flat_samples, length(shap_row_ids)
-        ))
-      } else {
+      # Did the majority-class stand-in answer some of SHAP's predictions
+      # (learner_fallback: a prediction that failed, or samples the model
+      # left without probabilities)? Its answers ignore the taxa, so the
+      # values of the samples they touch are not the model's. Then a warning
+      # and a record "importance" (report_importance_stand_in(),
+      # R/tabflux_training_helpers.R), and the values are shown in this
+      # report but not saved, so the next run computes them again instead of
+      # reading them back. Otherwise they are saved. (Before, the notebook
+      # flagged samples that got 0 for every taxon, a guess that also caught
+      # models that are simply certain about a sample.)
+      n_stand_in_predictions <- report_importance_stand_in(imodel, rows_before, method, save_dir, "SHAP")
+      if (n_stand_in_predictions == 0) {
         saveRDS(list(inputs = shap_inputs, reference_prob = reference_prob, shap_all = shap_all), shap_file)
       }
     }
@@ -563,4 +608,14 @@ if (target %in% colnames(meta_df)) {
 future::plan(sequential)
 
 }  # end of the if-block skipped when importance.method = "none"
+
+# Every answer of the majority-class stand-in in this run, in one table: the
+# last step writes metrics/stand_in_log.csv once more
+# (gather_stand_in_log(), R/tabflux_training_helpers.R) and, if the stand-in
+# answered at all, prints the table, so the report ends with the full list.
+stand_in_log <- gather_stand_in_log(save_dir, metrics_dir, names(methods))
+if (nrow(stand_in_log) > 0) {
+  cat("\nAnswers of the majority-class stand-in in this run (metrics/stand_in_log.csv):\n")
+  print(stand_in_log, row.names = FALSE)
+}
 # ---- End of step code ----

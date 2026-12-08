@@ -1,9 +1,13 @@
 # Tests for R/tabflux_training_helpers.R: the MLP tuning setup, the
 # class-prior correction, the stop when tuning produced no usable setting, the
 # test for a search space with a single setting (TabPFN is then fitted once),
-# the stop when a TabPFN fit fails, the check that keeps a saved TabPFN model
-# from 1.6.0 or earlier from being reused, the count in the fallback warning,
-# and the per-learner seeds (one random stream per learner).
+# the stop when a TabPFN fit fails, and with preprocessing.learner_fallback the
+# majority-class stand-in that answers instead and is counted, the check that
+# keeps a saved TabPFN model from 1.6.0 or earlier from being reused, the
+# reading of the stand-in's answers from a learner's log, the warnings and
+# records of each result (stand_in.csv, metrics/stand_in_log.csv), the count
+# in the tuning warning, and the per-learner seeds (one random stream per
+# learner).
 # Run from the project root: Rscript tests/test_training_helpers.R
 suppressMessages({library(mlr3); library(mlr3tuning); library(mlr3torch); library(mlr3pipelines)
                   library(mlr3learners); library(mlr3hyperband); library(paradox); library(data.table)})
@@ -96,7 +100,11 @@ cat("PASS: TabPFN does not correct its own probabilities (balance_probabilities 
 # front is empty stands in for such a run: train_methods() finds it on disk
 # (the "archive present, learner missing" resume path), goes straight to the
 # refit, and must stop there. glmnet on iris keeps the set-up cheap; nothing
-# is tuned.
+# is tuned. (Failed fits do not lead to an empty front: with learner_fallback
+# off the first failure stops the tuning, before the archive is saved; with it
+# on, the majority-class stand-in scores every failed fit, and its answers are
+# counted instead, see further down. The stop guards against a saved archive
+# that holds no scored setting.)
 failed_dir <- file.path(tempdir(), "failed_tuning")
 dir.create(failed_dir, showWarnings = FALSE)
 empty_archive <- list(
@@ -148,24 +156,26 @@ stopifnot(!search_space_has_one_setting(ps(n = p_int(8, 8), frac = p_dbl(0.1, 0.
           !search_space_has_one_setting(ps(use = p_lgl())))
 cat("PASS: a real range (number, integer or yes/no) makes it more than one setting\n")
 
-# ── a failed TabPFN fit stops the run; no dummy answers for TabPFN ─────────
+# ── a failed TabPFN fit stops the run; no dummy inside the pipeline answers ──
 # TabPFN runs in a separate R process (prepare_method_learner()). mlr3 can let
 # a majority-class dummy answer when a fit in such a process fails; for TabPFN
-# that must never happen, or the run reports the dummy's chance-level scores
-# as TabPFN's. Before 1.7.0 it did happen, without a warning: the dummy sat on
-# the learner inside the preprocessing graph, and the check on the tuning
-# archive only saw the failures of the graph as a whole. Here classif.debug, a
-# test learner from mlr3, stands in for TabPFN: error_train = 1 makes it fail
-# in training, error_predict = 1 in prediction (where TabPFN does most of its
-# work), predict_missing = 0.5 returns no probabilities for half the samples.
-# It gets TabPFN's settings from prepare_method_learner(), sits behind a
-# one-step graph and is tuned once on the training rows, as train_methods()
-# tunes TabPFN. Its parameter x does nothing and only gives the tuner one
-# setting to try. Each fit runs in a separate R process, so this takes a few
-# seconds.
-tune_like_tabpfn <- function(debug_learner) {
+# that must never happen unrecorded, or the run reports the dummy's
+# chance-level scores as TabPFN's. Before 1.7.0 it did happen, without a
+# warning: the dummy sat on the learner inside the preprocessing graph, and
+# the check on the tuning archive only saw the failures of the graph as a
+# whole. Here classif.debug, a test learner from mlr3, stands in for TabPFN:
+# error_train = 1 makes it fail in training, error_predict = 1 in prediction
+# (where TabPFN does most of its work), predict_missing = 0.5 returns no
+# probabilities for half the samples. It gets TabPFN's settings from
+# prepare_method_learner(), sits behind a one-step graph, gets the stand-in of
+# learner_fallback or none (set_stand_in()) as train_methods() gives it, and
+# is tuned once on the training rows, as train_methods() tunes TabPFN. Its
+# parameter x does nothing and only gives the tuner one setting to try. Each
+# fit runs in a separate R process, so this takes a few seconds.
+tune_like_tabpfn <- function(debug_learner, learner_fallback = FALSE) {
   debug_learner <- prepare_method_learner("tabpfn", debug_learner, eval_metrics = NULL)
   debug_graph <- as_learner(po("scale") %>>% debug_learner)
+  set_stand_in(debug_graph, "tabpfn", learner_fallback)
   debug_tuning <- ti(tsk("iris"), debug_graph, rsmp("insample"),
                      msrs(c("classif.bacc", "classif.logloss")), trm("evals", n_evals = 1),
                      search_space = ps(classif.debug.x = p_dbl(0, 1)),
@@ -195,10 +205,57 @@ missing_error <- tryCatch({
   NULL
 }, error = function(e) conditionMessage(e))
 stopifnot(!is.null(missing_error), startsWith(missing_error, "TabPFN returned no probabilities"))
-cat("PASS: samples returned without probabilities stop the tuning; no stand-in answers for them\n")
+cat("PASS: samples returned without probabilities stop the tuning; no dummy inside the pipeline answers for them\n")
 working_tuning <- tune_like_tabpfn(lrn("classif.debug", predict_type = "prob"))
 stopifnot(nrow(working_tuning$archive$data) == 1, sum(working_tuning$archive$data$errors) == 0)
 cat("PASS: the same learner without errors is tuned as usual\n")
+
+# With learner_fallback on, TabPFN gets the same majority-class stand-in as
+# every learner, behind its whole pipeline (set_stand_in(): "evaluate", in this
+# R session). The same three failures then do not stop the tuning: the
+# stand-in answers for every sample of the failed fit or prediction, and
+# tuning_stand_in_fits() counts it, with TabPFN's error as the cause.
+expected_cause <- c(train = "the fit failed: TabPFN failed (train): ",
+                    predict = "the prediction failed: TabPFN failed (predict): ")
+for (stage in c("train", "predict")) {
+  failing_learner <- lrn("classif.debug", predict_type = "prob")
+  failing_learner$param_set$set_values(.values = stats::setNames(list(1), paste0("error_", stage)))
+  stand_in_tuning <- tune_like_tabpfn(failing_learner, learner_fallback = TRUE)
+  fits <- tuning_stand_in_fits(stand_in_tuning)
+  stopifnot(fits$n_answered == 1, fits$n_fits == 1, fits$n_evaluations == 1, fits$n_folds == 1,
+            startsWith(fits$cause, expected_cause[[stage]]),
+            grepl("Error from classif.debug", fits$cause, fixed = TRUE),
+            !grepl("This happened in PipeOp", fits$cause, fixed = TRUE), !grepl("\n", fits$cause))
+  # A tuning of one fit gets the short warning: there is no setting to compare.
+  stopifnot(startsWith(tuning_stand_in_message("tabpfn", fits),
+                       paste0("tabpfn, tuning: the majority-class stand-in answered for the only fit of the tuning, because ",
+                              expected_cause[[stage]])))
+}
+cat("PASS: with learner_fallback, a TabPFN-style learner that fails in training or in prediction is answered for by the stand-in, and counted with its cause\n")
+stand_in_tuning <- tune_like_tabpfn(lrn("classif.debug", predict_type = "prob", predict_missing = 0.5),
+                                    learner_fallback = TRUE)
+fits <- tuning_stand_in_fits(stand_in_tuning)
+stopifnot(fits$n_answered == 1,
+          fits$cause == "the prediction failed: TabPFN returned no probabilities for some samples (NaN)")
+cat("PASS: with learner_fallback, samples TabPFN returns without probabilities are answered for by the stand-in, and counted\n")
+# Kept: the records further down use it as a tuning with the stand-in but
+# without an answer of it.
+working_stand_in_tuning <- tune_like_tabpfn(lrn("classif.debug", predict_type = "prob"), learner_fallback = TRUE)
+stopifnot(tuning_stand_in_fits(working_stand_in_tuning)$n_answered == 0)
+cat("PASS: with learner_fallback, a TabPFN-style learner without errors has no stand-in answer\n")
+# The same in a fitted pipeline, as in steps 14 to 19: for samples returned
+# without probabilities TabPFN's own fallback raises an error, so the whole
+# prediction fails and the stand-in answers for all samples, not only for
+# those without probabilities.
+nan_learner <- prepare_method_learner("tabpfn", lrn("classif.debug", predict_type = "prob", predict_missing = 0.5),
+                                      eval_metrics = NULL)
+nan_pipeline <- set_stand_in(as_learner(po("scale") %>>% nan_learner), "tabpfn", TRUE)
+nan_pipeline$train(tsk("iris"))
+invisible(nan_pipeline$predict(tsk("iris")))
+nan_answer <- stand_in_answer(nan_pipeline)
+stopifnot(identical(nan_answer$samples, "all"),
+          nan_answer$cause == "the prediction failed: TabPFN returned no probabilities for some samples (NaN)")
+cat("PASS: with learner_fallback, a fitted TabPFN-style pipeline that returns samples without probabilities is answered for by the stand-in for all samples\n")
 
 # ── a saved TabPFN model from 1.6.0 or earlier is not reused ─────────────────
 # TabFlux 1.6.0 saved TabPFN with a majority-class stand-in
@@ -218,23 +275,30 @@ old_inner$encapsulate("callr", fallback = lrn("classif.featureless", predict_typ
 saveRDS(as_learner(po("scale") %>>% old_inner), old_file)
 broken_file <- file.path(saved_dir, "broken_tuned_learner.rds")
 writeLines("a file cut short", broken_file)
+# A model saved now with learner_fallback on: TabPFN keeps its own fallback,
+# which never answers, and the recorded stand-in sits behind the whole
+# pipeline. It is reused.
+fallback_file <- file.path(saved_dir, "fallback_tuned_learner.rds")
+fallback_inner <- prepare_method_learner("tabpfn", lrn("classif.debug", predict_type = "prob"), eval_metrics = NULL)
+saveRDS(set_stand_in(as_learner(po("scale") %>>% fallback_inner), "tabpfn", TRUE), fallback_file)
 invisible(capture.output({   # the function prints why it refuses a file
   current_ok <- saved_learner_is_current(current_file, "tabpfn")
   old_ok <- saved_learner_is_current(old_file, "tabpfn")
   broken_ok <- saved_learner_is_current(broken_file, "tabpfn")
+  fallback_ok <- saved_learner_is_current(fallback_file, "tabpfn")
 }))
-stopifnot(isTRUE(current_ok), isFALSE(old_ok), isFALSE(broken_ok))
-cat("PASS: a saved TabPFN model is reused only if it can be read and no stand-in can answer for it\n")
+stopifnot(isTRUE(current_ok), isFALSE(old_ok), isFALSE(broken_ok), isTRUE(fallback_ok))
+cat("PASS: a saved TabPFN model is reused only if it can be read and no stand-in inside the pipeline can answer for it\n")
 stopifnot(isTRUE(saved_learner_is_current(broken_file, "ranger")))
 cat("PASS: the saved models of the other learners are not checked here\n")
 
-# ── the fallback warning counts failed fits out of all fits ──────────────────
-# With preprocessing.learner_fallback, the fallback learner scores a failed
-# fit and train_methods() warns. Each setting is fitted once per inner fold,
-# and the archive counts failed fits per setting. Here classif.debug fails in
-# training with probability 0, 0.5 or 1 (3 settings, each evaluated once on 4
-# folds = 12 fits; the setting at 1 fails all 4): the warning must count the
-# failed fits out of 12, not out of the 3 settings.
+# ── the tuning warning counts the stand-in's fits out of all fits ────────────
+# With preprocessing.learner_fallback, the majority-class stand-in scores a
+# failed fit and train_methods() warns. Each setting is fitted once per inner
+# fold. Here classif.debug fails in training with probability 0, 0.5 or 1 (3
+# settings, each evaluated once on 4 folds = 12 fits; the setting at 1 fails
+# all 4): the warning must count the answered fits out of 12, not out of the
+# 3 settings, and agree with the archive's own count of failed fits.
 fallback_debug <- lrn("classif.debug", predict_type = "prob", error_train = to_tune(c(0, 0.5, 1)))
 fallback_debug$encapsulate("evaluate", fallback = lrn("classif.featureless", predict_type = "prob"))
 fallback_tuning <- ti(tsk("sonar"), fallback_debug, rsmp("cv", folds = 4), msr("classif.bacc"),
@@ -242,12 +306,261 @@ fallback_tuning <- ti(tsk("sonar"), fallback_debug, rsmp("cv", folds = 4), msr("
 set.seed(3)
 invisible(capture.output(suppressWarnings(tnr("grid_search")$optimize(fallback_tuning))))
 n_failed <- sum(fallback_tuning$archive$data$errors)
-fits_message <- failed_tuning_fits_message("debug", fallback_tuning)
-stopifnot(n_failed >= 4, n_failed <= 8,
-          startsWith(fits_message, sprintf("debug: %d of 12 fits during tuning failed (3 evaluations, each fitted on 4 inner folds)", n_failed)))
-cat("PASS: the fallback warning counts failed fits out of evaluations x inner folds\n")
-stopifnot(is.null(failed_tuning_fits_message("debug", working_tuning)))
-cat("PASS: no warning when no fit failed\n")
+fits <- tuning_stand_in_fits(fallback_tuning)
+fits_message <- tuning_stand_in_message("debug", fits)
+stopifnot(n_failed >= 4, n_failed <= 8, fits$n_answered == n_failed, fits$n_fits == 12,
+          startsWith(fits_message, sprintf("debug, tuning: the majority-class stand-in answered for %d of 12 fits (3 evaluations, each fitted on 4 inner folds); the first time because the fit failed: ", n_failed)))
+cat("PASS: the tuning warning counts the stand-in's fits out of evaluations x inner folds\n")
+stopifnot(is.null(tuning_stand_in_message("debug", tuning_stand_in_fits(working_stand_in_tuning))))
+cat("PASS: no warning when the stand-in answered for no fit\n")
+# A saved tuning, read back as train_methods() reads it on a resumed run,
+# still holds the log of every fit: the count is the same.
+saved_tuning_file <- file.path(tempdir(), "fallback_tuning.rds")
+saveRDS(fallback_tuning, saved_tuning_file)
+stopifnot(identical(tuning_stand_in_fits(readRDS(saved_tuning_file)), fits))
+cat("PASS: a tuning read back from its .rds file gives the same count\n")
+# Samples returned without probabilities raise no error: the archive's
+# errors column stays at 0, but the stand-in answered for them, and the
+# count must say so (predict_missing = 0.5: half the samples of every fit).
+missing_debug <- lrn("classif.debug", predict_type = "prob", predict_missing = 0.5, x = to_tune(c(0.2, 0.8)))
+missing_debug$encapsulate("evaluate", fallback = lrn("classif.featureless", predict_type = "prob"))
+missing_tuning <- ti(tsk("sonar"), missing_debug, rsmp("cv", folds = 3), msr("classif.bacc"),
+                     trm("none"), store_benchmark_result = TRUE)
+invisible(capture.output(suppressWarnings(tnr("grid_search")$optimize(missing_tuning))))
+missing_fits <- tuning_stand_in_fits(missing_tuning)
+stopifnot(sum(missing_tuning$archive$data$errors) == 0, missing_fits$n_answered == 6, missing_fits$n_fits == 6,
+          missing_fits$cause == "the learner returned samples without probabilities")
+cat("PASS: fits with samples returned without probabilities are counted, which the archive's errors column misses\n")
+
+# ── reading the stand-in's answers from a learner's log ──────────────────────
+# The checks of steps 14 to 19 read the log of a fitted pipeline learner
+# (stand_in_answer(), fit_failed(), stand_in_calls()). Here classif.debug sits
+# behind a one-step graph, with the stand-in that set_stand_in() gives every
+# learner but TabPFN: a separate R process ("callr"), so each fit and
+# prediction takes about a second.
+# mlr3 would also print each failure to the console; that is switched off
+# here. It does not change what is written to the learners' logs.
+lgr::get_logger("mlr3")$set_threshold("off")
+debug_pipeline <- function(...) {
+  as_learner(po("scale") %>>% lrn("classif.debug", predict_type = "prob", ...))
+}
+iris_task <- tsk("iris")
+# A failed fit: no model of the learner, and every prediction is the
+# stand-in's, for all samples, with the fit's error as the cause.
+failed_fit <- set_stand_in(debug_pipeline(error_train = 1), "glmnet", TRUE)
+stopifnot(identical(failed_fit$encapsulation[["train"]], "callr"))
+failed_fit$train(iris_task)
+stopifnot(fit_failed(failed_fit), is.null(failed_fit$model),
+          grepl("Error from classif.debug", fit_failure_message(failed_fit), fixed = TRUE))
+rows_before <- log_rows(failed_fit)
+p1 <- failed_fit$predict(iris_task)
+answer <- stand_in_answer(failed_fit, rows_before)
+stopifnot(identical(answer$samples, "all"), startsWith(answer$cause, "the fit failed: "),
+          !grepl("This happened in PipeOp", answer$cause, fixed = TRUE), !grepl("\n", answer$cause),
+          nchar(answer$cause) <= 316,   # "the fit failed: " + at most 300 characters
+          all(p1$prob[, "setosa"] == p1$prob[1, "setosa"]))   # the class frequencies, the same for every sample
+rows_second <- log_rows(failed_fit)
+invisible(failed_fit$predict(iris_task))
+stopifnot(log_rows(failed_fit) == rows_second + 1,          # one row per prediction
+          identical(stand_in_answer(failed_fit, rows_second)$samples, "all"),   # the failed fit counts for later predictions
+          stand_in_calls(failed_fit, rows_before) == 2)
+cat("PASS: a failed fit: no model, every prediction answered by the stand-in, with the fit's error as the cause\n")
+# A failed prediction of a fitted model: all samples, the prediction's error.
+failed_predict <- set_stand_in(debug_pipeline(error_predict = 1), "glmnet", TRUE)
+failed_predict$train(iris_task)
+stopifnot(!fit_failed(failed_predict))
+rows_before <- log_rows(failed_predict)
+invisible(failed_predict$predict(iris_task))
+answer <- stand_in_answer(failed_predict, rows_before)
+stopifnot(identical(answer$samples, "all"), startsWith(answer$cause, "the prediction failed: "))
+cat("PASS: a failed prediction is answered by the stand-in for all samples, with the prediction's error as the cause\n")
+# Samples returned without probabilities: only those are the stand-in's.
+# mlr3's log does not say how many, so neither does the answer ("missing").
+some_missing <- set_stand_in(debug_pipeline(predict_missing = 0.5), "glmnet", TRUE)
+some_missing$train(iris_task)
+rows_before <- log_rows(some_missing)
+invisible(some_missing$predict(iris_task))
+answer <- stand_in_answer(some_missing, rows_before)
+stopifnot(identical(answer$samples, "missing"),
+          answer$cause == "the learner returned samples without probabilities",
+          answered_samples_text(answer$samples, 150) == "the samples returned without probabilities (some or all of the 150)")
+cat("PASS: samples without probabilities are answered by the stand-in, recorded as the samples returned without probabilities\n")
+# A prediction without trouble: nothing, also when the learner prints a
+# message of its own (the log then has rows that are no stand-in answer).
+working_fit <- set_stand_in(debug_pipeline(message_predict = 1), "glmnet", TRUE)
+working_fit$train(iris_task)
+rows_before <- log_rows(working_fit)
+invisible(working_fit$predict(iris_task))
+stopifnot(!fit_failed(working_fit), log_rows(working_fit) > rows_before,
+          is.null(stand_in_answer(working_fit, rows_before)), stand_in_calls(working_fit, rows_before) == 0)
+cat("PASS: a learner's own messages in the log are not taken for stand-in answers\n")
+# A warning whose message has several strings (mlr3misc's warningf() makes
+# such warnings) stays in the log as it is: the checks must read it, and find
+# no stand-in answer in it.
+two_line_warning <- function(x) {
+  warning(structure(class = c("warning", "condition"),
+                    list(message = c("line one", "line two"), call = NULL)))
+  x
+}
+two_line_fit <- as_learner(po("colapply", applicator = two_line_warning) %>>%
+                             lrn("classif.debug", predict_type = "prob"))
+two_line_fit$encapsulate("evaluate", fallback = stand_in_learner())
+two_line_fit$train(iris_task)
+invisible(two_line_fit$predict(iris_task))
+stopifnot(log_rows(two_line_fit) > 0, is.null(stand_in_answer(two_line_fit)),
+          stand_in_calls(two_line_fit) == 0)
+cat("PASS: a warning with a message of several strings is read from the log, and not taken for a stand-in answer\n")
+# learner_fallback off for a model read back from a file that was saved with
+# the stand-in: set_stand_in() takes it away, so a failed fit stops the run.
+saved_with_stand_in <- file.path(tempdir(), "saved_with_stand_in.rds")
+saveRDS(set_stand_in(debug_pipeline(error_train = 1), "glmnet", TRUE), saved_with_stand_in)
+read_back <- set_stand_in(readRDS(saved_with_stand_in), "glmnet", FALSE)
+stopifnot(identical(read_back$encapsulation[["train"]], "none"), is.null(read_back$fallback))
+refit_error <- tryCatch({ read_back$train(iris_task); NULL }, error = function(e) conditionMessage(e))
+stopifnot(!is.null(refit_error), grepl("Error from classif.debug", refit_error, fixed = TRUE))
+cat("PASS: with learner_fallback off, a model saved with the stand-in loses it, and a failed fit stops\n")
+stopifnot(identical(set_stand_in(debug_pipeline(), "tabpfn", TRUE)$encapsulation[["train"]], "evaluate"))
+cat("PASS: TabPFN's pipeline gets its stand-in in this R session (evaluate), the others in a separate process (callr)\n")
+
+# ── the records: stand_in.csv and metrics/stand_in_log.csv ───────────────────
+# record_stand_in() keeps one row per learner and result in a folder's
+# stand_in.csv, replacing it on a new record and removing it when the
+# stand-in did not answer; the file stays, with its header only when empty.
+# gather_stand_in_log() collects the run folder's rows and the folds', in
+# that order, the folds' named, keeps only the run's methods, and always
+# writes metrics/stand_in_log.csv.
+record_run <- file.path(tempdir(), "stand_in_record_run")
+unlink(record_run, recursive = TRUE)
+dir.create(file.path(record_run, "metrics"), recursive = TRUE)
+dir.create(file.path(record_run, "outer_fold_01"))
+dir.create(file.path(record_run, "outer_fold_02"))
+start_stand_in_record(record_run)
+stopifnot(file.exists(file.path(record_run, "stand_in.csv")),
+          nrow(read.csv(file.path(record_run, "stand_in.csv"))) == 0)
+record_stand_in(record_run, "glmnet", "tuning", "2 of 12 fits", "the fit failed: x")
+record_stand_in(record_run, "glmnet", "tuning", "3 of 12 fits", "the fit failed: y")   # replaces the row above
+record_stand_in(record_run, "ranger", "final model", "every prediction of the model", "the fit failed: z")
+record_stand_in(record_run, "ranger", "final model", answered = NULL)                  # removes it
+record_stand_in(file.path(record_run, "outer_fold_02"), "glmnet", "test part", "all 12 samples", "the fit failed: x")
+record_stand_in(file.path(record_run, "outer_fold_02"), "kknn", "test part",
+                "the samples returned without probabilities (some or all of the 12)", "w")
+record_stand_in(file.path(record_run, "outer_fold_01"), "glmnet", "test part", "none")   # checked, no answer
+run_rows <- read.csv(file.path(record_run, "stand_in.csv"), colClasses = "character")
+stopifnot(nrow(run_rows) == 1, run_rows$answered == "3 of 12 fits")
+cat("PASS: record_stand_in() replaces a learner's row for a result, and removes it when nothing was answered\n")
+log_table <- gather_stand_in_log(record_run, file.path(record_run, "metrics"), c("glmnet", "ranger"))
+log_file <- read.csv(file.path(record_run, "metrics", "stand_in_log.csv"), colClasses = "character")
+stopifnot(identical(names(log_file), c("method", "where", "answered", "cause")),
+          # kknn is not in the run; glmnet's "none" in fold 1 is no answer
+          identical(log_file$where, c("tuning", "outer fold 2, test part")),
+          identical(log_table$where, log_file$where))
+cat("PASS: gather_stand_in_log() lists the run folder's rows, then the folds', named, for the run's methods only, without the rows 'none'\n")
+empty_run <- file.path(tempdir(), "stand_in_record_empty")
+unlink(empty_run, recursive = TRUE)
+dir.create(file.path(empty_run, "metrics"), recursive = TRUE)
+invisible(gather_stand_in_log(empty_run, file.path(empty_run, "metrics"), "glmnet"))
+empty_log <- read.csv(file.path(empty_run, "metrics", "stand_in_log.csv"))
+stopifnot(nrow(empty_log) == 0, identical(names(empty_log), c("method", "where", "answered", "cause")))
+cat("PASS: without any answer, metrics/stand_in_log.csv is written with its header only\n")
+# report_stand_in_answer(): a warning naming the learner, the result and the
+# samples, and a record; nothing and no record when the stand-in did not answer.
+answer_dir <- file.path(tempdir(), "stand_in_answer_dir")
+unlink(answer_dir, recursive = TRUE); dir.create(answer_dir)
+rows_before <- log_rows(failed_fit)
+invisible(failed_fit$predict(iris_task))
+warning_text <- NULL
+withCallingHandlers(
+  report_stand_in_answer(failed_fit, rows_before, "glmnet", "test set", iris_task$nrow, answer_dir),
+  warning = function(w) { warning_text <<- conditionMessage(w); invokeRestart("muffleWarning") })
+answer_rows <- read.csv(file.path(answer_dir, "stand_in.csv"), colClasses = "character")
+stopifnot(startsWith(warning_text, "glmnet, test set: the majority-class stand-in answered for all 150 samples, because the fit failed: "),
+          nrow(answer_rows) == 1, answer_rows$answered == "all 150 samples")
+rows_before <- log_rows(working_fit)
+invisible(working_fit$predict(iris_task))
+stopifnot(is.null(report_stand_in_answer(working_fit, rows_before, "glmnet", "test set", iris_task$nrow, answer_dir)),
+          nrow(read.csv(file.path(answer_dir, "stand_in.csv"))) == 0)
+cat("PASS: report_stand_in_answer() warns and records an answer, and clears the record when there is none\n")
+
+# The other reports, one per kind of result. Each must warn, naming the
+# learner and the result, and write its row in stand_in.csv; or, when the
+# stand-in did not answer, give no warning and clear the row:
+#   report_tuning_stand_in()      - after tuning ("tuning"); in a fold's
+#                                   folder the warning names the fold;
+#   report_final_model_stand_in() - after the final fit ("final model");
+#   report_importance_skip()      - no importance for a failed fit;
+#   report_importance_stand_in()  - stand-in answers during the importance.
+# The learners and tunings are those of the sections above.
+catch_warnings <- function(expr) {
+  texts <- character()
+  value <- withCallingHandlers(expr, warning = function(w) {
+    texts <<- c(texts, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  })
+  list(value = value, warnings = texts)
+}
+read_record <- function(dir) read.csv(file.path(dir, "stand_in.csv"), colClasses = "character")
+reports_dir <- file.path(tempdir(), "stand_in_reports")
+unlink(reports_dir, recursive = TRUE)
+dir.create(file.path(reports_dir, "outer_fold_03"), recursive = TRUE)
+
+tuning_report <- catch_warnings(report_tuning_stand_in("debug", fallback_tuning, reports_dir))
+tuning_row <- read_record(reports_dir)
+stopifnot(length(tuning_report$warnings) == 1,
+          startsWith(tuning_report$warnings, sprintf("debug, tuning: the majority-class stand-in answered for %d of 12 fits", n_failed)),
+          nrow(tuning_row) == 1, tuning_row$where == "tuning",
+          tuning_row$answered == sprintf("%d of 12 fits", n_failed), startsWith(tuning_row$cause, "the fit failed: "))
+fold_report <- catch_warnings(report_tuning_stand_in("debug", fallback_tuning, file.path(reports_dir, "outer_fold_03")))
+stopifnot(length(fold_report$warnings) == 1, startsWith(fold_report$warnings, "debug, outer fold 3, tuning: "),
+          read_record(file.path(reports_dir, "outer_fold_03"))$where == "tuning")
+quiet_tuning <- catch_warnings(report_tuning_stand_in("debug", working_stand_in_tuning, reports_dir))
+stopifnot(length(quiet_tuning$warnings) == 0, nrow(read_record(reports_dir)) == 0)
+cat("PASS: report_tuning_stand_in() warns and records the tuning's answers, names a fold's tuning, and clears the record when there are none\n")
+
+final_report <- catch_warnings(report_final_model_stand_in(failed_fit, "glmnet", reports_dir))
+final_row <- read_record(reports_dir)
+stopifnot(isTRUE(final_report$value), length(final_report$warnings) == 1,
+          startsWith(final_report$warnings, "glmnet, final model: the fit failed: "),
+          nrow(final_row) == 1, final_row$where == "final model",
+          final_row$answered == "every prediction of the model")
+good_final <- catch_warnings(report_final_model_stand_in(working_fit, "glmnet", reports_dir))
+stopifnot(isFALSE(good_final$value), length(good_final$warnings) == 0, nrow(read_record(reports_dir)) == 0)
+cat("PASS: report_final_model_stand_in() warns and records a failed final fit, and clears the record after a good one\n")
+
+skip_report <- catch_warnings(report_importance_skip(failed_fit, "glmnet", reports_dir))
+skip_row <- read_record(reports_dir)
+stopifnot(length(skip_report$warnings) == 1,
+          startsWith(skip_report$warnings, "glmnet, importance: not computed, because the model to explain is the majority-class stand-in (the fit failed: "),
+          nrow(skip_row) == 1, skip_row$where == "importance",
+          skip_row$answered == "every prediction; importance not computed")
+rows_before <- log_rows(failed_predict)
+invisible(failed_predict$predict(iris_task))
+invisible(failed_predict$predict(iris_task))
+importance_report <- catch_warnings(report_importance_stand_in(failed_predict, rows_before, "glmnet", reports_dir, "SHAP"))
+importance_row <- read_record(reports_dir)
+stopifnot(importance_report$value == 2, length(importance_report$warnings) == 1,
+          startsWith(importance_report$warnings, "glmnet, importance: the majority-class stand-in answered 2 of the model's predictions for the SHAP, because the prediction failed: "),
+          nrow(importance_row) == 1, importance_row$answered == "2 predictions (SHAP)")
+rows_before <- log_rows(working_fit)
+invisible(working_fit$predict(iris_task))
+quiet_importance <- catch_warnings(report_importance_stand_in(working_fit, rows_before, "glmnet", reports_dir, "SHAP"))
+stopifnot(quiet_importance$value == 0, length(quiet_importance$warnings) == 0, nrow(read_record(reports_dir)) == 0)
+cat("PASS: report_importance_skip() and report_importance_stand_in() warn and record, and the record is cleared when the stand-in did not answer\n")
+
+# The small helpers of the warnings: how a result is named (a fold's folder
+# puts the fold in front), counts with their noun, and the failure message,
+# which loses the graph step's name and its full stop and is cut at 300
+# characters.
+stopifnot(stand_in_label(file.path("run", "outer_fold_02"), "tuning") == "outer fold 2, tuning",
+          stand_in_label(file.path("run", "outer_fold_12"), "test part") == "outer fold 12, test part",
+          stand_in_label("run", "tuning") == "tuning",
+          count_text(1, "inner fold", "inner folds") == "1 inner fold",
+          count_text(4, "inner fold", "inner folds") == "4 inner folds")
+framed_error <- simpleError("Error from the learner.\nThis happened in PipeOp classif.debug's $train()")
+long_error <- simpleError(paste(rep("word", 100), collapse = " "))   # 499 characters
+cut_message <- short_failure_message(long_error)
+stopifnot(short_failure_message(framed_error) == "Error from the learner",
+          nchar(cut_message) == 300, endsWith(cut_message, " [...]"))
+cat("PASS: the warnings name a fold's results, count with the right noun, and shorten failure messages\n")
 
 # ── one random stream per learner ────────────────────────────────────────────
 # Every learner tunes and refits from its own seed (learner_seed()), derived

@@ -162,11 +162,12 @@ tabflux_default_config <- function() {
     #                           is a one-point grid either way. The notebook's
     #                           "task" chunk turns it off below 500 samples or
     #                           25 features, where the shortcuts save nothing.
-    #   learner_fallback      – run each fit in a separate R process; a fit that
-    #                           errors is replaced by a majority-class stand-in
-    #                           and a warning counts the failures (TabPFN stops
-    #                           instead; so does any learner whose every
-    #                           tuning evaluation fails)
+    #   learner_fallback      – a majority-class stand-in behind every learner,
+    #                           TabPFN included: it answers for a fit or
+    #                           prediction that fails, and every answer is
+    #                           warned about and recorded
+    #                           (metrics/stand_in_log.csv). FALSE: the first
+    #                           failure stops the run
     preprocessing = list(
       min_samples_per_class = 5L,
       samples_to_keep = 1,

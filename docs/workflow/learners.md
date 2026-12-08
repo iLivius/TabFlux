@@ -66,10 +66,11 @@ final model is refit on every row for the mean of the inner folds' stopping epoc
 
 **TabPFN** has nothing to search: every range holds a single value, so the grid collapses
 to one setting. That setting is fitted once on the training rows, only to check that
-TabPFN runs (a failure stops the run, see below), instead of once per inner fold, which
-cost about 20 seconds per fold for a score nothing used. If the preprocessing adds
-ranges of its own, there are settings to compare and the inner folds are used as for
-every other learner. Which setting depends on the model
+TabPFN runs (a failure stops the run unless `preprocessing.learner_fallback` is on, see
+[When a fit or a prediction fails](#when-a-fit-or-a-prediction-fails)), instead of once
+per inner fold, which cost about 20 seconds per fold for a score nothing used. If the
+preprocessing adds ranges of its own, there are settings to compare and the inner folds
+are used as for every other learner. Which setting depends on the model
 generation (`runtime.tabpfn.model_version`): four estimators and a softmax temperature of
 0.9 for v2.x; for 3.x, eight estimators (the count stored in the 3.5 checkpoint) with the
 temperature left unset, so the library reads it from the checkpoint (1.0 for 3.5).
@@ -180,9 +181,50 @@ cannot fix:
   sample close to the boundary between two classes can occasionally change its
   predicted class.
 
-`preprocessing.learner_fallback: true` runs each fit in a separate R process, inside a
-safety net: an error is logged, a majority-class stand-in scores that fit, and the run
-carries on with a warning that counts the failed fits. TabPFN always runs in a separate
-process too, but without the stand-in: any TabPFN error, in training or in prediction,
-stops the run with TabPFN's own message. If no tuning evaluation of a learner produces
-a score, there is no tuned model to refit: the run stops and names the learner.
+## When a fit or a prediction fails
+
+By default (`preprocessing.learner_fallback: false`) the first fit or prediction that
+fails stops the run, with the learner's own error; for TabPFN the error starts with
+`TabPFN failed (train)` or `TabPFN failed (predict)`, and samples TabPFN returns without
+probabilities stop it too.
+
+With `preprocessing.learner_fallback: true` every learner, TabPFN included, has a
+**majority-class stand-in** behind its whole graph: mlr3's `classif.featureless`, which
+ignores the taxa and gives every sample the class frequencies of the samples it was
+fitted on. When a fit or a prediction fails, the stand-in answers instead, and the run
+carries on; one bad setting then does not cost hours of tuning. Its label is the
+majority class; with `evaluation.prior_correction` (the default) every class ties after
+the correction, and the label is the first class (for a two-class target, the positive
+class). Its balanced accuracy is at chance (1 / number of classes) and its AUC 0.5; its
+other scores follow from the one class it names, and its plain accuracy can look good on
+an unbalanced target. None of them are the learner's. The stand-in answers:
+
+- for every sample of a failed fit's predictions, and of a failed prediction;
+- for the samples a learner returns without probabilities (for TabPFN, for every sample
+  of that prediction).
+
+Every answer is reported where it happens (for permutation importance, only the
+predictions made in the main R process; see [Explaining a model](importance.md)):
+
+- a warning in the report, naming the learner and the result, for example
+  `tabpfn, outer fold 2, test part: the majority-class stand-in answered for all 12
+  samples, because the fit failed: …`;
+- a row in `metrics/stand_in_log.csv`: the learner, the result (tuning, final model, an
+  outer fold's test part or, in nested runs, its tuning, the internal or the external
+  test set, feature importance), what the stand-in answered for (fits, samples,
+  predictions) and why;
+- the column `stand_in` of `metrics/fold_metrics.csv` (per outer fold) and
+  `stand_in_folds` of `metrics/benchmark_metrics.csv` (per learner); see
+  [Output files](../reference/output.md#the-run-folder).
+
+During tuning, the stand-in's answers score the settings whose fits failed, so a broken
+setting looks like a chance-level one rather than stopping the run. A learner whose
+final model is the stand-in is still benchmarked and scored on the test sets, with a
+warning, and feature importance is not computed for it
+([Explaining a model](importance.md)).
+
+A rerun into the same run folder reuses the saved tuning and the saved predictions of
+finished outer folds, with the stand-in's answers in them, and reports those answers
+again, also after `learner_fallback` is set to `false`. To have them made again, use a
+new run folder or delete the saved files (see
+[Caching and reruns](../troubleshooting.md#caching-and-reruns)).

@@ -1,7 +1,10 @@
 # Explaining a model
 
 `importance.method` decides how the best final model is explained: `shap`, `perm`, or
-`none` to skip the step entirely.
+`none` to skip the step entirely. The step is also skipped, with a warning, when the
+best model's fit failed and the majority-class stand-in of
+`preprocessing.learner_fallback` answers for it: the stand-in ignores the taxa, so there
+is nothing to explain ([When a fit or a prediction fails](learners.md#when-a-fit-or-a-prediction-fails)).
 
 ## SHAP
 
@@ -45,12 +48,13 @@ says so. Change any of them, retune the model for instance, and the values are c
 anew. TabPFN's own code (Python) is not among the versions; a changed TabPFN shows in
 its probabilities instead.
 
-For every learner except TabPFN, when `preprocessing.learner_fallback` is true: if any
-explained sample got 0 for every taxon, none of the run's values are saved to the `.rds`
-file, and the report warns: that is what failed predictions answered by the stand-in
-model look like. A model that is certain about a sample, whatever is changed, gives such
-zeros too; for the other learners, which have no stand-in, they are saved as they are.
-TabPFN never has a stand-in: a failed TabPFN prediction stops the run.
+With `preprocessing.learner_fallback: true`, a prediction of the model can fail, or
+return samples without probabilities, and the stand-in then answers for it. If it
+answered any of the predictions SHAP made, the report warns, the answer is recorded in
+`metrics/stand_in_log.csv`, and none of the run's values are saved to the `.rds` file, so
+the next run computes them again. The same check runs for permutation importance, which
+saves nothing; there it sees only the predictions made in the main R process, not those
+of the worker processes it uses for every learner but `mlp` and `tabpfn`.
 
 ### The per-class figure
 

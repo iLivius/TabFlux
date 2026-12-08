@@ -165,6 +165,12 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
 # message if a fold's saved predictions or tuning were made for other samples
 # than the fold uses now (a run folder from an earlier version, or rendered
 # before a change that moves samples between the folds).
+# With preprocessing.learner_fallback, the majority-class stand-in can answer
+# for a learner whose fit or prediction failed (see "The majority-class
+# stand-in", R/tabflux_training_helpers.R). After each fold's predictions, every
+# learner's log is checked: an answer is warned about and recorded in the
+# fold's stand_in.csv, before the predictions are saved. A resumed fold reads
+# that record back with its predictions (saved_fold_stand_in(), below).
 #
 # Input:  task            – the FULL task (all candidate taxa), the one the
 #                           outer resampling was instantiated on
@@ -190,6 +196,12 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
 #               the benchmark chunk consume it unchanged.
 #   fold_info – data.frame: iteration, n_train, n_test, n_features,
 #               classes_untrainable (test classes absent from training, ";"-joined)
+#   stand_in  – data.frame, one row per learner x fold: learner_id, iteration,
+#               stand_in = did the majority-class stand-in answer for the
+#               fold's test part? "none", "all samples", "samples without
+#               probabilities", or "not recorded" (a resumed fold whose saved
+#               predictions of that learner were made before these records
+#               existed). Step 14 adds it to metrics/fold_metrics.csv.
 # )
 run_outer_evaluation <- function(task, outer_resampling, methods, nested, selecting,
                                  learners_best = NULL, selected_feats = NULL,
@@ -197,6 +209,7 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
                                  prior_correction = FALSE) {
   results <- list()
   fold_info <- list()
+  stand_in_rows <- list()
 
   for (i in seq_len(outer_resampling$iters)) {
     fold_dir <- file.path(save_dir, sprintf("outer_fold_%02d", i))
@@ -259,6 +272,19 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
         }
       }
       n_features_used <- NA_integer_
+      # Did the stand-in answer for these saved predictions? Their record was
+      # written with them (below), one row per learner; predictions saved
+      # before these records existed have none, and say so. The answers that
+      # are recorded are warned about again, as for a fold predicted now, so
+      # the report of a resumed run says the same as that of a full run
+      # (report_saved_fold_stand_in(), below).
+      stand_in_flags <- saved_fold_stand_in(fold_dir, names(methods))
+      not_recorded <- names(stand_in_flags)[stand_in_flags == "not recorded"]
+      if (length(not_recorded) > 0) {
+        report_warning(sprintf("Outer fold %d: the saved predictions of %s in %s have no record of the majority-class stand-in (stand_in.csv), so whether it answered for them is not known: column stand_in of metrics/fold_metrics.csv says \"not recorded\". Delete the fold's predictions_*.rds files to predict the fold again.",
+                               i, paste(not_recorded, collapse = ", "), fold_dir), call. = FALSE)
+      }
+      report_saved_fold_stand_in(fold_dir, names(methods))
     } else if (nested) {
       # A fold cut off after some of its tuning was saved has no predictions
       # for the check above, but train_methods() would reuse that tuning:
@@ -297,7 +323,9 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       # training part, with the refit seed train_methods() used: that gives the
       # saved model again. Fitting again, rather than predicting with the saved
       # model, is needed for TabPFN, whose saved model cannot predict in a new R
-      # session; for the others it costs one fit.
+      # session; for the others it costs one fit. The saved model keeps the
+      # majority-class stand-in of the run that saved it, or none:
+      # set_stand_in() gives it that of this run (preprocessing.learner_fallback).
       for (m in setdiff(names(methods), names(fold_learners))) {
         learner_file <- file.path(fold_dir, paste0(m, "_tuned_learner.rds"))
         learner <- tryCatch(readRDS(learner_file), error = function(e) {
@@ -305,12 +333,21 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
                        i, learner_file, conditionMessage(e), m), call. = FALSE)
         })
         learner$unmarshal()   # MLP models are saved packed; for the others this does nothing
+        set_stand_in(learner, m, train_args$learner_fallback)
         set_learner_seed(fold_seed, m, "refit")
         learner$train(fold_train)
         fold_learners[[m]] <- learner
       }
-      preds <- lapply(names(methods), function(m) fold_learners[[m]]$predict(fold_test))
-      names(preds) <- names(methods)
+      # Predict the fold's test part with each learner, then check its log
+      # for answers of the stand-in: warned about and recorded in the fold's
+      # stand_in.csv (report_stand_in_answer(), training helpers).
+      preds <- list()
+      stand_in_flags <- character()
+      for (m in names(methods)) {
+        rows_before <- log_rows(fold_learners[[m]])
+        preds[[m]] <- fold_learners[[m]]$predict(fold_test)
+        stand_in_flags[[m]] <- fold_stand_in_flag(fold_learners[[m]], rows_before, m, fold_dir, fold_test$nrow)
+      }
     } else {
       # Fixed settings: reduce both parts to the selected taxa, refit, predict.
       if (!is.null(selected_feats)) {
@@ -318,13 +355,19 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
         fold_test$select(selected_feats)
       }
       n_features_used <- length(fold_train$feature_names)
-      preds <- lapply(names(methods), function(m) {
+      # Each learner is a copy of the final model, with the stand-in that
+      # step 14 gave it (set_stand_in()). Its log is checked right after its
+      # prediction, as in the nested branch above: the copy is not kept.
+      preds <- list()
+      stand_in_flags <- character()
+      for (m in names(methods)) {
         learner <- learners_best[[m]]$clone(deep = TRUE)
         set_learner_seed(fold_seed, m, "refit")   # the learner's own seed in this fold, see above
         learner$train(fold_train)
-        learner$predict(fold_test)
-      })
-      names(preds) <- names(methods)
+        rows_before <- log_rows(learner)
+        preds[[m]] <- learner$predict(fold_test)
+        stand_in_flags[[m]] <- fold_stand_in_flag(learner, rows_before, m, fold_dir, fold_test$nrow)
+      }
     }
 
     # The decision rule the scores are computed with: each prediction's category is
@@ -353,12 +396,96 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       classes_untrainable = paste(untrainable, collapse = ";"),   # "" when every test class was seen in training
       stringsAsFactors = FALSE
     )
+    stand_in_rows[[i]] <- data.frame(
+      learner_id = names(methods), iteration = i,
+      stand_in = unname(stand_in_flags[names(methods)]),
+      stringsAsFactors = FALSE
+    )
   }
 
   list(
     results = data.table::rbindlist(results),
-    fold_info = do.call(rbind, fold_info)
+    fold_info = do.call(rbind, fold_info),
+    stand_in = do.call(rbind, stand_in_rows)
   )
+}
+
+# The flag for metrics/fold_metrics.csv, from what the stand-in answered for:
+# NULL (no answer) gives "none"; samples "all" gives "all samples"; "missing"
+# (the samples the learner returned without probabilities, some or all) gives
+# "samples without probabilities".
+stand_in_flag <- function(answer) {
+  if (is.null(answer)) return("none")
+  if (answer$samples == "all") "all samples" else "samples without probabilities"
+}
+
+# One learner's prediction of an outer fold's test part: did the
+# majority-class stand-in answer? Warns and records it in the fold's
+# stand_in.csv, or records "none" (report_stand_in_answer(),
+# R/tabflux_training_helpers.R). Called by run_outer_evaluation() right after
+# the prediction, before the prediction is saved: saved predictions then
+# always come with their record, one row per learner.
+# Input:  learner     - the fold's fitted learner, after $predict();
+#         rows_before - log_rows(learner), taken just before $predict();
+#         method      - its short name;
+#         fold_dir    - the fold's folder (the warning names the fold from
+#                       it); n_samples - samples predicted.
+# Output: the flag (stand_in_flag()).
+fold_stand_in_flag <- function(learner, rows_before, method, fold_dir, n_samples) {
+  answer <- report_stand_in_answer(learner, rows_before, method, "test part", n_samples, fold_dir,
+                                   record_none = TRUE)
+  stand_in_flag(answer)
+}
+
+# The stand-in flags of a resumed fold, read from its stand_in.csv
+# (record_stand_in(), training helpers), which was written with the saved
+# predictions, one row per learner with `where` "test part": "none" when the
+# stand-in did not answer, else what it answered for, which starts with "all"
+# ("all 12 samples") or not ("the samples returned without probabilities
+# ...").
+# Input:  fold_dir - the fold's folder; method_names - the learners.
+# Output: a named character vector, one flag per learner: "none", "all
+#         samples", "samples without probabilities", or "not recorded" when
+#         the learner has no row (its predictions were saved before these
+#         records existed; also when the folder has no stand_in.csv at all).
+saved_fold_stand_in <- function(fold_dir, method_names) {
+  flags <- stats::setNames(rep("not recorded", length(method_names)), method_names)
+  file <- file.path(fold_dir, "stand_in.csv")
+  if (!file.exists(file)) return(flags)
+  rows <- utils::read.csv(file, colClasses = "character")
+  for (m in method_names) {
+    answered <- rows$answered[rows$method == m & rows$where == "test part"]
+    if (length(answered) == 0) next   # no row: "not recorded"
+    flags[[m]] <- if (answered[[1]] == "none") {
+      "none"
+    } else if (startsWith(answered[[1]], "all")) {
+      "all samples"
+    } else {
+      "samples without probabilities"
+    }
+  }
+  flags
+}
+
+# A resumed fold: warn again about the answers of the stand-in recorded in its
+# stand_in.csv (its test part, and in a nested fold its tuning), as they were
+# warned about when the fold was predicted. Called by run_outer_evaluation()
+# for a fold whose predictions are read back from disk; the rows stay as they
+# are.
+# Input:  fold_dir - the fold's folder; method_names - the learners of this
+#         run (rows of other learners are not reported).
+# Output: nothing; one warning per recorded answer.
+report_saved_fold_stand_in <- function(fold_dir, method_names) {
+  file <- file.path(fold_dir, "stand_in.csv")
+  if (!file.exists(file)) return(invisible(NULL))
+  rows <- utils::read.csv(file, colClasses = "character")
+  rows <- rows[rows$method %in% method_names & rows$answered != "none", , drop = FALSE]
+  for (r in seq_len(nrow(rows))) {
+    report_warning(sprintf("%s, %s: the majority-class stand-in answered for %s, because %s (read back with the fold's saved results). %s",
+                           rows$method[r], stand_in_label(fold_dir, rows$where[r]),
+                           rows$answered[r], rows$cause[r], stand_in_warning_end), call. = FALSE)
+  }
+  invisible(NULL)
 }
 
 

@@ -3,7 +3,9 @@
 # =============================================================================
 # Report section "Set Parameters". This code was the chunk "settings" of the
 # former notebook analysis/tabflux.qmd; it is copied below unchanged, apart from
-# two messages, reworded so they no longer speak of the notebook or of rendering.
+# two messages, reworded so they no longer speak of the notebook or of rendering,
+# and the comments on learner_fallback, which now describe the majority-class
+# stand-in of every learner and its records.
 #
 # What it is for
 #   Turns the config into plain R variables for the later steps: which samples and
@@ -68,7 +70,7 @@
 #     Test Set (normalization also 12)
 #   - term_min, tuning_selection, fast_tuning, learner_fallback -> steps 13 Train
 #     models and 14 Benchmark (step 09 may turn fast_tuning off; learner_fallback
-#     also 19); calibration -> 14; importance_method and SHAP settings -> 19
+#     also 15 and 19); calibration -> 14; importance_method and SHAP settings -> 19
 #   - eval_* -> step 09 Define Task (test split, outer and inner folds); some also
 #     later: prior correction (10, 11, 13-15, 18), nested and outer (14), inner
 #     folds (13, 14)
@@ -373,7 +375,8 @@ if (!tuning_selection %in% c("one_se", "max_bacc")) {
 # ── Preprocessing settings ─────────────────────────────────────────────────────
 # The first three act in the "Preprocess Data" chunk; smote, filtering and
 # selecting are consumed in "Prepare Modeling Inputs" / "Feature Selection";
-# fast_tuning and learner_fallback in "Train models".
+# fast_tuning and learner_fallback in "Train models" (learner_fallback also in
+# "Benchmark", "Prediction" and "Feature Importance").
 min_samples_per_class <- as.integer(tabflux_config$preprocessing$min_samples_per_class[[1]])  # drop classes with fewer samples than this
 samples_to_keep  <- as.numeric(tabflux_config$preprocessing$samples_to_keep[[1]])   # random subsample fraction per class (1.0 = keep all)
 feat_to_keep     <- as.numeric(tabflux_config$preprocessing$feat_to_keep[[1]])      # top-abundance feature fraction to retain (1.0 = keep all)
@@ -414,11 +417,13 @@ selecting        <- isTRUE(tabflux_config$preprocessing$selecting[[1]])         
 # < 500 samples or < 25 features, so on a few hundred samples the flag has no
 # effect.
 fast_tuning      <- isTRUE(tabflux_config$preprocessing$fast_tuning[[1]])           # cheaper tuners (see above); auto-off on small data
-# learner_fallback: run each fit in a separate R process. If a fit errors, a
-# majority-class stand-in answers in its place and a warning counts the failed
-# tuning evaluations (TabPFN stops instead), so one bad setting does not cost
-# hours of tuning. If every evaluation of a learner fails, the run stops.
-learner_fallback <- isTRUE(tabflux_config$preprocessing$learner_fallback[[1]])      # encapsulate each learner so one failure doesn't abort the whole run
+# learner_fallback: put a majority-class stand-in behind every learner, TabPFN
+# included (mlr3's classif.featureless, which ignores the taxa). If a fit or a
+# prediction fails, the stand-in answers in its place, so one bad setting does
+# not cost hours of tuning; every answer is warned about and recorded
+# (metrics/stand_in_log.csv, and the stand-in columns of fold_metrics.csv and
+# benchmark_metrics.csv). With it off, the first failure stops the run.
+learner_fallback <- isTRUE(tabflux_config$preprocessing$learner_fallback[[1]])      # a recorded stand-in answers for a failed fit or prediction, instead of stopping the run
 
 # Per-sample depth normalization ("none" | "tss" | "tss_log" | "tss_clr"; TSS
 # = total-sum scaling, each sample's counts divided by that sample's total,
