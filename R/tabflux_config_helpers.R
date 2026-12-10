@@ -268,9 +268,12 @@ tabflux_default_config <- function() {
     #                   every outer fold (honest); FALSE: done once on all
     #                   training data, folds only scored (fast, mildly
     #                   optimistic)
-    #   inner         – resampling for the tuning inside a fold: "auto"
-    #                   (rules in choose_tuning_resampling), "cv",
-    #                   "repeated_cv", "loo"
+    #   inner         – resampling for the tuning, inside the outer folds of a
+    #                   nested run and for the final models alike: "auto"
+    #                   (rules in choose_tuning_resampling, per learner), or
+    #                   "cv", "repeated_cv", "loo" for every learner (TabPFN's
+    #                   one fixed setting is still fitted once, without inner
+    #                   folds)
     # With dataset.group set, the test split and every outer strategy work on
     # whole groups.
     evaluation = list(

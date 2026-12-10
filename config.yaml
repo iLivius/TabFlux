@@ -247,7 +247,8 @@ evaluation:
   # false = once on all training data, folds only refit and scored (fast, but
   #         optimistic: the held-out samples already shaped selection and tuning)
   nested: true
-  # Resampling for the tuning inside a fold: auto | cv | repeated_cv | loo.
+  # Resampling for the tuning, inside each outer fold of a nested run and for
+  # the final models: auto | cv | repeated_cv | loo.
   # auto = under a grouping column, leave-one-group-out up to
   # max(inner_folds, 10) groups and k-fold over the groups above that;
   # otherwise k-fold (fewer folds when the smallest class has inner_folds

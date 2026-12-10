@@ -5,9 +5,12 @@
 # the former notebook analysis/tabflux.qmd; it is copied below unchanged, apart
 # from three comments, which now say "stage seed" instead of "step seed" or
 # "this step's seed", and "rerun" instead of "re-render"; the comment on
-# learner_fallback; and one line, with the comment above it, that starts the
+# learner_fallback; one line, with the comment above it, that starts the
 # run folder's record of the majority-class stand-in afresh
-# (start_stand_in_record()).
+# (start_stand_in_record()); and one argument of the train_methods() call,
+# inner_resampling, with the comments on the inner resampling: an explicit
+# evaluation.inner (step 09's inner_resampling) now tunes the final models
+# too, as it already tuned the nested outer folds of step 14.
 #
 # What it is for
 #   Tunes and fits the final model of every picked method on all training samples.
@@ -25,6 +28,11 @@
 #   - num_jobs and fast_tuning (step 03, resolved in step 09); also from step 03:
 #     seed, num_threads, learner_fallback, term_min, tuning_selection,
 #     eval_inner_folds, eval_inner_repeats, eval_prior_correction, save_dir.
+#   - inner_resampling (step 09 Define Task): NULL for evaluation.inner "auto",
+#     else the scheme it names (cv, repeated_cv or loo; whole groups with a
+#     group column), its fold count capped by task_train's rarest class or
+#     number of groups. Not yet split into folds: train_methods() does that for
+#     each method, after setting the method's seed.
 #   - helpers from R/tabflux_training_helpers.R (sourced in step 02).
 #   - session settings made earlier: step 02's TabPFN Python setup (its
 #     TABPFN_MODEL_VERSION environment variable picks TabPFN's one fixed
@@ -50,9 +58,10 @@
 #   3. Starts the run folder's record of the majority-class stand-in afresh
 #      (stand_in.csv, header only).
 #   4. train_methods(), method by method: joins graph and learner, builds one search
-#      space (preprocessing ranges + the learner's own settings), picks the inner
-#      resampling itself (whole groups when there is a group column; step 09's
-#      inner_resampling, set by an explicit evaluation.inner, is not passed here)
+#      space (preprocessing ranges + the learner's own settings), takes the inner
+#      resampling (step 09's inner_resampling when evaluation.inner names a
+#      scheme, the same for every method; with "auto", picked per method, whole
+#      groups when there is a group column)
 #      and the tuner (grid search, Hyperband = many settings cheaply, the best with
 #      more budget, or random search; TabPFN has one fixed setting and, unless the
 #      preprocessing adds ranges, is fitted once on the training rows only to
@@ -112,14 +121,19 @@
 # successive halving (one Hyperband round), ranger to 1 Hyperband repetition
 # instead of 3, and xgboost/mlp to 40 settings. The Define Task chunk already
 # turned it off below 25 features or 500 samples.
-# Inner resampling per configuration (choose_tuning_resampling()):
+# Inner resampling per configuration (choose_tuning_resampling()), for
+# evaluation.inner "auto":
 # with a grouping column, leave-one-group-out up to max(inner_folds, 10)
 # groups and k-fold over the groups above that; otherwise CV with as many folds
 # as the rarest class has samples (at least 2) when that class is no bigger
 # than inner_folds; plain k-fold for >= 500 samples or for mlp / tabpfn /
-# xgboost; repeated k-fold (inner_repeats x inner_folds) otherwise. Measures:
-# balanced accuracy and log-loss (train_measures; log-loss penalises confident
-# wrong probabilities).
+# xgboost; repeated k-fold (inner_repeats x inner_folds) otherwise. When
+# evaluation.inner names a scheme (cv, repeated_cv, loo), every method tunes
+# with step 09's inner_resampling instead, as in the nested outer folds of
+# step 14. Either way TabPFN, with its one fixed setting, is fitted once on the
+# training rows without inner folds, unless the preprocessing adds ranges to
+# tune. Measures: balanced accuracy and log-loss (train_measures; log-loss
+# penalises confident wrong probabilities).
 # Output: <method>_tuned_learner.rds in save_dir, a <method>_tuned_learner
 #         object in the global environment, and the list learners_best, which
 #         the benchmark chunk reloads so a rerun skips finished methods.
@@ -156,7 +170,8 @@ eval_metrics <- get_eval_metrics(dataset_attr)
 # Training-set numbers the helpers use. min_count (smallest class size) decides
 # the inner CV fold count in choose_tuning_resampling(). num_feat and num_obs
 # size the hyperparameter ranges, and num_obs >= 500 also picks plain k-fold
-# over repeated k-fold. The SMOTE K cap came from class_counts in the
+# over repeated k-fold (the fold choices only for evaluation.inner "auto",
+# see below). The SMOTE K cap came from class_counts in the
 # preprocess chunk.
 training_stats <- get_training_task_stats(task_train)
 min_count <- training_stats$min_count
@@ -168,13 +183,26 @@ num_obs <- training_stats$num_obs
 # Arguments not covered above:
 #   tab              – read only to check for a "group" column and switch the
 #                      inner resampling to whole groups (leave-one-group-out,
-#                      or k-fold over the groups when there are many).
+#                      or k-fold over the groups when there are many). Only for
+#                      evaluation.inner "auto": an explicit scheme arrives as
+#                      inner_resampling (below), and mlr3 keeps the groups
+#                      whole through the task's group column.
 #   term_min         – wall-clock tuning cap in minutes, SVM only; the random
 #                      searches stop after a fixed number of settings, the
 #                      others when their grid or Hyperband schedule is done.
 #   inner_folds / inner_repeats – the (repeated) k-fold inner resampling used
 #                      when tuning is not leave-one-group-out
-#                      (evaluation.inner_folds / inner_repeats).
+#                      (evaluation.inner_folds / inner_repeats). Only for
+#                      evaluation.inner "auto": for an explicit scheme step 09
+#                      already used them to build inner_resampling.
+#   inner_resampling – step 09's tuning resampling for an explicit
+#                      evaluation.inner (cv, repeated_cv, loo), or NULL for
+#                      "auto", which leaves the choice to train_methods(), per
+#                      method, by the rules above. Step 14 hands the same
+#                      object to the tuning in its nested outer folds, so the
+#                      folds and the final models tune the same way. Before,
+#                      it was not passed here, and the final models always
+#                      tuned by the "auto" rules.
 #   learner_fallback – put the majority-class stand-in behind every learner,
 #                      TabPFN included: a fit or prediction that fails is
 #                      answered by it, so one bad setting does not abort hours
@@ -211,6 +239,7 @@ learners_best <- train_methods(
   tuning_workers = tuning_workers,     # parallel workers for the R learners (TabPFN stays sequential)
   inner_folds = eval_inner_folds,      # tuning folds when the inner resampling is k-fold (settings chunk)
   inner_repeats = eval_inner_repeats,
+  inner_resampling = inner_resampling, # explicit evaluation.inner (step 09), or NULL = "auto"
   term_min = term_min,
   selection_rule = tuning_selection,   # which Pareto-front setting to refit (settings chunk)
   prior_correction = eval_prior_correction,   # tune on the corrected balanced accuracy

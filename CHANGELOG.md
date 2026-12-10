@@ -9,9 +9,9 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from seven messages that spoke of the notebook, its chunks or
   rendering, three comments in step 13, and the lines of steps 02, 03, 13 to 15 and 17
-  to 19 changed by nine fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
+  to 19 changed by ten fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
   *Fixed: a method whose final model cannot be loaded or refit stops the run*,
-  *Every answer of the majority-class stand-in is recorded* and the six entries after
+  *Every answer of the majority-class stand-in is recorded* and the seven entries after
   it, below); each file starts with a header saying what the step takes in, does and
   produces, and which steps must run before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
@@ -248,6 +248,20 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   Without a limit it gives the same number as before, so such runs do not change.
   parallelly, which future already installs, is now a direct dependency: step 02
   attaches it and `conda/install_r_packages.R` lists it.
+- **Fixed: an explicit `evaluation.inner` never reached the final models.** `cv`,
+  `repeated_cv` or `loo` were used only for the tuning inside the outer folds of a nested
+  run: step 13 tuned the final models by the `auto` rules whatever the setting, so with
+  `nested: false` the setting had no effect. Step 13 now tunes the final models with the
+  same inner resampling as the folds; with `nested: false` it shapes the final models,
+  whose settings the folds then refit. TabPFN's one fixed setting is still fitted once,
+  without inner folds. Results change only for runs that set `evaluation.inner` to `cv`,
+  `repeated_cv` or `loo`; the default and every config shipped with TabFlux use `auto`.
+  With `loo` and no grouping column, the final models now also take one refit per
+  training sample for every candidate setting. A rerun into an existing run folder keeps
+  the final models saved there: delete `<method>_tuned_instance.rds` and
+  `<method>_tuned_learner.rds` to tune them again, and the `outer_fold_*/` folders,
+  whose saved predictions a rerun reuses as well (see *The inner loop* on the
+  documentation page *Evaluation design*).
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the

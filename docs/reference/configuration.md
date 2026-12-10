@@ -94,7 +94,7 @@ The [evaluation design](../workflow/evaluation.md) page explains the choices.
 | `outer` | how the estimate on the training data is made: `cv`, `repeated_cv`, `subsampling`, `loo`, `lodo`; with a grouping column, every strategy keeps whole groups |
 | `outer_folds`, `outer_repeats` | fold count and repetitions for the strategies that use them |
 | `nested` | `true`: feature selection and tuning repeated inside every outer fold (honest, expensive); `false`: once on all training data |
-| `inner`, `inner_folds`, `inner_repeats` | the resampling inside the tuning; `auto` = under a grouping column, leave-one-group-out up to `max(inner_folds, 10)` groups and k-fold over the groups above that; without one, k-fold or repeated k-fold by data size |
+| `inner`, `inner_folds`, `inner_repeats` | the resampling inside the tuning, in the outer folds of a nested run and for the final models; `auto` = under a grouping column, leave-one-group-out up to `max(inner_folds, 10)` groups and k-fold over the groups above that; without one, k-fold or repeated k-fold by data size. `cv`, `repeated_cv` or `loo` apply to every learner with settings to compare; `loo` without a grouping column is one refit per training sample for every candidate setting. See [The inner loop](../workflow/evaluation.md#4-the-inner-loop) |
 | `prior_correction` | `true` (default): every learner predicts the category with the largest probability divided by that category's frequency in the training rows, the decision that maximises balanced accuracy; probabilities and log-loss are unchanged. `false`: the largest probability. Not combined with class balancing: an automatic `smote` stays off, an explicit one stops the run |
 
 ## `importance`

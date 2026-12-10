@@ -74,7 +74,8 @@ selection and tuning time: on the case study the outer loop takes 28.0 minutes a
 inside a fold's training part, whose only job is to **rank candidate
 hyperparameter settings**. Its scores appear in the report's tuning printouts, never in
 the performance estimate. The winning setting is
-refit on the whole training part and scored by the outer fold.
+refit on the whole training part and scored by the outer fold. The final models are
+tuned the same way, on all the training data.
 
 `auto` picks a scheme the data can support. With a grouping column set the inner
 splits stay grouped too, so tuning rewards settings that transfer between studies
@@ -89,9 +90,26 @@ there are:
 Without a grouping column, `auto` uses k-fold with the folds capped by the rarest
 class, or repeated k-fold on small runs with cheap learners, where the extra
 repeats buy a steadier ranking. Setting `inner` to `cv`, `repeated_cv` or `loo`
-overrides the choice for every learner, but only inside the outer folds of a nested run.
-The final models are always tuned with the scheme `auto` picks, so with `nested: false`
-the setting has no effect.
+overrides the choice for every learner that has settings to compare, in the outer folds
+of a nested run and for the final models alike; with `nested: false` it shapes the final
+models, whose settings the folds then refit. TabPFN, with its one fixed setting, is
+fitted once on the training rows without inner folds whatever `inner` says, unless the
+preprocessing adds ranges of its own ([Tuning](learners.md#tuning)). Three things to
+know before choosing one:
+
+- `loo` without a grouping column means one refit per training sample for every
+  candidate setting, for the final models as well as in every outer fold of a nested
+  run. On a few hundred samples that is slow. With a grouping column, `loo` leaves out
+  one group at a time instead.
+- With one sample in each test fold, as under `loo` without a grouping column, balanced
+  accuracy, the tuning measure, is in effect plain accuracy: each fold scores 1 or 0, so
+  the classes are no longer weighted equally.
+- A rerun into an existing run folder keeps what is saved there: the final models
+  (`<method>_tuned_instance.rds`, `<method>_tuned_learner.rds`) and the outer folds'
+  predictions. After changing `inner`, delete these two files of each method to tune the
+  final models again, and the `outer_fold_*/` folders to compute the folds again, or
+  start a new run folder by changing `dataset.version` (see
+  [What is cached, and how to retune](learners.md#what-is-cached-and-how-to-retune)).
 
 !!! note "The bound on grouped tasks"
 

@@ -192,9 +192,10 @@ evaluation:
   # Feature selection and tuning are repeated inside every outer fold, on that
   # fold's training part only. This is the expensive but honest setting.
   nested: true
-  # Resampling for the tuning inside a fold. "auto" under a grouping column:
-  # leave-one-group-out up to max(inner_folds, 10) groups, k-fold over the
-  # groups above that. Here: 57 datasets, so 5-fold over the datasets.
+  # Resampling for the tuning, inside each outer fold and for the final
+  # models. "auto" under a grouping column: leave-one-group-out up to
+  # max(inner_folds, 10) groups, k-fold over the groups above that. Here: 57
+  # datasets, so 5-fold over the datasets.
   inner: "auto"
   inner_folds: 5
   inner_repeats: 3

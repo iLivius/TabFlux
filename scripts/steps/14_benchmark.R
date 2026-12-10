@@ -47,8 +47,8 @@
 #     (step 13), training_preprocessing_pipe and training_preproc_params (step
 #     10), train_measures (step 06), fast_tuning (as resolved by step 09) and
 #     inner_resampling (step 09; NULL for evaluation.inner "auto", and then each
-#     fold picks its tuning folds per method). Step 13 never passes
-#     inner_resampling, so an explicit evaluation.inner reaches only these folds.
+#     fold picks its tuning folds per method). Step 13 tunes the final models
+#     with the same inner_resampling.
 #   - settings from step 03 (seed, save_dir, metrics_dir, the eval_* and tuning
 #     settings, learner_fallback, selecting, calibration, group_col), methods
 #     (step 02), selected_feats (step 11), smote (as resolved by step 10),

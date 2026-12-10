@@ -55,7 +55,9 @@
 #   - task_test (reserved samples or NULL; reduced by step 11 too) -> steps 15, 17.
 #   - task_train_base, task_test_base -> step 11 restarts from them; the outer folds
 #     of step 14 Benchmark split task_train_base.
-#   - outer_resampling and inner_resampling (NULL = "auto") -> step 14 only.
+#   - outer_resampling -> step 14 only.
+#   - inner_resampling (NULL = "auto") -> step 13 (tuning of the final models)
+#     and step 14 (tuning inside the nested outer folds).
 #   - sample_lookup, group_lookup, pta_lookup -> steps 14 and 15 (prediction tables,
 #     per-group and fairness scores); sample_lookup and row_ids -> step 19.
 #   - num_jobs (now a number) -> step 13, which may lower it to 1 for TabPFN

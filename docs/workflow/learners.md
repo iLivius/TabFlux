@@ -92,10 +92,11 @@ archive returns the settings that no other setting beats on both counts, and
 
 ### The resampling inside the tuning
 
-`evaluation.inner` names the scheme used to score candidate settings inside a fold:
-`auto` picks one per learner, `cv`, `repeated_cv` or `loo` force it, but only inside the
-outer folds of a nested run (`evaluation.nested: true`); the final models always use the
-`auto` choice.
+`evaluation.inner` names the scheme used to score candidate settings, inside the outer
+folds of a nested run and for the final models alike: `auto` picks one per learner;
+`cv`, `repeated_cv` or `loo` force it for every learner with settings to compare (not
+for TabPFN's one fixed setting, above). [The inner loop](evaluation.md#4-the-inner-loop)
+says what `loo` costs and what to delete before a rerun after changing the scheme.
 
 With `dataset.group` set, whole groups stay together whichever scheme runs. The inner
 loop only has to **rank** the candidates — its scores are never part of the performance
