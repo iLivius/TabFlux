@@ -1,7 +1,9 @@
 # Explaining a model
 
 `importance.method` decides how the best final model is explained: `shap`, `perm`, or
-`none` to skip the step entirely. The step is also skipped, with a warning, when the
+`none` to skip the step entirely. `perm` cannot run for `mlp` and `tabpfn`; when one of
+them is the best model, it is explained with SHAP instead
+([below](#permutation-importance)). The step is also skipped, with a warning, when the
 best model's fit failed and the majority-class stand-in of
 `preprocessing.learner_fallback` answers for it: the stand-in ignores the taxa, so there
 is nothing to explain ([When a fit or a prediction fails](learners.md#when-a-fit-or-a-prediction-fails)).
@@ -34,8 +36,9 @@ original name and figure label.
 The explained samples are drawn with the run seed, and each sample's random
 combinations of the other taxa start from a seed of its own, made from the run seed and
 the sample. So the values are the same on every run and do not depend on which other
-samples are explained. The model explained is the same one too: the final models are
-refit with their own seed (see [Random numbers](learners.md#random-numbers)).
+samples are explained, or on whether they are explained in worker processes (see
+[below](#cost-and-how-to-bound-it)). The model explained is the same one too: the final
+models are refit with their own seed (see [Random numbers](learners.md#random-numbers)).
 
 The raw values are saved in the run folder as `<method>_shap_values.rds`, with what they
 depend on: the training samples and their classes, the samples explained, the number of
@@ -53,7 +56,8 @@ return samples without probabilities, and the stand-in then answers for it. If i
 answered any of the predictions SHAP made, the report warns, the answer is recorded in
 `metrics/stand_in_log.csv`, and none of the run's values are saved to the `.rds` file, so
 the next run computes them again. The same check runs for permutation importance, which
-saves nothing. It also sees the predictions made in the worker processes (see
+saves nothing. It also sees the predictions made in worker processes, by SHAP (see
+[below](#cost-and-how-to-bound-it)) and by permutation importance (see
 [below](#permutation-importance)): each answer of the stand-in there is sent back to
 the main R process.
 
@@ -89,8 +93,23 @@ figure on seven food categories.
 ### Cost, and how to bound it
 
 Shapley values are computed by permuting features many times per sample, so the cost
-grows with samples × taxa × permutations. SHAP runs in the main R process, one explained
-sample after another. These settings bound it:
+grows with samples × taxa × permutations. For the R learners (every learner but `mlp`
+and `tabpfn`) with `execution.num_threads` above 1, the explained samples are shared out
+to `num_threads` worker R processes, at most one per sample and no more than the cores
+the run may use (`parallelly::availableCores()`), which makes SHAP up to `num_threads`
+times faster (starting the workers takes a few seconds). The values are the same as when
+the samples are explained one after another: each sample starts from its own seed. The
+final models are set to one thread each. Memory grows with the number of workers: each
+worker loads every package of the run (about 0.4 GB in the container image) and holds
+the model and the training table, and while it explains a sample it needs what
+explaining one sample takes. That part grows with `shap_sample_size` and with the square
+of the number of taxa explained: it is small with feature selection
+(`preprocessing.selecting: true`, as in the shipped configs), but on the amplicon demo
+at genus level without feature selection (906 taxa) it was about 1.5 GB per worker with
+`shap_sample_size: 10`, twice that with 20. Where memory is short, lower `num_threads`,
+`shap_sample_size` or the number of taxa. With `num_threads: 1`, and always for `mlp`
+and `tabpfn` (see [below](#permutation-importance) for why), SHAP explains the samples
+one after another in the main R process. These settings bound the cost:
 
 - `importance.shap_sample_size` (default 100): how many permutation draws back each
   Shapley value — more draws, less noise, proportionally more time.
@@ -110,19 +129,26 @@ sample after another. These settings bound it:
 ## Permutation importance
 
 `perm` shuffles one feature at a time and records how much a metric drops. For the R
-learners it is cheaper than SHAP (not for TabPFN, where each of the 100 shuffles per
-taxon is a call of about 10 s), but it is unsigned: it says a taxon matters, not for
+learners it is cheaper than SHAP, but it is unsigned: it says a taxon matters, not for
 which class. The shuffles are seeded from the run seed, so a rerun gives the same
-scores. The work is spread over `execution.num_threads` worker R processes, except for
-`mlp`, whose network (held by torch, outside R) cannot be copied into another R
-process, and `tabpfn`, which already uses the GPU or several cores. For these two,
-permutation importance currently stops the run in step 19 ("[conflicted] set_names
-found in 2 packages"); the best model is known only at run time, so use `shap` when
-`mlp` or `tabpfn` is among the learners. Each taxon draws its shuffles
-from its own random stream, so the scores do not depend on the number of workers. With
+scores. The work is spread over `execution.num_threads` worker R processes (one with
+`num_threads: 1`). Each taxon draws its shuffles from its own random stream, so the
+scores do not depend on the number of workers. With
 `preprocessing.learner_fallback: true`, the answers the stand-in gives in the workers
 are counted too (see [above](#same-values-on-every-run)). Output:
 `metrics/permutation_importance.csv`.
+
+Permutation importance cannot run for `mlp` and `tabpfn`. Their fitted model lives
+outside R (the network in torch, TabPFN in Python), so it cannot be copied into worker
+processes; TabPFN also already uses the GPU or several cores. Run in the main R
+process instead, permutation importance stops on a package conflict ("[conflicted]
+set_names found in 2 packages"). When one of them is the best model, step 19 therefore
+explains it with SHAP instead, in the main R process, with the SHAP settings above
+(`tabpfn_shap_*` for TabPFN). The report says so in a warning, and
+the run writes the [SHAP files](#shap) instead of `permutation_importance.csv`. The
+best model is known only after the benchmark; with `perm` and `mlp` or `tabpfn` in
+`methods.pick`, the report says at the start of the run (step 03) that this can
+happen.
 
 ## Reading the result
 

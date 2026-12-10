@@ -36,7 +36,7 @@ environment first.
 | key | meaning |
 |---|---|
 | `seed` | the global seed. Every stage that draws random numbers (the split into outer folds, feature selection, the tuning inside each outer fold, the final models, SHAP) is seeded again from it, and within a stage every learner gets its own seed, so a learner's results do not depend on the other learners. They still depend on the settings, for some tuners on the number of cores, and on the hardware; see [Random numbers](../workflow/learners.md#random-numbers) |
-| `num_threads` | cores one learner may use internally, and the number of worker R processes of permutation importance (see [Permutation importance](../workflow/importance.md#permutation-importance)); `auto` = the cores this R process may use: all of the machine's, or fewer under a container CPU limit (`docker run --cpus`), a job scheduler's allocation (Slurm, PBS, SGE, LSF), CPU affinity or the R option `mc.cores` (see [Parallelism](../workflow/learners.md#parallelism)) |
+| `num_threads` | cores one learner may use internally, the number of worker R processes of permutation importance, and the most worker R processes SHAP starts for the R learners (see [Permutation importance](../workflow/importance.md#permutation-importance) and [Cost, and how to bound it](../workflow/importance.md#cost-and-how-to-bound-it)); `auto` = the cores this R process may use: all of the machine's, or fewer under a container CPU limit (`docker run --cpus`), a job scheduler's allocation (Slurm, PBS, SGE, LSF), CPU affinity or the R option `mc.cores` (see [Parallelism](../workflow/learners.md#parallelism)) |
 | `num_jobs` | parallel R workers for tuning the R learners; `auto` = one per group when `dataset.group` is set, `evaluation.inner_folds` otherwise, never more than `num_threads`. TabPFN always stays single-process |
 | `future_globals_max_gb` | the size limit for objects shipped to the workers |
 | `term_min` | wall-clock tuning cap in minutes, SVM only |
@@ -101,7 +101,7 @@ The [evaluation design](../workflow/evaluation.md) page explains the choices.
 
 | key | meaning |
 |---|---|
-| `method` | `shap`, `perm`, `none` |
+| `method` | `shap`, `perm`, `none`. `perm` cannot run for `mlp` and `tabpfn`: when one of them is the best model, it is explained with SHAP instead, with a warning (see [Permutation importance](../workflow/importance.md#permutation-importance)) |
 | `levels` | restrict the step to these levels in a multi-level run; `[]` = all |
 | `shap_sample_size` | permutation draws behind each Shapley value (default 100) |
 | `shap_max_rows` | training rows explained, any learner (default 300); the step costs rows × features × classes × `shap_sample_size` |

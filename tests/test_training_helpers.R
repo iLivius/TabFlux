@@ -13,17 +13,17 @@
 # back from disk, and with preprocessing.smote: adasyn, whose text needs the
 # learner that train_methods() hands to the check), that a package a run loads
 # (mlr3fselect) does not make the stand-in answer, that the stand-in's answers
-# in the worker processes of permutation importance reach the main R process
-# (build_predict_probabilities(), collect_stand_in_rows() in
-# R/tabflux_prediction_helpers.R), and that parallel workers know the column
-# role of mlr3fairness (loaded with dataset.pta) once add_mlr3_worker_package()
-# has put it on mlr3's list.
+# in the worker processes of permutation importance and of SHAP reach the
+# main R process (build_predict_probabilities(), collect_stand_in_rows(),
+# build_explain_sample() in R/tabflux_prediction_helpers.R), and that
+# parallel workers know the column role of mlr3fairness (loaded with
+# dataset.pta) once add_mlr3_worker_package() has put it on mlr3's list.
 # Run from the project root: Rscript tests/test_training_helpers.R
 suppressMessages({library(mlr3); library(mlr3tuning); library(mlr3torch); library(mlr3pipelines)
                   library(mlr3learners); library(mlr3hyperband); library(paradox); library(data.table)})
 source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_training_helpers.R"))
-source(file.path("R", "tabflux_prediction_helpers.R"))   # build_predict_probabilities(), collect_stand_in_rows()
+source(file.path("R", "tabflux_prediction_helpers.R"))   # build_predict_probabilities(), collect_stand_in_rows(), build_explain_sample()
 # call a helper with only the arguments it declares, so the test does not
 # depend on argument order
 call_declared <- function(f, ...) { a <- list(...); do.call(f, a[intersect(names(a), names(formals(f)))]) }
@@ -678,6 +678,64 @@ stopifnot(perm_report$value == perm_in_workers$sent_back, length(perm_report$war
           nrow(perm_row) == 1, perm_row$where == "importance",
           perm_row$answered == sprintf("%d predictions (permutation importance)", perm_in_workers$sent_back))
 cat("PASS: report_importance_stand_in() warns and records the answers sent back\n")
+
+# ── SHAP: the stand-in's answers in worker processes ─────────────────────────
+# For the R learners with more than one thread, step 19 shares the samples
+# SHAP explains out to worker processes (build_explain_sample(),
+# R/tabflux_prediction_helpers.R), where, as for permutation importance, the
+# logs of the copies of the model stay. Step 19 therefore counts the
+# stand-in's answers the same way: it runs the stored prediction of the
+# whole table, and then the samples, inside collect_stand_in_rows(), on both
+# paths. The claims, with the pipeline above that fails 30% of its
+# predictions at random:
+#   1. in two worker processes the rows sent back count the stand-in's
+#      answers, while the model's own log in this R process sees only the
+#      answer to the stored prediction, which is made here;
+#   2. the count is the same as in this R process alone, where the model's
+#      own log sees every prediction (each sample starts from its own seed,
+#      so the same predictions fail wherever it runs);
+#   3. report_importance_stand_in() warns and records them from those rows.
+# With seed 1 the stored prediction fails, and of the six samples below,
+# those at rows 2, 59 and 120 do (found by trying): 4 answers in all.
+shap_positions <- c(2L, 30L, 59L, 81L, 120L, 133L)   # rows of perm_x to explain, like step 19's shap_row_ids
+shap_with_stand_in <- function(in_workers) {
+  cached <- cache_reference_predictions(perm_predict, perm_x)
+  predictor <- Predictor$new(model = perm_model, data = perm_x, y = perm_task$truth(),
+                             predict.function = cached, type = "prob")
+  explain_sample <- build_explain_sample(predictor, perm_x, perm_task$row_ids, 5L, 42L, cached)
+  rows_before <- log_rows(perm_model)
+  # The stored prediction draws its failure from here, on both paths.
+  set.seed(1L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+  reference_run <- collect_stand_in_rows(stored_reference_prediction(cached, perm_model))
+  if (in_workers) {
+    samples_run <- collect_stand_in_rows(future.apply::future_lapply(
+      shap_positions, explain_sample, future.seed = TRUE, future.globals = FALSE,
+      future.packages = loadedNamespaces()))
+  } else {
+    samples_run <- collect_stand_in_rows(lapply(shap_positions, explain_sample))
+  }
+  sent_back <- data.table::rbindlist(list(reference_run$log, samples_run$log))
+  list(sent_back = stand_in_calls_in_log(sent_back), own_log = stand_in_calls(perm_model, rows_before),
+       reference_answers = stand_in_calls_in_log(reference_run$log), log = sent_back)
+}
+future::plan(future::multisession, workers = 2)
+shap_in_workers <- shap_with_stand_in(in_workers = TRUE)
+future::plan(future::sequential)
+shap_in_session <- shap_with_stand_in(in_workers = FALSE)
+stopifnot(shap_in_workers$reference_answers == 1, shap_in_workers$sent_back == 4,
+          shap_in_workers$own_log == shap_in_workers$reference_answers)
+cat(sprintf("PASS: SHAP in two worker processes: %d answers of the stand-in come back; the model's own log saw %d of them (the stored prediction's)\n",
+            shap_in_workers$sent_back, shap_in_workers$own_log))
+stopifnot(shap_in_session$sent_back == shap_in_session$own_log,
+          shap_in_workers$sent_back == shap_in_session$sent_back)
+cat("PASS: the same count as for SHAP in this R process alone, where the model's own log sees every prediction\n")
+shap_report <- catch_warnings(report_importance_stand_in(shap_in_workers$log, 0L, "debug", reports_dir, "SHAP"))
+shap_row <- read_record(reports_dir)
+stopifnot(shap_report$value == shap_in_workers$sent_back, length(shap_report$warnings) == 1,
+          startsWith(shap_report$warnings, sprintf("debug, importance: the majority-class stand-in answered %d of the model's predictions for the SHAP, because the prediction failed: ",
+                                                   shap_in_workers$sent_back)),
+          nrow(shap_row) == 1, shap_row$answered == sprintf("%d predictions (SHAP)", shap_in_workers$sent_back))
+cat("PASS: report_importance_stand_in() warns and records the SHAP answers sent back\n")
 
 # The small helpers of the warnings: how a result is named (a fold's folder
 # puts the fold in front), counts with their noun, and the failure message,

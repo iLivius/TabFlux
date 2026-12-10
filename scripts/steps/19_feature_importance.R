@@ -19,12 +19,19 @@
 # processes (background R processes that share iml's work), where
 # permutation importance stopped with "object 'feature_cols' not found", and
 # reports the stand-in's answers given there, which the model's log in this
-# R session does not hold. The worker processes are now started for
-# permutation importance only (SHAP never used them), and with one thread
-# there is one of them; before, future then did their work in this R
+# R session does not hold. For permutation importance, one thread now
+# means one worker process; before, future then did the work in this R
 # session, where permutation importance fails (see the comment above
-# future::plan() below). Last, the SHAP values are saved under a temporary
-# name and renamed once complete (write_complete_file(),
+# future::plan() below). SHAP now uses the worker processes: for the R
+# learners with more than one thread, the explained samples are shared out
+# to them (the notebook started them for SHAP too, but explained one sample
+# after another in this R session). Each sample is explained by a function
+# made by build_explain_sample() (R/tabflux_prediction_helpers.R), with the
+# same seed as before, so the values are the same wherever it runs; the
+# model-call count and the stand-in's answers come back from the workers.
+# For mlp and tabpfn, importance.method "perm" now gives SHAP values, with a
+# warning; before, it stopped the run. Last, the SHAP values are saved under
+# a temporary name and renamed once complete (write_complete_file(),
 # R/tabflux_config_helpers.R), so a run stopped during the save leaves no
 # <method>_shap_values.rds cut short.
 #
@@ -35,6 +42,8 @@
 #   per sample, how far each taxon moved each class's probability from the
 #   average prediction, so also its direction) or "none" (skip; set for levels
 #   missing from a non-empty importance.levels by scripts/run_multi_tax_levels.R).
+#   Permutation importance cannot run for mlp and tabpfn: when one of them is
+#   the best model, "perm" gives SHAP values instead, with a warning.
 #
 # Takes in
 #   - best_model_id (made by step 14 Benchmark): the learner with the best
@@ -65,8 +74,11 @@
 #     and 18).
 #
 # What it does
-#   1. Takes the training table (task_train's taxa) and labels from task_train
-#      and finds the model; of its three sources only the .rds copy is
+#   1. With importance.method "perm" and mlp or tabpfn as the best model, the
+#      step computes SHAP values instead (importance_method_used = "shap"; the
+#      warning comes with 7): below, "SHAP" includes that case. Takes the
+#      training table (task_train's taxa) and labels from task_train and
+#      finds the model; of its three sources only the .rds copy is
 #      re-trained at this point, with the majority-class stand-in of this run
 #      (learner_fallback), or none (a TabPFN copy is re-trained in 3).
 #   2. Picks the samples SHAP explains: all, or shap_max_rows drawn at random.
@@ -84,21 +96,33 @@
 #      what it needs into worker processes and reports the stand-in's answers
 #      from there), behind cache_reference_predictions(), which answers iml's
 #      repeated requests on the training table from one stored prediction.
-#   5. Sets how iml's permutation importance spreads its work (future package;
-#      SHAP does not use it): over num_threads background R processes (one
-#      with one thread), except for mlp and TabPFN, which run "sequential"
-#      (one at a time in this R session): mlp's network, held by torch outside
-#      R, cannot be copied into another R process, and TabPFN already uses the
-#      GPU or several cores. Set back to sequential at the end.
+#   5. Decides where the work runs: in worker processes (background R
+#      processes, started through the future package; each holds a copy of
+#      the model and the training table) or in this R session. perm, R
+#      learners: iml's FeatureImp spreads its work over num_threads worker
+#      processes (one with one thread). SHAP, R learners with num_threads
+#      above 1: the explained samples are shared out to num_threads worker
+#      processes (at most one per sample, and no more than the cores this R
+#      process may use), started in 7 only when the values are computed.
+#      Otherwise SHAP explains the samples one after another in this R
+#      session, without future. mlp and TabPFN always stay in this R
+#      session: mlp's network, held by torch outside R, cannot be copied into
+#      another R process, and TabPFN already uses the GPU or several cores.
+#      Set back to sequential (no workers) at the end.
 #   6. perm: iml FeatureImp shuffles each taxon 100 times; bar chart and CSV of the
 #      median rise in classification error, with 5th-95th percentile bars.
 #      Stand-in answers among its predictions, in this R session or in a
 #      worker process, are warned about and recorded.
-#   7. shap: reads the values back if <method>_shap_values.rds matches the model,
-#      samples and settings (saved_shap_matches()); else iml Shapley computes
-#      them sample by sample, prints the model-call count and saves them, unless
-#      the majority-class stand-in answered some of those predictions
-#      (learner_fallback): then a warning, a record and no save. Then a global
+#   7. shap: if the config asked for perm (see 1), a warning says that SHAP is
+#      computed instead and which files to read. Reads the values back if
+#      <method>_shap_values.rds matches the model, samples and settings
+#      (saved_shap_matches()); else iml Shapley computes them, one explained
+#      sample at a time (build_explain_sample()), in this R session or in the
+#      worker processes of 5, prints the model-call count (added up over the
+#      samples, wherever they ran) and saves them, unless the majority-class
+#      stand-in answered some of those predictions, in this R session or in a
+#      worker process (learner_fallback): then a warning, a record and no
+#      save. Then a global
 #      ranking (mean |phi| per taxon, bar chart); a per-sample table with raw
 #      count, proportion and the value the model saw; per taxon x class the
 #      strength (mean |phi|) and direction (Spearman correlation, a correlation
@@ -108,7 +132,8 @@
 # Produces
 #   - objects (shap_all, shap_agg, shap_export, stand_in_log, ...): not used
 #     later (last step).
-#   - files in the run folder. SHAP: metrics/shap_values.csv, shap_importance.csv,
+#   - files in the run folder. SHAP (also for perm with mlp or tabpfn as the
+#     best model): metrics/shap_values.csv, shap_importance.csv,
 #     shap_class_contributions.csv; figures/importance_shap.png,
 #     importance_by_class.png; <method>_shap_values.rds (if saved, see 7). perm:
 #     metrics/permutation_importance.csv, figures/importance_perm.png. Figures
@@ -119,9 +144,10 @@
 #     some of its predictions); metrics/stand_in_log.csv, written again whatever
 #     importance.method says (every answer of the majority-class stand-in in
 #     the run) -> the user
-#   - in the report: the skip note, or the bar charts, the SHAP read-back or
-#     recompute note and model-call count, and any stand-in warning; at the
-#     end, the table of every stand-in answer in the run, if there was one.
+#   - in the report: the skip note, or the bar charts, the warning that SHAP
+#     replaces perm (mlp, tabpfn), the SHAP read-back or recompute note and
+#     model-call count, and any stand-in warning; at the end, the table of
+#     every stand-in answer in the run, if there was one.
 #
 # Random numbers
 #   - Model read from the .rds only: set_learner_seed(seed + 200, method, "refit")
@@ -135,9 +161,15 @@
 #     gives each taxon its own random stream for its shuffles, so the scores do
 #     not depend on the number of worker processes, or on whether there are any.
 #   - shap: per explained sample set.seed(seed + 400 + its task row id, kind
-#     named); iml Shapley then draws which samples to mix in and the taxon order.
-#     No model call (ranger draws one number per call) falls in between: the
-#     stored prediction is made before the loop and answers iml's earlier requests.
+#     named), in this R session or in a worker process; iml Shapley then draws
+#     which samples to mix in and the taxon order. No model call (ranger draws
+#     one number per call) falls in between: the stored prediction is made
+#     before the samples are explained and answers iml's earlier requests. So
+#     the values do not depend on the number of worker processes, or on
+#     whether there are any. With workers, future_lapply() first gives each
+#     sample a random stream of its own (future.seed = TRUE), which the
+#     sample's seed replaces; making those streams moves this R session's
+#     generator on, and nothing after it draws from it.
 #   - The figures draw no random numbers.
 #
 # To run it by hand: run steps 01 to 18 first in the same R session;
@@ -151,6 +183,7 @@
 # never from the test split.
 # Method from importance.method in the config (Set Parameters chunk):
 #   "perm" – permutation importance: shuffle one feature, measure the loss
+#            (for mlp and tabpfn SHAP instead, see below)
 #   "shap" – Shapley values via the iml package, per sample and per class
 #   "none" – skip
 # Input: task_train (training samples, selected features) and the fitted learner
@@ -174,6 +207,25 @@ if (importance_method == "none") {
 
 # Run feature importance for the best-performing model (chosen in the Benchmark chunk).
 method = best_model_id
+
+# Permutation importance cannot run for mlp and tabpfn. Their fitted model
+# lives outside R (torch for mlp, Python for TabPFN), so it cannot be copied
+# into the worker processes that permutation importance uses (the copy
+# stops with "external pointer is not valid"), and run in this R session,
+# iml's FeatureImp has future attach every loaded package, after which
+# conflicted (step 02) stops the run ("[conflicted] set_names found in 2
+# packages"); see the comment above future::plan() below. So when the config
+# asks for "perm" and the best model is one of them, this step computes SHAP
+# values instead, in this R session, without future, and with the SHAP
+# settings (importance.shap_* or, for TabPFN, importance.tabpfn_shap_*).
+# importance_method_used is the method this step runs; importance_method
+# keeps the config's value (step 03), and the warning about the switch comes
+# at the start of the SHAP branch, which runs only when the model can be
+# explained. Step 03 has already said, in a note, that this can happen.
+importance_method_used <- importance_method
+if (importance_method == "perm" && method %in% c("mlp", "tabpfn")) {
+  importance_method_used <- "shap"
+}
 
 # Axis labels of the figures below: model column name -> feature_label from
 # feature_name_map (Import Data chunk), i.e. the original taxon name, and at
@@ -259,7 +311,7 @@ if (target %in% colnames(meta_df)) {
   # benchmark_model keeps the model as found above (step 14's), for the check
   # after this block.
   benchmark_model <- imodel
-  if (importance_method == "shap" && identical(method, "tabpfn")) {
+  if (importance_method_used == "shap" && identical(method, "tabpfn")) {
     imodel <- imodel$clone(deep = TRUE)
     imodel <- set_param_if_present(imodel, c("device", "classif.tabpfn.device"), "auto")
     imodel <- set_param_if_present(imodel, c("n_jobs", "classif.tabpfn.n_jobs"), 1L)
@@ -316,13 +368,14 @@ if (target %in% colnames(meta_df)) {
   # a task, and returns a plain probability data frame.
   # build_predict_probabilities() (R/tabflux_prediction_helpers.R) makes it
   # and puts feature_cols, task_template, the classes and task_roles inside
-  # it: permutation importance calls it in worker processes, which have none
-  # of this step's objects. (The
+  # it: permutation importance and SHAP call it in worker processes, which
+  # have none of this step's objects. (The
   # notebook wrote the function out here, and permutation importance stopped
   # with "object 'feature_cols' not found" whenever it used worker processes.)
   # It also gets the beginnings of the stand-in's log messages
   # (stand_in_log_messages, R/tabflux_training_helpers.R), so that it can
-  # report the stand-in's answers from the workers (perm branch below).
+  # report the stand-in's answers from the workers (perm and SHAP branches
+  # below).
   # The function is wrapped by cache_reference_predictions()
   # (R/tabflux_prediction_helpers.R): iml asks again, for every explained
   # sample, for the predictions on temp_tab and on the sample itself, which it
@@ -340,42 +393,67 @@ if (target %in% colnames(meta_df)) {
     type = "prob"
   )
 
-  # Worker processes for permutation importance: iml's FeatureImp below spreads
-  # the shuffled copies of the table over num_threads background R processes
-  # ("multisession"; with one thread, one such process). iml's Shapley never
-  # uses them (SHAP runs here, one explained sample after another), so they
-  # are started for perm only. Not for mlp and tabpfn, which stay
-  # "sequential", in this R session:
-  #   - mlp: torch keeps the network outside R, and R reaches it through an
-  #     "external pointer" (an address valid only in the R process that made
-  #     it). The copy a worker gets is empty, and its predictions stop with
-  #     "external pointer is not valid";
-  #   - tabpfn: it already runs on the GPU (or on several cores), and R
-  #     workers on top would only compete for it.
-  # Run in this R session, though, FeatureImp has future attach here every
-  # package loaded so far, and conflicted (step 02) then stops the run on a
-  # function name that two of them share ("[conflicted] set_names found in 2
-  # packages"). So permutation importance fails for mlp and tabpfn at
-  # present. For the same reason one thread still means one worker process:
-  # asked for a single worker, future would do the work in this R session
-  # instead, unless the 1 is wrapped in I() ("take it as it is"). Larger
-  # numbers stay as they are: I() would also switch off the check (of the
-  # parallelly package) that refuses to start far more worker processes than
-  # the cores this R process may use.
-  # A worker predicts with its own copy of the model; the answers the
-  # majority-class stand-in gives there are reported back (perm branch
-  # below). The scores are the same with any number of worker processes (see
-  # the seed in the perm branch).
+  # Where the work runs: in worker processes (background R processes that the
+  # future package starts, its "multisession" plan) or in this R session.
+  #   - perm, R learners: iml's FeatureImp below spreads the shuffled copies
+  #     of the table over num_threads worker processes (with one thread, one
+  #     such process, see below).
+  #   - SHAP, R learners with num_threads above 1: the explained samples are
+  #     shared out to num_threads worker processes, at most one per sample
+  #     (more would sit idle) and no more than the cores this R process may
+  #     use (parallelly::availableCores(), as for num_threads "auto" in step
+  #     03): more would not run faster, and parallelly refuses to start more
+  #     than three times as many, which would stop the run here, after all
+  #     the computing before it. That is shap_workers. The SHAP branch starts
+  #     them just before it explains the samples, so a rerun that reads the
+  #     saved values back starts none. With one thread, one core, or one
+  #     sample to explain, SHAP runs in this R session, one sample after
+  #     another, without future.
+  #   - mlp and tabpfn: always in this R session, one sample after another
+  #     (for them "perm" gives SHAP, see importance_method_used above):
+  #       - mlp: torch keeps the network outside R, and R reaches it through
+  #         an "external pointer" (an address valid only in the R process
+  #         that made it). The copy a worker gets is empty, and its
+  #         predictions stop with "external pointer is not valid";
+  #       - tabpfn: it already runs on the GPU (or on several cores), and R
+  #         workers on top would only compete for it.
+  # Why SHAP in this R session runs without future, and why one thread still
+  # means one worker process for perm: run in this R session (future's
+  # "sequential" plan), FeatureImp, or future_lapply() as the SHAP branch
+  # calls it, has future attach here every package loaded so far, and
+  # conflicted (step 02) then stops the run on a function name that two of
+  # them share ("[conflicted] set_names found in 2 packages"). This is also
+  # why permutation importance cannot run for mlp and tabpfn. Asked for a
+  # single worker, future would do the work in this R session, unless the 1
+  # is wrapped in I() ("take it as it is"). Larger numbers stay as they are:
+  # I() would also switch off the check (of the parallelly package) that
+  # refuses to start far more worker processes than the cores this R process
+  # may use.
+  # Each worker attaches every package loaded in this R session (about
+  # 0.4 GB in the container image) and holds its own copy of the model and
+  # of the training table; a SHAP worker also needs, while it explains a
+  # sample, the memory one sample takes here (iml's table of 2 x
+  # shap_sample_size x taxa rows, one column per taxon, and the copies the
+  # model makes of it). So the memory used grows with the number of
+  # workers. Each predicts with the model's own thread setting: step 14 sets
+  # the final models to one thread (a linear-algebra library such as
+  # OpenBLAS can still start threads of its own in each worker). The answers
+  # the majority-class stand-in gives in a worker are reported back (perm
+  # and SHAP branches below). The results are the same with any number of
+  # worker processes (see the seeds in the perm and SHAP branches).
   future::plan(sequential)
-  if (explain_model && importance_method == "perm" && !method %in% c("mlp", "tabpfn")) {
+  r_learner <- !method %in% c("mlp", "tabpfn")
+  if (explain_model && importance_method_used == "perm" && r_learner) {
     perm_workers <- num_threads
     if (num_threads == 1) perm_workers <- I(1)
     future::plan(future::multisession, workers = perm_workers)
   }
-  
+  shap_workers <- min(num_threads, as.integer(parallelly::availableCores()), length(shap_row_ids))
+  shap_in_workers <- importance_method_used == "shap" && r_learner && shap_workers > 1
+
   if (!explain_model) {
     report_importance_skip(failed_model, method, save_dir)
-  } else if (importance_method == "perm") {
+  } else if (importance_method_used == "perm") {
     # Permutation importance: shuffle one feature column at a time, breaking its
     # link to the labels, and measure how much the model's error rises. A large
     # increase = the feature matters. loss = "ce" is iml's classification error
@@ -434,14 +512,28 @@ if (target %in% colnames(meta_df)) {
         axis.title  = element_text(size = 12)
       )
     
-    show_and_save_figure(feat_imp_plot, paste0("importance_", importance_method), save_dir)
+    show_and_save_figure(feat_imp_plot, paste0("importance_", importance_method_used), save_dir)
     readr::write_csv(feat_imp_results, file.path(metrics_dir, "permutation_importance.csv"))
 
-  } else if (importance_method == "shap") {
+  } else if (importance_method_used == "shap") {
+    # The config asked for permutation importance, which cannot run for mlp
+    # and tabpfn (see importance_method_used at the top of this step): say
+    # so, and which files to read instead. Here, at the start of the SHAP
+    # branch, the warning appears only when SHAP values are shown, computed
+    # or read back; a model whose fit failed gets the skip warning instead.
+    if (importance_method_used != importance_method) {
+      report_warning(sprintf(
+        "%s, importance: importance.method is 'perm', but permutation importance cannot run for mlp and tabpfn (their fitted model lives outside R, so it cannot be copied into the worker processes permutation importance uses, and in the run's own R process it stops on a package conflict). The best model, %s, is explained with SHAP instead: see metrics/shap_importance.csv, shap_values.csv and shap_class_contributions.csv and the figures importance_shap and importance_by_class; no permutation_importance.csv is written.",
+        method, method
+      ), call. = FALSE)
+    }
+
     # Shapley values: phi = how far a feature's value in one sample moved the
     # predicted probability of a class away from the average prediction
-    # (positive = towards that class). iml does one sample at a time, hence the
-    # loop; mean |phi| per feature then gives a global ranking.
+    # (positive = towards that class). iml does one sample at a time: the
+    # samples are explained one after another in this R session, or shared
+    # out to worker processes (shap_in_workers, set above); mean |phi| per
+    # feature then gives a global ranking.
     # shap_row_ids = at most shap_max_rows training rows (tabpfn_shap_max_rows
     # for TabPFN, which is very slow per prediction), chosen above.
     #
@@ -449,12 +541,13 @@ if (target %in% colnames(meta_df)) {
     #  * The model's probabilities on the background table (temp_tab) are made
     #    first (stored_reference_prediction(), R/tabflux_prediction_helpers.R).
     #    iml reuses them for every explained sample, and they identify the
-    #    model in the check below. Made before the loop, they do not fall
-    #    between the first sample's seed and its random draws.
+    #    model in the check below. Made before the samples are explained,
+    #    they do not fall between the first sample's seed and its random
+    #    draws, and the worker processes get them ready-made.
     #  * Each explained sample draws from its own seed: the run seed + 400 +
     #    its row id. Its values then depend on the model, the data and that
     #    sample only: not on which other samples are explained, in which
-    #    order, or on what ran earlier in the render.
+    #    order, in which R process, or on what ran earlier in the render.
     #  * The values are saved in the run folder (<method>_shap_values.rds),
     #    together with what they depend on (shap_inputs below: the training
     #    samples and their classes, the samples explained, the SHAP settings,
@@ -463,10 +556,12 @@ if (target %in% colnames(meta_df)) {
     #    it unchanged reads the values back instead of computing them again
     #    (saved_shap_matches()); any difference, and they are computed anew.
     #    For TabPFN that saves about 10 s per sample.
-    # Where the model's log stands before SHAP's first prediction, for the
-    # stand-in check below. Counting rows draws no random number.
-    rows_before <- log_rows(imodel)
-    reference_prob <- stored_reference_prediction(predict_with_cache, imodel)
+    # The stored prediction is made inside collect_stand_in_rows()
+    # (R/tabflux_prediction_helpers.R), which keeps the answers the
+    # majority-class stand-in may give for it, for the stand-in check below.
+    # Gathering them draws no random number.
+    reference_run <- collect_stand_in_rows(stored_reference_prediction(predict_with_cache, imodel))
+    reference_prob <- reference_run$value
     shap_inputs <- list(
       shap_code_version = 1L,   # raise it when the computation below changes, so older saved values are not reused
       method            = method,
@@ -503,35 +598,109 @@ if (target %in% colnames(meta_df)) {
           basename(shap_file)
         ))
       }
-      shap_all <- purrr::map_dfr(shap_row_ids, function(i) {
-        set.seed(seed + 400L + task_train$row_ids[i],
-                 kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
-        s <- Shapley$new(
-          temp_pred,
-          x.interest = temp_tab[i, , drop = FALSE],
-          sample.size = shap_sample_size
-        )
-        s$results %>% dplyr::mutate(sample_id = i)
-      })
+      # Explain the samples. build_explain_sample()
+      # (R/tabflux_prediction_helpers.R) makes the function that explains one
+      # sample, given its position i in temp_tab: the sample's own seed, iml's
+      # Shapley$new() on temp_pred with shap_sample_size draws, and back come
+      # the values with the column sample_id = i, and the model calls and
+      # repeated requests the sample cost. The function carries what it needs
+      # with it, so it gives the same values in this R session and in a
+      # worker process.
+      #  * In worker processes (shap_in_workers, set above): the plan set here
+      #    starts shap_workers worker processes. future.apply's
+      #    future_lapply() cuts shap_row_ids into one block per worker, sends
+      #    each block to its worker together with explain_sample (and so with
+      #    the model and the table), and returns the results in the order of
+      #    shap_row_ids.
+      #    future.globals = FALSE: explain_sample carries everything it needs
+      #    (build_explain_sample()), so future need not search it for more
+      #    objects to send. Its search would find the objects inside
+      #    explain_sample and send them a second time, separately, and every
+      #    copy counts against execution.future_globals_max_gb (and takes
+      #    memory in each worker). iml's FeatureImp sends its workers what they
+      #    need the same way in the perm branch.
+      #    future.seed = TRUE: future gives each sample a random stream of its
+      #    own, which the sample's seed then replaces; without it, future
+      #    would warn that the samples draw random numbers.
+      #    future.packages = loadedNamespaces(): each worker attaches every
+      #    package loaded in this R session, as iml's FeatureImp has its
+      #    workers do in the perm branch. The predictions need the learners'
+      #    packages, and the column roles that mlr3fselect (step 02) and,
+      #    with dataset.pta, mlr3fairness add to every task; the model names
+      #    only the learners' packages. With the list of permutation
+      #    importance, the SHAP workers have what the perm workers have; a
+      #    shorter list would have to be checked for every learner and
+      #    preprocessing step. Attaching takes a few seconds per worker,
+      #    little next to the time SHAP takes.
+      #  * In this R session: lapply(), one sample after another, without
+      #    future (why: see the comment above future::plan(sequential)
+      #    further up).
+      # Both run inside collect_stand_in_rows(), which gathers the answers
+      # the majority-class stand-in gives, wherever a prediction ran (stand-in
+      # check below).
+      explain_sample <- build_explain_sample(temp_pred, temp_tab, task_train$row_ids, shap_sample_size, seed,
+                                             predict_with_cache)
+      shap_counter <- attr(predict_with_cache, "counter")
+      model_calls_before <- shap_counter$model_calls
+      reused_calls_before <- shap_counter$reused_calls
+      if (shap_in_workers) {
+        future::plan(future::multisession, workers = shap_workers)
+        shap_run <- collect_stand_in_rows(future.apply::future_lapply(
+          shap_row_ids,
+          explain_sample,
+          future.seed = TRUE,
+          future.globals = FALSE,
+          future.packages = loadedNamespaces()
+        ))
+      } else {
+        shap_run <- collect_stand_in_rows(lapply(shap_row_ids, explain_sample))
+      }
+
+      # shap_run$value holds one entry per explained sample, in the order of
+      # shap_row_ids. The values are stacked into one table, shap_all, with
+      # dplyr::bind_rows(), as the notebook's loop did (purrr::map_dfr()
+      # stacks with it), so the table is the same as before, column for
+      # column. The model calls are added up for the printout below.
+      shap_results <- list()
+      shap_model_calls <- model_calls_before
+      shap_reused_calls <- reused_calls_before
+      for (one_sample in shap_run$value) {
+        shap_results[[length(shap_results) + 1L]] <- one_sample$results
+        shap_model_calls <- shap_model_calls + one_sample$model_calls
+        shap_reused_calls <- shap_reused_calls + one_sample$reused_calls
+      }
+      shap_all <- dplyr::bind_rows(shap_results)
+
       # What the step cost in model calls (see cache_reference_predictions()):
       # one per explained sample plus one for the stored table, instead of three
-      # per sample.
-      shap_calls <- attr(predict_with_cache, "counter")
+      # per sample. The counter attached to predict_with_cache counts the calls
+      # made in this R session: the stored table, made before the samples, and
+      # every sample's calls when the samples are explained in this R session.
+      # A worker process counts in its own copy of the counter, which stays
+      # there. So the count printed is the counter as it stood before the
+      # samples, plus what each sample returned, wherever it ran: the same
+      # number on both paths.
       cat(sprintf(
         "SHAP: %d samples explained with %d model prediction calls (%d repeated requests answered from one stored prediction).\n",
-        length(shap_row_ids), shap_calls$model_calls, shap_calls$reused_calls
+        length(shap_row_ids), shap_model_calls, shap_reused_calls
       ))
       # Did the majority-class stand-in answer some of SHAP's predictions
       # (learner_fallback: a prediction that failed, or samples the model
       # left without probabilities)? Its answers ignore the taxa, so the
-      # values of the samples they touch are not the model's. Then a warning
-      # and a record "importance" (report_importance_stand_in(),
+      # values of the samples they touch are not the model's. The answers
+      # come from collect_stand_in_rows(), for the stored prediction and for
+      # the samples: in a worker process the model's log belongs to the
+      # worker's copy of the model and stays there, so the prediction function
+      # sends each answer on (build_predict_probabilities()), from this R
+      # session and from the workers alike. Then a warning and a record
+      # "importance" (report_importance_stand_in(),
       # R/tabflux_training_helpers.R), and the values are shown in this
       # report but not saved, so the next run computes them again instead of
       # reading them back. Otherwise they are saved. (Before, the notebook
       # flagged samples that got 0 for every taxon, a guess that also caught
       # models that are simply certain about a sample.)
-      n_stand_in_predictions <- report_importance_stand_in(imodel$state$log, rows_before, method, save_dir, "SHAP")
+      shap_stand_in_rows <- data.table::rbindlist(list(reference_run$log, shap_run$log))
+      n_stand_in_predictions <- report_importance_stand_in(shap_stand_in_rows, 0L, method, save_dir, "SHAP")
       if (n_stand_in_predictions == 0) {
         # Under a temporary name first, renamed once complete
         # (write_complete_file(), R/tabflux_config_helpers.R): a run stopped
@@ -570,7 +739,7 @@ if (target %in% colnames(meta_df)) {
         axis.title  = element_text(size = 12)
       )
     
-    show_and_save_figure(feat_imp_plot, paste0("importance_", importance_method), save_dir)
+    show_and_save_figure(feat_imp_plot, paste0("importance_", importance_method_used), save_dir)
 
     # Per-sample SHAP export. Two fixes over the plain iml output:
     #  * sample_id from the SHAP loop is a POSITION in the training subset, not

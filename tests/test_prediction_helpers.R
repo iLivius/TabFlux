@@ -398,4 +398,96 @@ cat("PASS: in two worker processes, a prediction function that reads this R sess
 stopifnot(is.data.frame(in_workers), identical(in_workers, in_session))
 cat("PASS: the built function works there, and the permutation importance is the same as in this R session\n")
 
+# ── build_explain_sample(): SHAP sample by sample, in any R process ──────────
+# Step 19 explains the SHAP samples one after another in its own R session,
+# or, for the R learners with more than one thread, shares them out to worker
+# processes with future.apply::future_lapply(). Both call the function made by
+# build_explain_sample(). The claims, on the toy grouped task above with a
+# ranger model (ranger draws a random number from R's generator at every
+# prediction, so the samples only match if each starts from its own seed):
+#   1. in this R session the values are those of the loop step 19 had before,
+#      number for number (the loop is written out below as step 19 wrote it);
+#   2. in two worker processes, called as step 19 calls them (future.seed =
+#      TRUE, future.globals = FALSE, future.packages = loadedNamespaces()),
+#      the values are the same again;
+#   3. the model calls and repeated requests the samples report, added to the
+#      counter as it stood before the samples, give the numbers the old
+#      printout gave (the counter after the old loop), on both paths; with
+#      workers the counter in this R session does not move, which shows that
+#      the samples ran elsewhere.
+# The run above that fails in the worker processes on purpose leaves a
+# connection to a worker unused; R closes it at its next memory clean-up
+# (gc()) and warns "closing unused connection". The clean-up is started
+# here, so that the warning comes before the results of this section, not
+# among them. It cannot be silenced: R raises it while it cleans up memory,
+# where suppressWarnings() does not reach.
+invisible(gc())
+shap_model <- lrn("classif.ranger", predict_type = "prob", num.trees = 50)
+set.seed(21)
+shap_model$train(task)
+shap_rows <- c(4L, 15L, 33L, 60L, 71L)   # positions in pi_x, like step 19's shap_row_ids
+shap_seed <- 42L
+# What step 19 builds before its samples: the cached prediction function, the
+# iml Predictor and the stored prediction of the whole table.
+shap_setup <- function() {
+  cached <- cache_reference_predictions(pi_predict, pi_x)
+  predictor <- Predictor$new(model = shap_model, data = pi_x, y = task$truth(),
+                             predict.function = cached, type = "prob")
+  invisible(stored_reference_prediction(cached, shap_model))
+  list(cached = cached, predictor = predictor)
+}
+# 1. The loop step 19 had before (purrr::map_dfr() stacks with dplyr::bind_rows()).
+old_setup <- shap_setup()
+old_values <- purrr::map_dfr(shap_rows, function(i) {
+  set.seed(shap_seed + 400L + task$row_ids[i],
+           kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+  s <- Shapley$new(old_setup$predictor, x.interest = pi_x[i, , drop = FALSE], sample.size = 20)
+  s$results %>% dplyr::mutate(sample_id = i)
+})
+old_counter <- attr(old_setup$cached, "counter")
+# The new way, as step 19 runs it: one entry per sample, stacked, the counts
+# added to the counter as it stood before the samples.
+explain_with_helper <- function(in_workers) {
+  setup <- shap_setup()
+  explain_sample <- build_explain_sample(setup$predictor, pi_x, task$row_ids, 20L, shap_seed, setup$cached)
+  counter <- attr(setup$cached, "counter")
+  calls_before <- counter$model_calls
+  reused_before <- counter$reused_calls
+  if (in_workers) {
+    # As step 19 calls it: future.globals = FALSE, explain_sample carries what
+    # it needs.
+    per_sample <- future.apply::future_lapply(shap_rows, explain_sample,
+                                              future.seed = TRUE, future.globals = FALSE,
+                                              future.packages = loadedNamespaces())
+  } else {
+    per_sample <- lapply(shap_rows, explain_sample)
+  }
+  results <- list()
+  model_calls <- calls_before
+  reused_calls <- reused_before
+  for (one_sample in per_sample) {
+    results[[length(results) + 1L]] <- one_sample$results
+    model_calls <- model_calls + one_sample$model_calls
+    reused_calls <- reused_calls + one_sample$reused_calls
+  }
+  list(values = dplyr::bind_rows(results), model_calls = model_calls, reused_calls = reused_calls,
+       counter_moved = counter$model_calls != calls_before)
+}
+helper_in_session <- explain_with_helper(in_workers = FALSE)
+future::plan(future::multisession, workers = 2)
+helper_in_workers <- explain_with_helper(in_workers = TRUE)
+future::plan(future::sequential)
+stopifnot(nrow(old_values) == length(shap_rows) * length(pi_feature_cols) * 2L,   # samples x taxa x classes
+          identical(helper_in_session$values, old_values))
+cat("PASS: build_explain_sample() in this R session gives the values of step 19's former loop, number for number\n")
+stopifnot(identical(helper_in_workers$values, helper_in_session$values))
+cat("PASS: in two worker processes the SHAP values are the same, number for number\n")
+stopifnot(helper_in_session$model_calls == old_counter$model_calls,
+          helper_in_session$reused_calls == old_counter$reused_calls,
+          helper_in_workers$model_calls == old_counter$model_calls,
+          helper_in_workers$reused_calls == old_counter$reused_calls,
+          helper_in_session$counter_moved, !helper_in_workers$counter_moved)
+cat(sprintf("PASS: the model-call count is the same on both paths (%d calls, %d repeated requests for %d samples); with workers the samples counted elsewhere\n",
+            helper_in_workers$model_calls, helper_in_workers$reused_calls, length(shap_rows)))
+
 cat("\nAll prediction-helper tests passed.\n")

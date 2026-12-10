@@ -264,7 +264,7 @@ show_step_output(run_dir, "18_external_test")
 
 #### Feature Importance
 
-Which taxa the best model uses, and in which direction. `importance.method` picks permutation importance (shuffle one taxon, measure how much the error rises) or SHAP (per-sample contribution of each taxon to the predicted probability). Written to `metrics/`. Skipped with `none`, or when the best model's fit failed and the majority-class stand-in of `preprocessing.learner_fallback` answers for it.
+Which taxa the best model uses, and in which direction. `importance.method` picks permutation importance (shuffle one taxon, measure how much the error rises) or SHAP (per-sample contribution of each taxon to the predicted probability). Permutation importance cannot run for `mlp` and `tabpfn`: when one of them is the best model, it gets SHAP instead, with a warning. Written to `metrics/`. Skipped with `none`, or when the best model's fit failed and the majority-class stand-in of `preprocessing.learner_fallback` answers for it.
 
 ```{r importance, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis

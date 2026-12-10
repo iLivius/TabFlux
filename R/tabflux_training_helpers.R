@@ -1166,9 +1166,10 @@ run_folder_file_label <- function(file) {
 # (stand_in_log_messages below). A fit starts a new log, and each prediction
 # adds to it. The final models of step 14 are the same R objects in steps 15,
 # 18 and 19, so their logs keep growing: each check reads only the rows
-# written since a row count taken just before (log_rows()). Permutation
-# importance (step 19) predicts mostly in worker processes, with copies of the
-# model whose logs stay there; its prediction function sends the rows of each
+# written since a row count taken just before (log_rows()). The feature
+# importance (step 19) can predict in worker processes, with copies of the
+# model whose logs stay there (permutation importance; SHAP for the R learners
+# with more than one thread); its prediction function sends the rows of each
 # answer back (build_predict_probabilities(), R/tabflux_prediction_helpers.R).
 # The message texts are mlr3's (version 1.8, the one in the container image)
 # and could change in another version; tests/test_training_helpers.R checks
@@ -1322,8 +1323,9 @@ stand_in_answer <- function(learner, since = 0L) {
 # row `since`? Each answered prediction adds one row (stand_in_log_messages).
 # Used for the feature importance (step 19), which makes many predictions with
 # one model.
-# Input: log   - a learner's log, or the rows sent back from the worker
-#                processes of permutation importance (collect_stand_in_rows(),
+# Input: log   - a learner's log, or the rows sent back from wherever the
+#                predictions of the feature importance ran, the worker
+#                processes included (collect_stand_in_rows(),
 #                R/tabflux_prediction_helpers.R); NULL for none;
 #        since - log_rows(), taken before the predictions; 0 = the whole log.
 # Output: a count, 0 when the stand-in did not answer.
@@ -1589,15 +1591,16 @@ report_importance_skip <- function(learner, method, dir) {
 # After the feature importance's predictions (step 19): did the stand-in
 # answer some of them? If so, warn and record it ("importance"); if not,
 # clear an older record.
-# Input:  log    - the log rows to check, shaped like a learner's log: for
-#                  SHAP, which predicts in this R process, the model's own log
-#                  (learner$state$log); for permutation importance, which
-#                  predicts mostly in worker processes, the rows sent back
-#                  from wherever a prediction ran (collect_stand_in_rows(),
-#                  R/tabflux_prediction_helpers.R);
+# Input:  log    - the log rows to check, shaped like a learner's log: step
+#                  19 passes, for permutation importance and for SHAP, which
+#                  can predict in worker processes, the rows sent back from
+#                  wherever a prediction ran (collect_stand_in_rows(),
+#                  R/tabflux_prediction_helpers.R); a learner's own log
+#                  (learner$state$log) works too;
 #         since  - how many rows of `log` came before these predictions:
-#                  log_rows(learner), taken before the first of them (SHAP),
-#                  or 0 (rows sent back are all new);
+#                  0 for rows sent back (they are all new), or
+#                  log_rows(learner), taken before the first prediction, for
+#                  a learner's own log;
 #         method - the model's name; dir - the run folder;
 #         what   - "permutation importance" or "SHAP", for the warning.
 # Output: the number of predictions the stand-in answered (0 = none).

@@ -9,12 +9,12 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from seven messages that spoke of the notebook, its chunks or
   rendering, three comments in step 13, and the lines of steps 02, 03, 13 to 15 and 17
-  to 19 changed by twelve fixes and changes (*Fixed: a failed TabPFN fit stops the
-  run*, *Fixed: a method whose final model cannot be loaded or refit stops the run*,
-  *Every answer of the majority-class stand-in is recorded* and the eight entries after
-  it, and *The report names files relative to the run folder*, below); each file starts
-  with a header saying what the step takes in, does and produces, and which steps must
-  run before it. For each
+  to 19 changed by thirteen fixes and changes (*SHAP explains its samples in worker
+  processes*, *Fixed: a failed TabPFN fit stops the run*, *Fixed: a method whose final
+  model cannot be loaded or refit stops the run*, *Every answer of the majority-class
+  stand-in is recorded* and the eight entries after it, and *The report names files
+  relative to the run folder*, below); each file starts with a header saying what the
+  step takes in, does and produces, and which steps must run before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
   which runs the 19 steps one after another in one R process, so each step finds what
   the earlier ones made. The step runner saves what each step printed and drew in the
@@ -86,6 +86,23 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   costs one call instead of three. The Shapley values do not change (unit test on a toy
   model: identical values, 4 calls instead of 9 for 3 samples). On the cFMD case study,
   SHAP and the report take 17 min instead of 51.
+- **SHAP explains its samples in worker processes for the R learners; same values.**
+  With `execution.num_threads` above 1, step 19 now shares the samples SHAP explains out
+  to `num_threads` worker R processes (at most one per sample, and no more than the
+  cores the run may use), for every learner but `mlp` and `tabpfn`; before, it explained
+  them one after another in the run's own R process. Each sample still starts from its
+  own seed, so the values are the same, number for number (unit test on a toy model: the
+  same values in one R process and in two worker processes; amplicon demo with ranger:
+  the same SHAP files as before). The printed model-call count and the answers of the
+  majority-class stand-in (with `preprocessing.learner_fallback: true`) come back from
+  the workers. Memory use grows with `num_threads`: each worker loads every package of
+  the run (about 0.4 GB) and, while it explains a sample, needs what one sample takes,
+  which grows with `shap_sample_size` and with the square of the number of taxa
+  explained (small with feature selection; see *Cost* in the importance docs). On the
+  amplicon demo (genus level, ranger only, no feature selection: 906 taxa; 8 explained
+  samples, `shap_sample_size: 10`), step 19 took 50 s with `num_threads: 4` instead of
+  2.6 min. `mlp` and `tabpfn`, whose fitted model lives outside R, and runs with
+  `num_threads: 1` explain the samples one after another as before.
 - **TabPFN's fixed setting is fitted once, not once per inner fold.** TabPFN has no
   real hyperparameters, so scoring its single setting on every inner fold chose nothing
   and cost about 20 s per fold (26 min of the amplicon demo). It is now fitted once on
@@ -202,24 +219,28 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   02 now puts mlr3fairness on mlr3's list when `dataset.pta` is set. TabPFN, which
   always tunes in one process, and runs with `num_jobs: 1` were not affected; no config
   shipped with TabFlux sets `dataset.pta`.
-- **Fixed: permutation importance stopped with "object 'feature_cols' not found".** Step
-  19 has iml spread permutation importance over worker R processes
-  (`execution.num_threads` of them; `auto` = every core the run may use) for every
-  learner but `mlp` and `tabpfn`; iml sends them the function that asks the model for
-  probabilities, but none of the objects that function read from step 19's workspace.
-  So `importance.method: perm` stopped the run in step 19 whenever it used worker
-  processes. The function is now made by a helper and carries those objects with it;
-  the scores do not depend on the number of worker processes. With
-  `execution.num_threads: 1` the future package did that work in the run's own R
+- **Fixed: permutation importance stopped with "object 'feature_cols' not found", and
+  for `mlp` and `tabpfn` with a package conflict.** Step 19 has iml spread permutation
+  importance over worker R processes (`execution.num_threads` of them; `auto` = every
+  core the run may use) for every learner but `mlp` and `tabpfn`; iml sends them the
+  function that asks the model for probabilities, but none of the objects that function
+  read from step 19's workspace. So `importance.method: perm` stopped the run in step 19
+  whenever it used worker processes. The function is now made by a helper and carries
+  those objects with it; the scores do not depend on the number of worker processes.
+  With `execution.num_threads: 1` the future package did that work in the run's own R
   process, where it stopped with "[conflicted] set_names found in 2 packages"; one
-  worker process now does it. `mlp` and `tabpfn` still run it in the run's own R
-  process, where it still stops with that error; use `importance.method: shap` when
-  either can be the best model. With
+  worker process now does it. `mlp` and `tabpfn` cannot use worker processes (their
+  fitted model lives outside R, in torch or Python), and in the run's own R process
+  permutation importance stopped with that same error. When one of them is the best
+  model, step 19 now explains it with SHAP instead, with the SHAP settings
+  (`importance.shap_*`, for TabPFN `importance.tabpfn_shap_*`), and a warning in the
+  report says to read `metrics/shap_importance.csv` and the other SHAP files; no
+  `permutation_importance.csv` is written. With `perm` and either learner in
+  `methods.pick`, step 03 says at the start of the run that this can happen. With
   `preprocessing.learner_fallback: true`, the function also reports the answers the
   majority-class stand-in gives in the worker processes, so that they are warned about
-  and recorded like every other answer. Step 19 no longer starts worker processes for
-  SHAP, which never used them. Runs with the configs shipped with TabFlux, which all use
-  SHAP, were not affected.
+  and recorded like every other answer. Runs with the configs shipped with TabFlux,
+  which all use SHAP, were not affected.
 - **Step 14's warning about a missing scaling step names its cause.** With
   `preprocessing.filtering: false` and `selecting: false` the learner graph has no
   scaling step, and without class balancing step 14 warned for every learner: "The

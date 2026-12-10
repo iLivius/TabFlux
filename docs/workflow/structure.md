@@ -145,7 +145,7 @@ which. Each report section shows what its step printed and drew.
 | `16_performance_comparison.R` | Performance Comparison | benchmark and internal test scores side by side; skipped without a test set |
 | `17_save_metrics.R` | Save Metrics | the metric tables in `metrics/`; the long one is what the wrapper stacks |
 | `18_external_test.R` | External Test Set | your independent samples, predicted and scored; skipped when none are configured |
-| `19_feature_importance.R` | Feature Importance | SHAP (the default) or permutation importance on the best final model, as `importance.method` says |
+| `19_feature_importance.R` | Feature Importance | SHAP (the default) or permutation importance on the best final model, as `importance.method` says (`perm` gives SHAP for `mlp` and `tabpfn`) |
 
 ## How a run flows
 

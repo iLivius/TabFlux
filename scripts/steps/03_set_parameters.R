@@ -11,7 +11,9 @@
 # no longer every core of the machine (parallel::detectCores()); and the two
 # notes on the run folder ("Created new directory:", "Using existing
 # directory:"), with a comment above them: they name the folder by its name,
-# no longer by its full path.
+# no longer by its full path. Added: a note, with a comment above it, when
+# importance.method is "perm" and mlp or tabpfn is among the learners: step
+# 19 explains such a best model with SHAP instead.
 #
 # What it is for
 #   Turns the config into plain R variables for the later steps: which samples and
@@ -29,7 +31,9 @@
 #   - WORKDIR (step 01 Project Setup) and is_absolute_path() (step 02): relative
 #     paths in the config count from the project folder
 #   - from step 02: report_note() (prints a note into the report),
-#     cfmd_prepare_inputs() (R/tabflux_cfmd_helpers.R) and the loaded packages
+#     cfmd_prepare_inputs() (R/tabflux_cfmd_helpers.R), the loaded packages,
+#     and methods (the learners of methods.pick), only for the note on
+#     importance.method "perm"
 #   - files: none for your own data (step 05 reads them). With input.source = "cfmd":
 #     a cFMD release from GitHub, downloaded to input.cfmd.cache_dir or reused from it
 #     (if set, the environment variable GITHUB_TOKEN is sent with the request for
@@ -55,7 +59,9 @@
 #      taxa kept, SMOTE (synthetic samples for small classes), feature filter,
 #      wrapper feature selection (refits on ever smaller taxon sets), cheaper
 #      tuning, learner fallback, normalisation (none, tss, tss_log, tss_clr) with
-#      its pseudocount and relative_to, calibration; importance (shap, perm, none).
+#      its pseudocount and relative_to, calibration; importance (shap, perm, none;
+#      with perm and mlp or tabpfn among the learners, a note that step 19
+#      explains them with SHAP should one be the best model).
 #   4. dataset: id, version, target column, grouping column (study, site ...),
 #      protected attribute for fairness metrics (must differ from the grouping
 #      column), one taxonomic level (several: stop, use the wrapper), positive class.
@@ -106,7 +112,9 @@
 #   - in the report: "Created new directory: <run folder name>" on a fresh run,
 #     or "Using existing directory: <run folder name>" (the name only, not the
 #     full path); with cFMD input also the cFMD notes and "Input source: cFMD
-#     <release>, <n> samples x <n> taxa ..."
+#     <release>, <n> samples x <n> taxa ..."; with importance.method "perm"
+#     and mlp or tabpfn picked, the note that step 19 explains that learner
+#     with SHAP if it turns out best
 #
 # Random numbers
 #   set.seed(seed) right after execution.seed is read; nothing else here draws
@@ -145,7 +153,9 @@ set.seed(seed)
 # num_threads for num_jobs "auto", step 09; exactly num_threads for
 # permutation importance, step 19), and the parallelly package, which the
 # future package uses to start them, warns when there are more of them than
-# availableCores() reports and refuses more than three times as many.
+# availableCores() reports and refuses more than three times as many. (SHAP
+# with the R learners, step 19, starts up to num_threads worker processes too,
+# but never more than availableCores() or than there are samples to explain.)
 # as.integer() keeps the bare number: availableCores() names it after the
 # limit that set it (e.g. "cgroups2.cpu.max" for docker run --cpus).
 num_threads_cfg <- tabflux_config$execution$num_threads[[1]]
@@ -495,6 +505,21 @@ importance_method <- as.character(tabflux_config$importance$method[[1]])
 if (!importance_method %in% c("shap", "perm", "none")) {
   stop("importance.method must be one of: shap, perm, none (got '",
        importance_method, "').")
+}
+# Permutation importance cannot run for mlp and tabpfn (their fitted model
+# lives outside R; see step 19). When one of them turns out to be the best
+# model, step 19 explains it with SHAP instead, with a warning. Said here, at
+# the start of the run, so that SHAP files at the end of a run that asked for
+# "perm" come as no surprise. The learners are those of methods.pick
+# (`methods`, step 02); the best one is known only after step 14. A level
+# that importance.levels leaves out reads "none" here
+# (scripts/run_multi_tax_levels.R) and gets no note.
+learners_without_perm <- intersect(c("mlp", "tabpfn"), names(methods))
+if (importance_method == "perm" && length(learners_without_perm) > 0) {
+  report_note(sprintf(
+    "importance.method is 'perm', but permutation importance cannot run for %s: if it turns out to be the best model, step 19 (Feature Importance) explains it with SHAP instead.",
+    paste(learners_without_perm, collapse = " or ")
+  ))
 }
 
 # ── Dataset settings ───────────────────────────────────────────────────────────

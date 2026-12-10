@@ -19,9 +19,11 @@
 # class, train-vs-test dumbbell), build_predict_probabilities(), which makes
 # the function through which iml asks the importance chunk's model for
 # probabilities, with collect_stand_in_rows(), which gathers the stand-in
-# answers that function reports from iml's worker processes, and
+# answers that function reports from the worker processes, and
 # cache_reference_predictions(), which spares the importance chunk the
 # predictions iml repeats for every explained sample, with
+# build_explain_sample(), which makes the function that explains one sample
+# with SHAP, in the importance chunk's R session or in a worker process, and
 # shap_model_identity() and saved_shap_matches(), which decide when SHAP
 # values saved by an earlier render can be reused.
 #
@@ -521,7 +523,9 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
 #
 # Why a function that builds the function, instead of writing it out in step
 # 19: for permutation importance iml spreads its work over worker R processes
-# (through the future package, which runs R code in parallel). It sends them
+# (through the future package, which runs R code in parallel), and for SHAP
+# step 19 shares the explained samples out to them (build_explain_sample()
+# below; R learners with more than one thread). Both send them
 # the prediction function, the model and the data, but none of the other
 # objects of the step's workspace: the steps run in R's global environment,
 # and R sends a function written there without that environment's objects
@@ -548,8 +552,9 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
 # "tabflux_stand_in_rows", raised with signalCondition()). future hands the
 # signals of its worker processes on to the main R process, and
 # collect_stand_in_rows() below receives them there, from the workers and
-# from the main process alike. A signal nobody waits for does nothing: SHAP,
-# which predicts in the main R process, reads the model's own log instead.
+# from the main process alike: step 19 counts the stand-in's answers this
+# way for permutation importance and for SHAP, wherever they ran. A signal
+# nobody waits for does nothing.
 #
 # Input:  feature_cols  - the taxon columns of the training task, in its order
 #                         (task_train$feature_names in step 19);
@@ -658,7 +663,8 @@ build_predict_probabilities <- function(feature_cols, task_template, class_level
 }
 
 
-# Run iml's permutation importance (step 19: FeatureImp$new(...)) and gather,
+# Run iml's permutation importance (step 19: FeatureImp$new(...)), or step
+# 19's SHAP (the stored prediction, then the explained samples), and gather,
 # while it runs, the stand-in answers that the prediction function of
 # build_predict_probabilities() above reports, from the worker processes and
 # from this R process.
@@ -671,12 +677,14 @@ build_predict_probabilities <- function(feature_cols, task_template, class_level
 # The rows are kept in an environment, which the listener can add to (a list
 # changed inside the listener would be a copy, lost when it returns).
 #
-# Input:  expr - the call to run, e.g. FeatureImp$new(predictor, ...).
-# Output: a list: value - what expr returned (the FeatureImp object); log -
-#         the gathered rows, one table shaped like a learner's log (columns
-#         stage, class, condition), with no rows when the stand-in did not
-#         answer. Step 19 hands log to report_importance_stand_in()
-#         (R/tabflux_training_helpers.R).
+# Input:  expr - the call to run, e.g. FeatureImp$new(predictor, ...), or
+#                future.apply::future_lapply() or lapply() over the SHAP
+#                samples.
+# Output: a list: value - what expr returned (the FeatureImp object, the
+#         list of the samples' results); log - the gathered rows, one table
+#         shaped like a learner's log (columns stage, class, condition), with
+#         no rows when the stand-in did not answer. Step 19 hands log to
+#         report_importance_stand_in() (R/tabflux_training_helpers.R).
 collect_stand_in_rows <- function(expr) {
   gathered <- new.env(parent = emptyenv())
   gathered$rows <- list()
@@ -722,9 +730,13 @@ collect_stand_in_rows <- function(expr) {
 #         "Equal" means the same numbers in the same feature columns; a row
 #         that differs in anything goes to the model. attr(., "counter") is an
 #         environment with model_calls and reused_calls, which the importance
-#         chunk prints so the saving is visible. attr(., "reference_predictions")
-#         is the function that makes (once) and returns the stored table; read
-#         it through stored_reference_prediction() below.
+#         chunk prints so the saving is visible. A worker process counts in its
+#         own copy of it, so each explained sample reports what it cost
+#         (build_explain_sample() below) and step 19 adds that up.
+#         attr(., "reference_predictions") is the function that makes (once)
+#         and returns the stored table; read it through
+#         stored_reference_prediction() below. Made before the samples are
+#         sent to worker processes, the stored table goes with them.
 cache_reference_predictions <- function(predict_fun, reference) {
   # Take the function now: until its first use R would keep only a note to
   # look up predict_probabilities in step 19's workspace, which iml's worker
@@ -786,9 +798,10 @@ cache_reference_predictions <- function(predict_fun, reference) {
 # not there yet.
 #
 # Why the importance chunk calls this before the SHAP loop: (1) the stored
-# table is otherwise made inside the first explained sample's Shapley call,
-# between that sample's seed and its random draws, so the first sample would
-# draw differently depending on whether the table already existed; (2) the
+# table is otherwise made inside the first explained sample's Shapley call
+# (with worker processes, inside the first call of each worker), between
+# that sample's seed and its random draws, so the first sample would draw
+# differently depending on whether the table already existed; (2) the
 # table helps identify the model, which is how saved SHAP values are matched
 # to the model they explain (saved_shap_matches() below).
 # Input:  predict_with_cache – a function made by cache_reference_predictions();
@@ -797,6 +810,98 @@ cache_reference_predictions <- function(predict_fun, reference) {
 #         Counted as one model call, not as a reused one.
 stored_reference_prediction <- function(predict_with_cache, model) {
   attr(predict_with_cache, "reference_predictions")(model)
+}
+
+
+# ── SHAP, one explained sample at a time, in any R process ──────────────────
+
+# Build the function that computes the Shapley values of one explained sample.
+#
+# Step 19 explains the samples one after another in its own R session, or,
+# for the R learners with execution.num_threads above 1, shares them out to
+# worker processes (future.apply::future_lapply()). Both ways call the
+# function made here, so a sample's values do not depend on where it is
+# explained.
+#
+# Why a function that builds the function: as for build_predict_probabilities()
+# above, R sends a function written in step 19 (in R's global environment) to
+# a worker without the objects of that environment, and the worker would not
+# find the predictor, the table or the seed. Made here, the function keeps the
+# arguments of this call with it; force() makes R take their values now.
+#
+# What the built function does for the sample at position i of the table:
+#   1. notes where the model-call counter of predict_with_cache stands (see 4);
+#   2. starts R's random-number generator from the sample's own seed: the run
+#      seed + 400 + the sample's task row id, with the generator kind named
+#      (Mersenne-Twister, Inversion, Rejection). Whatever generator the R
+#      process had before (future gives each sample in a worker a random
+#      stream of its own), the sample then draws the same numbers;
+#   3. iml's Shapley$new() computes the sample's Shapley values: it draws
+#      which samples to mix in and the order of the taxa, and asks the model
+#      for the probabilities of the made-up rows (one model call). Its two
+#      other requests, the sample itself and the whole table, are answered
+#      from the stored prediction (cache_reference_predictions() above), which
+#      step 19 makes before the first sample (stored_reference_prediction()):
+#      made inside a sample's call, it would fall between that sample's seed
+#      and its draws, and ranger, for one, draws a random number for every
+#      prediction;
+#   4. returns the values with the sample's position (column sample_id), and
+#      the model calls and repeated requests the sample cost, read from the
+#      counter of predict_with_cache. A worker process counts in its own copy
+#      of that counter, which stays in the worker; returned with each
+#      sample, the counts reach step 19 from wherever the sample ran.
+# The same steps as the loop step 19 had before, sample for sample, so the
+# values are the same as that loop's, number for number
+# (tests/test_prediction_helpers.R).
+#
+# Input:  predictor          - step 19's iml Predictor (temp_pred), whose
+#                              prediction function is predict_with_cache;
+#         explained_data     - the table the samples come from, one row per
+#                              training sample, taxa only (temp_tab);
+#         task_row_ids       - the training task's row ids, in the order of
+#                              the rows of explained_data (task_train$row_ids);
+#         sample_size        - draws per Shapley value (importance.shap_sample_size,
+#                              for TabPFN importance.tabpfn_shap_sample_size);
+#         seed               - the run seed (execution.seed);
+#         predict_with_cache - the function made by cache_reference_predictions(),
+#                              the one inside predictor, for its counter.
+# Output: function(i), i = a row position in explained_data (one of step 19's
+#         shap_row_ids), returning list(results, model_calls, reused_calls):
+#         results is iml's table of the sample's Shapley values (feature,
+#         class, phi, phi.var, feature.value) with the column sample_id = i;
+#         model_calls and reused_calls are counts. Step 19 stacks the results
+#         of all samples into shap_all and adds up the counts for its
+#         printout. In a worker process, the predictions inside report the
+#         stand-in's answers (build_predict_probabilities() above).
+build_explain_sample <- function(predictor, explained_data, task_row_ids, sample_size, seed,
+                                 predict_with_cache) {
+  force(predictor)
+  force(explained_data)
+  force(task_row_ids)
+  force(sample_size)
+  force(seed)
+  force(predict_with_cache)
+
+  function(i) {
+    counter <- attr(predict_with_cache, "counter")
+    model_calls_before <- counter$model_calls
+    reused_calls_before <- counter$reused_calls
+
+    set.seed(seed + 400L + task_row_ids[i],
+             kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+    shapley <- iml::Shapley$new(
+      predictor,
+      x.interest = explained_data[i, , drop = FALSE],
+      sample.size = sample_size
+    )
+    sample_results <- dplyr::mutate(shapley$results, sample_id = i)
+
+    list(
+      results      = sample_results,
+      model_calls  = counter$model_calls - model_calls_before,
+      reused_calls = counter$reused_calls - reused_calls_before
+    )
+  }
 }
 
 

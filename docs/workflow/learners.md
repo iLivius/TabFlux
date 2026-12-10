@@ -121,7 +121,10 @@ accuracy undefined.
 `execution.num_jobs` is how many R processes tune in parallel (`auto` = one worker per
 inner fold, or per group when `dataset.group` is set, capped by `num_threads`). TabPFN
 always runs in one process, on the GPU when one is visible; the R learners are still
-tuned with `num_jobs` workers when TabPFN is in the same run.
+tuned with `num_jobs` workers when TabPFN is in the same run. In the feature importance,
+`num_threads` is also the number of worker R processes of permutation importance, and
+the most worker R processes SHAP starts for the R learners
+([Explaining a model](importance.md#cost-and-how-to-bound-it)).
 
 `num_threads: auto` is the number of cores the run's R process may use, as the
 parallelly package counts them (`parallelly::availableCores()`): every core of the
@@ -222,7 +225,7 @@ own, and a crash there reaches the run as an ordinary error (`TabPFN failed (tra
 `TabPFN failed (predict)`), which the stand-in answers.
 
 Every answer is reported where it happens, also in the worker processes of permutation
-importance (see [Explaining a model](importance.md)):
+importance and SHAP (see [Explaining a model](importance.md)):
 
 - a warning in the report, naming the learner and the result, for example
   `tabpfn, outer fold 2, test part: the majority-class stand-in answered for all 12
