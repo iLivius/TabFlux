@@ -15,6 +15,11 @@
 # config file, and the Hugging Face token lookup for TabPFN v2.x runs
 # (tabflux_resolve_hf_token). No validation of the config VALUES — that lives in
 # the notebook's "settings" chunk, next to where each one is used.
+#
+# Also here, at the end, because the other helper files and the steps use them:
+# report_note() and report_warning() (notes and warnings the report must show)
+# and write_complete_file() (saves a file that a later run reads back under a
+# temporary name first, so that it is never found cut short).
 
 # Built-in defaults, one entry per section of config.yaml with the same names
 # and nesting. A key missing from the YAML gets the value listed here; a key
@@ -620,4 +625,166 @@ report_warning <- function(..., call. = FALSE) {
     warning(text, call. = call.)
   }
   invisible(text)
+}
+
+
+# ── Saving files that a later run reads back ──────────────────────────────────
+
+# Write a file under a temporary name in the same folder, and give it its final
+# name only once it is complete.
+#
+# Why: a rerun into an existing run folder reads back what an earlier run saved
+# there instead of computing it again: the tuning archives and models
+# (<method>_tuned_instance.rds, <method>_tuned_learner.rds), each outer fold's
+# predictions, the records of the majority-class stand-in (stand_in.csv), the
+# timings (timings.csv) and the SHAP values (<method>_shap_values.rds); a cFMD
+# run reads back its list of downloaded files (manifest.rds). saveRDS(),
+# write.csv() and readr::write_csv() write straight into the file they are
+# given, so on their own, a run stopped during a write (Ctrl+C, a stopped job)
+# leaves a file cut short under its final name, and the rerun stops on it with
+# R's bare "error reading from connection" (readRDS) or "no lines available in
+# input" (read.csv), which names no file. Renaming a file within one folder is
+# a single step that cannot stop halfway, so a file found under its final name
+# is always complete: the old one or the new one, never part of a file.
+#
+# Input:  writer - the function that writes the file: saveRDS,
+#                  utils::write.csv or readr::write_csv. It is called as
+#                  writer(object, <file name>, ...), the order all three take;
+#         object - what to write (an R object, a table);
+#         file   - the final path of the file (ending in .rds or .csv: the
+#                  check in step 2 below reads it back by its extension);
+#         ...    - more arguments for the writer, e.g. row.names = FALSE.
+# What it does:
+#   1. writes into "<file>.partial-<process id>-<random part>", in the same
+#      folder. The process id (the number the operating system gives each
+#      running R process) keeps apart R processes on one machine; the random
+#      part keeps apart runs in separate containers, which often give R the
+#      same process id, for example two runs that share a cFMD cache. The
+#      random part comes from tempfile(), which has a random generator of its
+#      own: R's random numbers, and so the seeds of the run, are not touched.
+#      The name cannot be mistaken for a TabFlux output;
+#   2. reads the new file back (written_file_problem(), below). On a full
+#      disk the writers do not always report the failure: saveRDS() and
+#      readr::write_csv() can end normally after leaving a file that is empty
+#      or cut short, and write.csv() only warns. Renamed, such a file would
+#      replace a complete earlier one. If the new file cannot be read back in
+#      full, the function stops with an error that names the file and gives
+#      the reason found (for example R's own message, when reading back runs
+#      out of memory);
+#   3. renames the new file to `file`, which replaces an older file of that
+#      name (until then the old file and the new one both take space on the
+#      disk);
+#   4. when the writer fails, the check in step 2 fails, or the run is stopped
+#      before the rename (Ctrl+C, the Stop button of RStudio or Positron),
+#      deletes the temporary file. An error goes on to the caller; `file`
+#      keeps its old content, or does not appear if there was none.
+# A run killed outright (for example by the system when memory runs out) runs
+# no more R code and leaves its temporary file behind. Nothing reads files
+# named *.partial-*, and they can be deleted.
+# Not covered: after a power cut or a crash of the operating system, some
+# filesystems lose what was written in the last seconds before it, also into a
+# file already renamed. R cannot make the system put the data on the disk
+# first.
+# The temporary name does not end in the file's extension, so this is not for
+# writers that choose the format from the file name (readr and data.table
+# compress a file whose name ends in .gz).
+# Output: the final path, invisibly.
+# Used for every file a rerun reads back: by train_methods(),
+# start_stand_in_record() and record_stand_in()
+# (R/tabflux_training_helpers.R), run_outer_evaluation()
+# (R/tabflux_evaluation_helpers.R), cfmd_prepare_inputs()
+# (R/tabflux_cfmd_helpers.R) and step 19 (Feature Importance).
+write_complete_file <- function(writer, object, file, ...) {
+  temporary_file <- paste0(file, ".partial-", Sys.getpid(), "-", basename(tempfile("")))
+
+  # Delete the temporary file whenever this function ends before the rename
+  # below has worked. on.exit() runs its code however the function ends: after
+  # an error or a stop as well as after a normal end.
+  renamed <- FALSE
+  on.exit({
+    if (!renamed) {
+      unlink(temporary_file)
+    }
+  }, add = TRUE)
+
+  writer(object, temporary_file, ...)
+
+  problem <- written_file_problem(temporary_file, object, file)
+  if (!is.null(problem)) {
+    stop("Could not save ", file, ": the file written cannot be read back in full (",
+         problem, "). A full disk can cause this, or too little memory to read the file ",
+         "back. The earlier file, if there was one, is left as it was.",
+         call. = FALSE)
+  }
+
+  renamed <- file.rename(temporary_file, file)
+  if (!renamed) {
+    stop("Could not rename ", temporary_file, " to ", file, ".", call. = FALSE)
+  }
+  invisible(file)
+}
+
+# Check that a file just written by write_complete_file() can be read back in
+# full, before it replaces the earlier file.
+# Input:  path   - the file just written (write_complete_file()'s temporary
+#                  file);
+#         object - what was written into it;
+#         file   - its final name, whose extension says how to read it back.
+# What it does:
+#   .rds files: readRDS() must read the file without an error or a warning;
+#   .csv files: the file must end with a newline, and utils::read.csv() must
+#               read it without an error or a warning and find as many rows
+#               as `object` has. Both writers end every line, the last one
+#               too, with a newline, so a file cut inside its last line does
+#               not end with one. That check is needed because read.csv()
+#               looks for an incomplete last line only in a table of up to
+#               four rows ("incomplete final line"): a longer table cut inside
+#               its last line reads without a warning, with all its rows, the
+#               last one cut short. A table cut short at the end of a line
+#               reads without an error, as a shorter table. A table cut inside
+#               a quoted text reads with the warning "EOF within quoted
+#               string".
+#   Files with another extension are not checked (none is written this way).
+# Reading back costs one more read of the file: a few seconds for the
+# largest, usually a tuning archive (<method>_tuned_instance.rds), and, while
+# it is read, memory for the copy read back, which can be many times the
+# file's size.
+# Output: NULL when the file reads back in full; otherwise a short text that
+#         says what is wrong (R's own message when reading back fails, for
+#         example "error reading from connection" or "cannot allocate vector
+#         of size 230 Mb"), which write_complete_file() puts into its error.
+written_file_problem <- function(path, object, file) {
+  read_back <- function() {
+    if (grepl("[.]rds$", file, ignore.case = TRUE)) {
+      readRDS(path)
+      return(NULL)
+    }
+    if (grepl("[.]csv$", file, ignore.case = TRUE)) {
+      # The files written this way as tables (stand_in.csv, timings.csv) are
+      # small, so reading all their bytes costs nothing.
+      file_bytes <- readBin(path, "raw", file.size(path))
+      newline <- as.raw(10)
+      if (length(file_bytes) == 0) {
+        return("the file is empty")
+      }
+      if (file_bytes[length(file_bytes)] != newline) {
+        return("its last line is cut short")
+      }
+      table_read <- utils::read.csv(path, check.names = FALSE)
+      if (nrow(table_read) != nrow(object)) {
+        return(sprintf("%d of %d rows", nrow(table_read), nrow(object)))
+      }
+      return(NULL)
+    }
+    NULL
+  }
+  # A warning while reading back counts as a failure: it is turned into an
+  # error, which the tryCatch() around it turns into the text returned.
+  tryCatch(
+    withCallingHandlers(
+      read_back(),
+      warning = function(w) stop(conditionMessage(w), call. = FALSE)
+    ),
+    error = function(e) conditionMessage(e)
+  )
 }

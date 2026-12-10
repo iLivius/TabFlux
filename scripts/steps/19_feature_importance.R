@@ -23,7 +23,10 @@
 # permutation importance only (SHAP never used them), and with one thread
 # there is one of them; before, future then did their work in this R
 # session, where permutation importance fails (see the comment above
-# future::plan() below).
+# future::plan() below). Last, the SHAP values are saved under a temporary
+# name and renamed once complete (write_complete_file(),
+# R/tabflux_config_helpers.R), so a run stopped during the save leaves no
+# <method>_shap_values.rds cut short.
 #
 # What it is for
 #   Finds the taxa the best model relies on to tell the classes apart (on its
@@ -480,9 +483,9 @@ if (target %in% colnames(meta_df)) {
       model_identity    = shap_model_identity(imodel)
     )
     shap_file  <- file.path(save_dir, paste0(method, "_shap_values.rds"))
-    # The file is only a shortcut: one that cannot be read (a render stopped
-    # while writing it, a full disk) is ignored, and the values are computed
-    # again and the file written anew.
+    # The file is only a shortcut: one that cannot be read (for example one
+    # damaged by a power cut while it was saved) is ignored, and the values are
+    # computed again and the file written anew.
     saved_shap <- NULL
     if (file.exists(shap_file)) {
       saved_shap <- tryCatch(readRDS(shap_file), error = function(e) NULL)
@@ -530,7 +533,10 @@ if (target %in% colnames(meta_df)) {
       # models that are simply certain about a sample.)
       n_stand_in_predictions <- report_importance_stand_in(imodel$state$log, rows_before, method, save_dir, "SHAP")
       if (n_stand_in_predictions == 0) {
-        saveRDS(list(inputs = shap_inputs, reference_prob = reference_prob, shap_all = shap_all), shap_file)
+        # Under a temporary name first, renamed once complete
+        # (write_complete_file(), R/tabflux_config_helpers.R): a run stopped
+        # during the save leaves the earlier file or none, never one cut short.
+        write_complete_file(saveRDS, list(inputs = shap_inputs, reference_prob = reference_prob, shap_all = shap_all), shap_file)
       }
     }
     

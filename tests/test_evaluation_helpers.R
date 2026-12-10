@@ -16,7 +16,8 @@
 #   3. run_outer_evaluation() end to end on a toy task, nested = FALSE and
 #      nested = TRUE, with resume-from-disk (also of a fold cut off halfway),
 #      and a stop when a fold's saved predictions or tuning were made for
-#      other samples than the fold uses now.
+#      other samples than the fold uses now. A temporary file left in a fold
+#      folder by a run killed while saving is not read.
 #   4. With preprocessing.learner_fallback, the folds the majority-class
 #      stand-in answered for are flagged, recorded next to their predictions
 #      (the others recorded as "none"), and still flagged, and warned about
@@ -233,6 +234,22 @@ cat(finished_output, sep = "\n")   # into the log, as the other calls print
 ok("a fold cut off after a learner finished reuses its saved model, same predictions",
    !any(grepl("Refit from saved tuning archive: ranger", finished_output, fixed = TRUE)) &&
      isTRUE(all.equal(res_finished$results$prediction[[1]]$prob, res_partial$results$prediction[[1]]$prob)))
+# A run killed outright while it saved a file leaves the temporary file of
+# write_complete_file() (R/tabflux_config_helpers.R) behind,
+# "<file>.partial-<process id>-<random part>", cut short. Nothing may read it.
+# Files are read back by their exact names, except by the check of a fold's
+# saved tuning, which lists the files ending in "_tuned_instance.rds": a
+# leftover "ranger_tuned_instance.rds.partial-4242-1a2b3c" must not be among
+# them, or the check would stop the run on it.
+leftover_dir <- file.path(tmp, "leftover")
+dir.create(leftover_dir)
+writeLines("cut short by a killed run", file.path(leftover_dir, "ranger_tuned_instance.rds.partial-4242-1a2b3c"))
+leftover_result <- tryCatch({
+  check_saved_fold_tuning(leftover_dir, outer_g$train_set(1), 1)
+  "not read"
+}, error = function(e) conditionMessage(e))
+ok("a temporary file left in a fold folder by a killed run is not read by the check of saved tuning",
+   identical(leftover_result, "not read"))
 
 # ── call_by_name(): the recorded call must carry names, not values ──────────
 # (a do.call() copy of a large fold task can exceed R's serialisation limit

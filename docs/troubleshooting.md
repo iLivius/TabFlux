@@ -169,14 +169,36 @@ folder: change `dataset.version` and run again. When a fold stopped before its
 predictions were saved, the message names the fold's tuning files instead.
 
 **`<method>: the saved model … cannot be read`** — step 14 (Benchmark) could not read
-the final model that step 13 (Train models) saved for that method, usually because an
-earlier run was stopped while the file was being written. Delete the file named in the
-message and run again: step 13 then refits the method from its saved tuning
+the final model that step 13 (Train models) saved for that method: the file is damaged,
+for example by a power cut while it was saved (see the next entry). Delete the file
+named in the message and run again: step 13 then refits the method from its saved tuning
 (`<method>_tuned_instance.rds`) without tuning again. The same message starting with
 `Outer fold <n>:` names a model saved in that fold's folder (nested runs); after you
 delete it, the fold refits the method from its saved tuning. A TabPFN model that cannot
 be read never causes this message: TabPFN is fitted again from its saved tuning, by step
 13 for the final model and by the fold for a fold's model.
+
+**A rerun stops with `error reading from connection` or `no lines available in input`** —
+R could not read a file an earlier run saved, and the message names no file (a message
+that names one, as in the entry above, says which file to delete). Each file a rerun
+reads back is written under a temporary name (`<file>.partial-…`), read back, and
+renamed once complete, so a run stopped during a write (Ctrl+C, a stopped job) leaves
+the earlier file or none, never one cut short. On a full disk the run stops instead,
+with R's `error writing to connection` (or `Error writing to connection: …`) or with
+`Could not save <file>: the file written cannot be read back in full (…)`; either way the
+earlier file stays as it was: free some space and run again. The `Could not save` message
+also comes when there is too little memory to read the file back; it then gives R's
+reason, for example `cannot allocate vector of size …`: free some memory and run again.
+After a power cut or a crash of the operating system, some filesystems can still lose the
+files written in the last seconds before it. The step's log shows where the rerun stopped.
+After `=== Outer fold <n> of …` (step 14, Benchmark): delete that fold's folder,
+`outer_fold_NN/` (for example `outer_fold_02/` for fold 2); the fold is then computed
+again. After `##### Method: …` (step 13, Train models): delete that method's
+`<method>_tuned_instance.rds` and `<method>_tuned_learner.rds`; the method is then tuned
+again. In step 03 (Set Parameters) of a cFMD run: delete `manifest.rds` in the release's
+folder under `input.cfmd.cache_dir`; the release is then downloaded again. A
+`*.partial-*` file, left by a run killed outright during a write, is never read and can
+be deleted.
 
 **`<method>: no tuned model, neither in memory nor in …`** — step 14 found no final
 model for a method in `methods.pick`. Step 13 makes one for every method: in a run by

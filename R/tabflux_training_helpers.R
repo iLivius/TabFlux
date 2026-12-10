@@ -1077,7 +1077,8 @@ set_learner_seed <- function(step_seed, method, purpose = c("tune", "refit")) {
 # learner_fallback sits behind the whole pipeline instead, where its answers
 # are recorded, and every step that refits a saved model sets it from the
 # current run's setting (set_stand_in()). A file that cannot be read (for
-# example cut short when a run was stopped while saving it) cannot be reused
+# example one damaged by a power cut while it was saved; a run stopped while
+# saving leaves no file cut short, see write_complete_file()) cannot be reused
 # either.
 # Input:  learner_file - path of a saved <method>_tuned_learner.rds;
 #         method       - the learner's short name ("tabpfn").
@@ -1464,9 +1465,10 @@ empty_stand_in_record <- function() {
 # result recorded there is checked again in every run (tuning also when it is
 # read back). The folds' files are never started afresh: a resumed run reads
 # the saved predictions of a finished fold back, and with them their record.
-# Input: the folder. Output: nothing; the file is written.
+# Input: the folder. Output: nothing; the file is written, under a temporary
+# name first (write_complete_file(), R/tabflux_config_helpers.R).
 start_stand_in_record <- function(dir) {
-  utils::write.csv(empty_stand_in_record(), file.path(dir, "stand_in.csv"), row.names = FALSE)
+  write_complete_file(utils::write.csv, empty_stand_in_record(), file.path(dir, "stand_in.csv"), row.names = FALSE)
   invisible(NULL)
 }
 
@@ -1491,7 +1493,13 @@ record_stand_in <- function(dir, method, where, answered = NULL, cause = "") {
   if (!is.null(answered)) {
     rows <- rbind(rows, data.frame(method = method, where = where, answered = answered, cause = cause))
   }
-  utils::write.csv(rows, file, row.names = FALSE)
+  # The record is updated by reading the whole file (above), changing its rows
+  # and writing the whole file again, never by adding lines to its end.
+  # write_complete_file() (R/tabflux_config_helpers.R) writes it under a
+  # temporary name and renames it once complete, so a run stopped here leaves
+  # the earlier record, complete, and not a file cut short that the rerun
+  # cannot read ("no lines available in input").
+  write_complete_file(utils::write.csv, rows, file, row.names = FALSE)
   invisible(NULL)
 }
 
@@ -1664,6 +1672,10 @@ gather_stand_in_log <- function(save_dir, metrics_dir, method_names) {
 #                                 the majority-class stand-in answered for
 #                                 fits during tuning (learner_fallback on, or
 #                                 a saved tuning made with it on).
+# Each is written under a temporary name and renamed once complete
+# (write_complete_file(), R/tabflux_config_helpers.R), and so is timings.csv
+# (end of this function): a run stopped during a write leaves no file cut
+# short for the rerun to stop on.
 # Also assigns <method>_tuned_learner into assign_env (the global environment),
 # which the Benchmark chunk checks before the files.
 # Returns learners_best: only the learners fitted in THIS call. Methods skipped
@@ -1942,7 +1954,11 @@ train_methods <- function(methods,
       # stand-in would ship a dummy under the learner's name. Count its
       # answers, warn and record them (report_tuning_stand_in(), above).
       report_tuning_stand_in(method, instance, save_dir)
-      saveRDS(instance, instance_file)
+      # Saved under a temporary name and renamed once complete
+      # (write_complete_file(), R/tabflux_config_helpers.R): a run stopped
+      # during the save leaves no archive cut short, which a rerun would read
+      # above and stop on with "error reading from connection".
+      write_complete_file(saveRDS, instance, instance_file)
     }
 
     # Pick one parameter set, refit it on the full training split, and save it.
@@ -2094,7 +2110,10 @@ train_methods <- function(methods,
           )
         }
 
-        saveRDS(final_learner, learner_file)
+        # Under a temporary name first, renamed once complete
+        # (write_complete_file(), R/tabflux_config_helpers.R), as the archive
+        # above: a run stopped during the save leaves no model cut short.
+        write_complete_file(saveRDS, final_learner, learner_file)
       } else {
         # The chosen row carries no parameter values, so there is no setting
         # to refit. Stop rather than go on with an untuned learner.
@@ -2150,8 +2169,13 @@ train_methods <- function(methods,
   # notebook gathers the copies from the run root (final models) and every
   # outer_fold_XX/ (nested folds) into metrics/timings.csv, so the cost of a
   # run is a table rather than something to scrape out of the report.
+  # Written under a temporary name and renamed once complete
+  # (write_complete_file(), R/tabflux_config_helpers.R). A later call that fits
+  # nothing (every method already saved) leaves the file as it is, and step 14
+  # reads it again: a file cut short by a stop here would drop its rows from
+  # metrics/timings.csv without a word.
   if (length(timing_rows) > 0) {
-    readr::write_csv(do.call(rbind, timing_rows), file.path(save_dir, "timings.csv"))
+    write_complete_file(readr::write_csv, do.call(rbind, timing_rows), file.path(save_dir, "timings.csv"))
   }
 
   # Back to one process: the caller's own plan (the notebook stays sequential

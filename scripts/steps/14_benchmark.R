@@ -304,9 +304,9 @@ for (method in names(methods)) {
   } else if (file.exists(learner_path)) {
     # Priority 2: .rds file from a previous session
     cat("\nMethod:", method, "->", learner_path, "| file exists, loading from disk\n")
-    # A file that cannot be read (for example cut short when a run was
-    # stopped while step 13 saved it) stops the run, and so does a method
-    # without a model (below). Before, the method was left out of
+    # A file that cannot be read (for example one damaged by a power cut
+    # while step 13 saved it) stops the run, and so does a method without a
+    # model (below). Before, the method was left out of
     # learners_best with a printed line: step 18 (External Test) then left it
     # out without a word; steps 15 and 19 (19 only for the best model) read
     # its saved file again and fitted it, or failed there with a less clear

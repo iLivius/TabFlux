@@ -252,12 +252,16 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   report_note(sprintf("cFMD %s: %d dataset profile(s) to load (%d in the release).", ref, length(profile_paths), length(available)))
 
   # Downloads (cached by SHA); manifest saved after each file so an interrupted
-  # run resumes where it stopped.
+  # run resumes where it stopped. The manifest is written under a temporary
+  # name and renamed once complete (write_complete_file(),
+  # R/tabflux_config_helpers.R), as each download is (cfmd_download_file()):
+  # a run stopped during the save leaves the previous manifest, not one cut
+  # short that the next run's readRDS() above would stop on.
   local_of <- function(path) {
     sha <- files$sha[files$path == path]
     local <- cfmd_download_file(repo, ref, path, sha, ref_dir, manifest, token)
     manifest[path] <<- sha
-    saveRDS(manifest, manifest_path)
+    write_complete_file(saveRDS, manifest, manifest_path)
     local
   }
   meta_local <- local_of(meta_path_remote)

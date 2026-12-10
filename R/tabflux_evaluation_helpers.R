@@ -417,8 +417,15 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       preds <- lapply(preds, apply_prior_correction, train_truth = train_truth)
     }
 
+    # Save each learner's predictions of this fold, also those just read back
+    # (every run saves them again). Each file is written under a temporary
+    # name and renamed once complete (write_complete_file(),
+    # R/tabflux_config_helpers.R): a run stopped during one of these saves
+    # leaves the earlier file or none, never one cut short. A cut-short file
+    # would pass the check for saved predictions above, and the rerun would
+    # stop on it with "error reading from connection".
     for (m in names(methods)) {
-      saveRDS(preds[[m]], file.path(fold_dir, paste0("predictions_", m, ".rds")))
+      write_complete_file(saveRDS, preds[[m]], file.path(fold_dir, paste0("predictions_", m, ".rds")))
       results[[length(results) + 1]] <- data.table::data.table(
         learner_id = m,
         task_id = task$id,

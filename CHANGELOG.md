@@ -9,9 +9,9 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from seven messages that spoke of the notebook, its chunks or
   rendering, three comments in step 13, and the lines of steps 02, 03, 13 to 15 and 17
-  to 19 changed by ten fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
-  *Fixed: a method whose final model cannot be loaded or refit stops the run*,
-  *Every answer of the majority-class stand-in is recorded* and the seven entries after
+  to 19 changed by eleven fixes and changes (*Fixed: a failed TabPFN fit stops the
+  run*, *Fixed: a method whose final model cannot be loaded or refit stops the run*,
+  *Every answer of the majority-class stand-in is recorded* and the eight entries after
   it, below); each file starts with a header saying what the step takes in, does and
   produces, and which steps must run before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
@@ -262,6 +262,34 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `<method>_tuned_learner.rds` to tune them again, and the `outer_fold_*/` folders,
   whose saved predictions a rerun reuses as well (see *The inner loop* on the
   documentation page *Evaluation design*).
+- **Fixed: a run stopped while saving a file left the file cut short, and the rerun
+  stopped on it.** A rerun into an existing run folder reads back the tuning archives
+  and models (`<method>_tuned_instance.rds`, `<method>_tuned_learner.rds`), each outer
+  fold's `predictions_<method>.rds` (which every rerun saves again), the records of the
+  majority-class stand-in (`stand_in.csv`), the `timings.csv` files and the SHAP values
+  (`<method>_shap_values.rds`); a cFMD run reads back the `manifest.rds` of its
+  downloads. These files were written straight under their final name, so a run stopped
+  during a write (Ctrl+C, a stopped job) left the file cut short, and so could a full
+  disk. The rerun then stopped with R's bare `error reading from connection` (a tuning
+  archive, fold predictions, the cFMD manifest) or `no lines available in input`
+  (`stand_in.csv`), which name no file; a cut-short final model gave a clear message
+  (*Fixed: a method whose final model cannot be loaded or refit stops the run*, above),
+  cut-short SHAP values were computed again, and a `timings.csv` left empty dropped that
+  folder's timings from `metrics/timings.csv` without a word. Each of these files is now
+  written under a temporary name in the same folder
+  (`<file>.partial-<process id>-<random part>`), read back, and renamed once complete,
+  so a file under its final name is always complete: a stop during a write leaves the
+  earlier file or none. On a full disk, where R's writers do not always report the
+  failure, reading back shows it: the run stops with
+  `Could not save <file>: the file written cannot be read back in full (<reason>)`, and
+  the earlier file stays. Reading back costs one more read of each file: a few seconds
+  for the largest, usually a tuning archive (`<method>_tuned_instance.rds`), and, while
+  it is read, memory for the copy read back, which can be many times the file's size.
+  The files hold the same content as before. A `*.partial-*` file left by a run killed
+  outright is never read and can be deleted. After a power cut, some filesystems can
+  still lose the newest files; see *Troubleshooting*. `tests/test_config_helpers.R`
+  checks the new helper, `write_complete_file()`, on writes that fail halfway, are
+  stopped, or end normally after leaving an empty or cut-short file.
 - **Fixed: the warning about inner folds without a class never appeared.** With
   `dataset.group` set, the inner (tuning) folds hold out whole groups and are not
   stratified by class, so a class found in one group only, or in a few groups that end
