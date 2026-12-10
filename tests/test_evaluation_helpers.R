@@ -23,6 +23,11 @@
 #      again, when a resumed run reads those predictions back; predictions
 #      saved without a record are flagged "not recorded". In a nested run the
 #      answers during a fold's tuning are recorded and gathered too.
+#   5. In a nested run, the warning about inner folds whose training part
+#      lacks a class is given again when a rerun skips the saved folds, also
+#      with preprocessing.smote: adasyn (its text needs the learner kept in
+#      the saved tuning); a skipped fold whose saved tuning is missing gets a
+#      note instead.
 suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3tuning); library(mlr3pipelines)
   library(mlr3hyperband)   # train_methods() tunes ranger with tnr("hyperband")
@@ -460,5 +465,116 @@ ok("nested: a resumed run warns again about the fold's tuning and test part, and
      all(grepl("(read back with the fold's saved results)", nested_resumed$warnings, fixed = TRUE)) &&
      any(startsWith(nested_resumed$warnings, "kknn, outer fold 1, tuning: ")) &&
      any(startsWith(nested_resumed$warnings, "kknn, outer fold 2, test part: ")))
+
+# ── 5. inner folds without a class, warned about again on a rerun ────────────
+# A toy with 4 sites, class c (5 samples) in site 4 only, and a nested run of
+# kknn. Each outer fold that trains on site 4 has 3 sites in its training
+# part, so its inner folds are leave-one-site-out, and the one that holds out
+# site 4 trains without c: train_methods() warns about that fold's tuning
+# (report_inner_folds_without_class(), R/tabflux_training_helpers.R). The
+# outer fold that holds out site 4 has no c in its training part at all:
+# run_outer_evaluation() warns about that fold, and its inner folds are not
+# reported. A rerun into the same folder skips every fold, as their
+# predictions are saved, so train_methods() is not called; the warnings must
+# come again all the same, from the folds' saved tunings, so that the report
+# of a resumed run says what the report of the first run said.
+set.seed(3)
+n_site <- c(site1 = 12, site2 = 12, site3 = 12, site4 = 12)
+dt_rare <- data.table(x1 = rnorm(sum(n_site)), x2 = rnorm(sum(n_site)), x3 = rnorm(sum(n_site)),
+                      group = factor(rep(names(n_site), times = n_site)))
+dt_rare$target <- factor(rep(c("a", "b"), length.out = nrow(dt_rare)), levels = c("a", "b", "c"))
+dt_rare$target[dt_rare$group == "site4"][1:5] <- "c"   # class c is found in site 4 only
+dt_rare$x1 <- dt_rare$x1 + ifelse(dt_rare$target == "b", 1.2, 0)
+task_rare <- as_task_classif(as_data_backend(dt_rare, primary_key = seq_len(nrow(dt_rare))),
+                             target = "target", id = "rare")
+task_rare$set_col_roles("group", "group")
+task_rare$col_roles$feature <- setdiff(task_rare$col_roles$feature, "group")
+rare_methods <- list(kknn = "K-Nearest Neighbor")
+rare_args <- list(
+  methods = rare_methods,
+  learners = build_classification_learners(rare_methods, seed = 1, num_jobs = 1)$learners,
+  preprocessing_pipe = po("nop"), preproc_params = list(), tab = as.data.frame(dt_rare),   # its "group" column: leave-one-site-out inner folds
+  train_measures = c("classif.bacc", "classif.logloss"), fast_tuning = FALSE,
+  learner_fallback = FALSE, num_threads = 1, tuning_workers = 1L, inner_folds = 2L, inner_repeats = 1L,
+  term_min = 0.05, selection_rule = "one_se", eval_metrics = get_eval_metrics("multi-class"),
+  inner_resampling = NULL
+)
+rare_outer <- build_outer_resampling("lodo", 10, 3, min(table(dt_rare$target)), task_rare)
+rare_nested_dir <- file.path(tempdir(), "rare_nested")
+unlink(rare_nested_dir, recursive = TRUE)
+# One nested run of kknn into `dir`; returns the warnings and the notes
+# (messages) it gave.
+run_rare_nested <- function(task, outer, args, dir) {
+  run_warnings <- character()
+  run_notes <- character()
+  invisible(capture.output(withCallingHandlers(
+    run_outer_evaluation(task = task, outer_resampling = outer, methods = rare_methods,
+      nested = TRUE, selecting = FALSE, train_args = args,
+      fs_args = list(seed = 1, num_threads = 1), save_dir = dir),
+    warning = function(w) { run_warnings <<- c(run_warnings, conditionMessage(w)); invokeRestart("muffleWarning") },
+    message = function(m) { run_notes <<- c(run_notes, conditionMessage(m)); invokeRestart("muffleMessage") })))
+  list(warnings = run_warnings, notes = run_notes)
+}
+rare_first <- run_rare_nested(task_rare, rare_outer, rare_args, rare_nested_dir)
+rare_inner_first <- rare_first$warnings[grepl("inner folds the training part has no sample of class c", rare_first$warnings, fixed = TRUE)]
+ok("nested: the tuning of each outer fold that trains on class c's only site is warned about",
+   length(rare_inner_first) == 3 &&
+     all(grepl("^kknn, outer fold [0-9], tuning: in 1 of 3 inner folds", rare_inner_first)) &&
+     sum(startsWith(rare_first$warnings, "Outer fold ")) == 1)
+rare_resumed <- run_rare_nested(task_rare, rare_outer, rare_args, rare_nested_dir)
+ok("nested: a rerun that skips the saved folds gives the same warnings again",
+   identical(sort(rare_resumed$warnings), sort(rare_first$warnings)))
+
+# A skipped fold whose saved tuning is missing cannot be checked. A nested run
+# always saves it, so this happens when the file was deleted, or when the
+# saved predictions came from a run with evaluation.nested false. A note must
+# then say so for that fold, instead of its warning dropping out of the
+# report without a word. Here the saved tuning of the first fold warned about
+# is deleted before a third run.
+first_warned_fold <- as.integer(sub("^kknn, outer fold ([0-9]+), tuning: .*$", "\\1", sort(rare_inner_first)[1]))
+missing_tuning_file <- file.path(rare_nested_dir, sprintf("outer_fold_%02d", first_warned_fold), "kknn_tuned_instance.rds")
+stopifnot(file.exists(missing_tuning_file))
+invisible(file.remove(missing_tuning_file))
+rare_without_tuning <- run_rare_nested(task_rare, rare_outer, rare_args, rare_nested_dir)
+missing_tuning_note <- sprintf("kknn, outer fold %d, tuning: the check for inner folds without a class could not run (no saved tuning, kknn_tuned_instance.rds).",
+                               first_warned_fold)
+ok("nested: a skipped fold whose saved tuning is missing gets a note instead of its warning",
+   sum(grepl("inner folds the training part has no sample of class c", rare_without_tuning$warnings, fixed = TRUE)) == 2 &&
+     sum(startsWith(rare_without_tuning$notes, missing_tuning_note)) == 1)
+
+# The same two runs with preprocessing.smote: adasyn on a binary target: class
+# pos (class c above, 5 samples, site 4 only) against neg. The graph is the
+# one step 10 builds on a grouped binary target (the group role dropped, then
+# po("adas"), its neighbour count fixed at 2), and with
+# preprocessing.learner_fallback on the majority-class stand-in answers for
+# the fits adas cannot make, so the run finishes. The warnings repeated by the
+# rerun must give the adasyn text: that needs the learner kept in each saved
+# tuning, which run_outer_evaluation() hands to the check (train_methods()
+# hands it over in the other two places, tests/test_training_helpers.R).
+dt_pos <- copy(dt_rare)
+dt_pos$target <- factor(ifelse(dt_rare$target == "c", "pos", "neg"), levels = c("neg", "pos"))
+task_pos <- as_task_classif(as_data_backend(dt_pos, primary_key = seq_len(nrow(dt_pos))),
+                            target = "target", id = "rare_pos")
+task_pos$set_col_roles("group", "group")
+task_pos$col_roles$feature <- setdiff(task_pos$col_roles$feature, "group")
+pos_args <- rare_args
+pos_args$learners <- build_classification_learners(rare_methods, seed = 1, num_jobs = 1)$learners
+pos_args$preprocessing_pipe <- po("colroles", new_role = list(group = character(0))) %>>% po("adas")
+pos_args$preproc_params <- list(adas.K = p_int(2L, 2L))
+pos_args$tab <- as.data.frame(dt_pos)
+pos_args$learner_fallback <- TRUE
+pos_args$eval_metrics <- get_eval_metrics("binary")
+pos_outer <- build_outer_resampling("lodo", 10, 3, min(table(dt_pos$target)), task_pos)
+pos_nested_dir <- file.path(tempdir(), "rare_nested_adasyn")
+unlink(pos_nested_dir, recursive = TRUE)
+pos_first <- run_rare_nested(task_pos, pos_outer, pos_args, pos_nested_dir)
+pos_resumed <- run_rare_nested(task_pos, pos_outer, pos_args, pos_nested_dir)
+adasyn_text <- "The class balancing of preprocessing.smote: adasyn cannot run on such a fold"
+pos_inner_first <- grep("inner folds the training part", pos_first$warnings, value = TRUE, fixed = TRUE)
+pos_inner_resumed <- grep("inner folds the training part", pos_resumed$warnings, value = TRUE, fixed = TRUE)
+ok("nested, adasyn: a rerun that skips the saved folds repeats the warnings, with the adasyn text",
+   length(pos_inner_first) == 3 &&
+     all(grepl(adasyn_text, pos_inner_resumed, fixed = TRUE)) &&
+     identical(sort(pos_inner_resumed), sort(pos_inner_first)))
 
 cat("\nAll evaluation-helper tests passed.\n")

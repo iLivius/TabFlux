@@ -262,6 +262,36 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `<method>_tuned_learner.rds` to tune them again, and the `outer_fold_*/` folders,
   whose saved predictions a rerun reuses as well (see *The inner loop* on the
   documentation page *Evaluation design*).
+- **Fixed: the warning about inner folds without a class never appeared.** With
+  `dataset.group` set, the inner (tuning) folds hold out whole groups and are not
+  stratified by class, so a class found in one group only, or in a few groups that end
+  up in the same fold, has no sample in the training part of the fold that holds those
+  groups out. On such a fold glmnet stops the run with its own error ("one multinomial
+  or binomial class has 1 or 0 observations"), which does not say why, or, with
+  `preprocessing.learner_fallback: true`, the majority-class stand-in answers for it; so
+  does svm ("Model is empty!") when the training part is left with a single class, as
+  always on a binary target, and so does every learner with
+  `preprocessing.smote: adasyn`, whose class balancing cannot run on such a fold. ranger
+  only warns "Dropped unused factor level(s) in dependent variable"; xgboost, kknn and
+  svm with two or more classes left are fitted without the class and give no sign of it.
+  The check added in 1.6.0 to warn about this ran before the folds were drawn, failed,
+  and its failure was silenced, so it never warned. The folds are now drawn first, then
+  checked, then used for tuning. The warning names the learner (and, in a nested run,
+  the outer fold), the missing classes and how many inner folds lack them, and a rerun
+  warns again, also for the outer folds of a nested run that it skips because their
+  predictions are saved. The advice to lower `evaluation.inner_folds` is gone: with 10
+  or fewer groups (and `evaluation.inner: auto`, the default) the inner folds are
+  leave-one-group-out whatever that setting says, and with more groups fewer folds make
+  it more likely that a class's few groups share a fold. The warning now says to merge
+  or drop classes found in only one or two groups, and, where the run stops (glmnet, svm
+  when it cannot be fitted, adasyn), to set `preprocessing.learner_fallback: true`; with
+  adasyn and a learner that can be fitted on such a fold, it also offers
+  `preprocessing.smote` none, smote or balance. A fold that keeps a single sample of a
+  class is not reported, although the run can stop there too: glmnet without
+  `preprocessing.smote: balance`, and most learners with smote or adasyn. When the check
+  cannot run (for example for a skipped fold whose saved tuning is missing), a note says
+  why. No number changes: the folds, the settings tried and the scores are the same as
+  before.
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the

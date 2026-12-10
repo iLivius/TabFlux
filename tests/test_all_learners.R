@@ -30,9 +30,9 @@ n <- n_per_group * n_groups
 group <- rep(sprintf("study%02d", seq_len(n_groups)), each = n_per_group)
 # Three classes, deliberately unbalanced (7 : 4 : 4 studies), each spread over
 # several studies so every fold can learn every class it is scored on. (A class
-# confined to one or two studies can land entirely inside one fold, leaving the
-# other fold's training part without it; that is a property of the split, not
-# of the learner, and it is checked separately below.)
+# confined to one or two studies can land entirely in the part one fold holds
+# out, leaving that fold's training part without it; that is a property of the
+# split, not of the learner, and it is checked separately below.)
 class_of_study <- c(rep("a", 7), rep("b", 4), rep("c", 4))
 target <- factor(class_of_study[as.integer(sub("study", "", group))], levels = c("a", "b", "c"))
 tab <- data.table(target = target, group = group)
@@ -52,10 +52,11 @@ stats <- get_training_task_stats(task)
 
 # A fixed two-fold split over whole studies, chosen so that BOTH training
 # parts contain all three classes. A random grouped split can put every study
-# of a rare class in one fold, which leaves the other fold unable to learn it:
-# ranger, kknn, svm and xgboost then never predict that class, glmnet stops
-# with an error. That is a property of the split, not of the learner, so it is
-# pinned here and reported separately by the workflow.
+# of a rare class in the part one fold holds out, which leaves that fold unable
+# to learn it: ranger, kknn, svm and xgboost then never predict that class,
+# glmnet stops with an error. That is a property of the split, not of the
+# learner, so it is pinned here; train_methods() warns about such folds
+# (report_inner_folds_without_class(), tested in test_training_helpers.R).
 fold_test_studies <- list(c("study01", "study02", "study08", "study12"),
                           c("study03", "study04", "study09", "study13"))
 rows_of <- function(st) which(group %in% st)

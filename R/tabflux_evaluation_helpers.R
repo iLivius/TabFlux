@@ -171,6 +171,9 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
 # learner's log is checked: an answer is warned about and recorded in the
 # fold's stand_in.csv, before the predictions are saved. A resumed fold reads
 # that record back with its predictions (saved_fold_stand_in(), below).
+# A nested fold skipped on a rerun also repeats the warning about inner folds
+# without a class (report_inner_folds_without_class(),
+# R/tabflux_training_helpers.R), from its saved tunings.
 #
 # Input:  task            – the FULL task (all candidate taxa), the one the
 #                           outer resampling was instantiated on
@@ -285,6 +288,41 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
                                i, paste(not_recorded, collapse = ", "), fold_dir), call. = FALSE)
       }
       report_saved_fold_stand_in(fold_dir, names(methods))
+      # The check for inner folds whose training part lacks a class
+      # (report_inner_folds_without_class(), R/tabflux_training_helpers.R),
+      # repeated for the same reason. train_methods() runs it before each
+      # tuning, and again for a tuning it reads back from disk, but it is not
+      # called for a fold skipped here. So the check runs here, on the task,
+      # the inner folds and the learner kept in each learner's saved tuning
+      # (<method>_tuned_instance.rds in the fold's folder). Only a nested run
+      # tunes inside the folds. A tuning file that is missing or cannot be
+      # read gets a note instead of the check: the saved predictions above do
+      # not need it. A nested run always saves it, so a missing file means it
+      # was deleted, or that the predictions came from a run with
+      # evaluation.nested false into the same run folder.
+      if (nested) {
+        for (m in names(methods)) {
+          saved_tuning_file <- file.path(fold_dir, paste0(m, "_tuned_instance.rds"))
+          if (!file.exists(saved_tuning_file)) {
+            report_note(sprintf("%s, %s: the check for inner folds without a class could not run (no saved tuning, %s).",
+                                m, stand_in_label(fold_dir, "tuning"), basename(saved_tuning_file)))
+            next
+          }
+          saved_tuning <- tryCatch(readRDS(saved_tuning_file), error = function(e) e)
+          if (inherits(saved_tuning, "error")) {
+            report_note(sprintf("%s, %s: the check for inner folds without a class could not run (%s).",
+                                m, stand_in_label(fold_dir, "tuning"), short_failure_message(saved_tuning)))
+            next
+          }
+          report_inner_folds_without_class(
+            method = m,
+            task = saved_tuning$objective$task,
+            resampling = saved_tuning$objective$resampling,
+            dir = fold_dir,
+            learner = saved_tuning$objective$learner
+          )
+        }
+      }
     } else if (nested) {
       # A fold cut off after some of its tuning was saved has no predictions
       # for the check above, but train_methods() would reuse that tuning:

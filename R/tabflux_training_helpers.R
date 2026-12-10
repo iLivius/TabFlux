@@ -261,6 +261,179 @@ choose_tuning_resampling <- function(tab, min_count, inner_folds, inner_repeats,
   }
 }
 
+# Warn when the training part of an inner (tuning) fold has no sample of a
+# class.
+#
+# Why: each inner fold fits the learner on its training part and scores it on
+# the part it holds out. With dataset.group set, the inner folds hold out whole
+# groups and are not stratified by class (mlr3 cannot do both), so a class
+# found in one group only, or in a few groups that end up in the same fold, is
+# missing from the training part of the fold that holds those groups out.
+# Under leave-one-group-out (choose_tuning_resampling() for evaluation.inner
+# "auto": 10 or fewer groups, whatever evaluation.inner_folds says) that
+# happens to every class found in a single group. On such a fold:
+#   - glmnet cannot be fitted. It stops the run with its own error ("one
+#     multinomial or binomial class has 1 or 0 observations"), which does not
+#     say why; with preprocessing.learner_fallback on, the majority-class
+#     stand-in answers for that fit instead, and the stand-in warning after
+#     the tuning counts it;
+#   - svm cannot be fitted either when the training part is left with a
+#     single class, which is always the case on a binary target: e1071 stops
+#     with "Model is empty!" (same consequences as for glmnet). With two or
+#     more classes left it is fitted without the missing one, like the
+#     learners below;
+#   - ranger, xgboost and kknn are fitted without the class. ranger only
+#     warns "Dropped unused factor level(s) in dependent variable", which does
+#     not say why; xgboost and kknn give no sign at all. They cannot predict
+#     the class on that fold, so the settings are ranked partly on folds that
+#     cannot give credit for it;
+#   - with preprocessing.smote: adasyn (po("adas"), step 10; binary targets
+#     only) the class balancing itself cannot run, because it needs samples of
+#     both classes in the training part. It stops the run before the learner
+#     is fitted, whatever the learner, with an error that does not say why
+#     ("missing value where TRUE/FALSE needed", in PipeOp adas); with
+#     preprocessing.learner_fallback on, the stand-in answers instead, as for
+#     glmnet.
+# Without a grouping column the target also has the "stratum" role (step 09):
+# every inner fold keeps the class ratio, and the fold count is capped by the
+# rarest class, so a training part normally keeps every class and nothing is
+# reported.
+# The classes compared are those found in the task's rows. Two cases are not
+# reported here, although the run can stop on them as well:
+#   - a class missing from the whole task, that is from the training part of
+#     an outer fold, which run_outer_evaluation() already warns about. On
+#     such an outer fold glmnet, svm when a single class is left, and every
+#     learner with preprocessing.smote: adasyn cannot be fitted on any inner
+#     fold (nor refitted on that fold), and that warning does not say so;
+#   - a fold whose training part keeps a single sample of a class. glmnet
+#     stops there ("1 or 0 observations") unless preprocessing.smote: balance
+#     runs before it; smote leaves missing values there, which glmnet, kknn,
+#     svm and mlp do not accept; adasyn stops whatever the learner. The check
+#     counts only classes with no sample at all.
+# Draws no random numbers and changes nothing: it only reads the folds.
+#
+# Input:  method     - the learner's short name ("glmnet"); starts the warning
+#                      and picks its advice;
+#         task       - the task being tuned: task_train in train_methods(), or
+#                      the task kept in a saved tuning read back from disk;
+#         resampling - its inner resampling, with the folds already drawn
+#                      (instantiated): train_methods() draws them just before
+#                      tuning, or takes those of the saved tuning;
+#         dir        - the folder of the tuning (save_dir of train_methods());
+#                      an outer fold's folder puts that fold into the warning,
+#                      "outer fold 2, tuning", as in the stand-in warnings
+#                      (stand_in_label(), below);
+#         learner    - the learner being tuned, with its preprocessing (a
+#                      GraphLearner), or NULL. It is only looked at for
+#                      po("adas"), the class balancing of
+#                      preprocessing.smote: adasyn, which changes the warning
+#                      (see above).
+# Output: invisibly, the number of inner folds whose training part lacks a
+#         class: 0 when there is none, NA when the check could not run. A
+#         warning (report_warning()) when the number is above 0. When the
+#         check fails (for example on folds not drawn yet), a note
+#         (report_note()) says so and why, rather than the check staying
+#         silent; the run goes on either way. Called by train_methods(),
+#         before a new tuning and for a tuning read back from disk, and by
+#         run_outer_evaluation() (R/tabflux_evaluation_helpers.R) for an
+#         outer fold it skips because its predictions are saved.
+report_inner_folds_without_class <- function(method, task, resampling, dir, learner = NULL) {
+  label <- stand_in_label(dir, "tuning")
+
+  # Go through the folds one by one and collect the classes missing from each
+  # fold's training part. Inside tryCatch, so that a failure of the check
+  # becomes a note instead of stopping the run.
+  counts <- tryCatch({
+    task_classes <- unique(as.character(task$truth()))
+    n_folds <- resampling$iters
+    folds_without_class <- 0L
+    missing_classes <- character(0)
+    # The smallest number of classes any fold's training part keeps: svm
+    # cannot be fitted on a training part with a single class.
+    fewest_classes_left <- length(task_classes)
+    for (k in seq_len(n_folds)) {
+      fold_train_rows <- resampling$train_set(k)
+      fold_train_classes <- unique(as.character(task$truth(rows = fold_train_rows)))
+      classes_not_in_fold <- setdiff(task_classes, fold_train_classes)
+      if (length(classes_not_in_fold) > 0) {
+        folds_without_class <- folds_without_class + 1L
+        missing_classes <- union(missing_classes, classes_not_in_fold)
+        fewest_classes_left <- min(fewest_classes_left, length(fold_train_classes))
+      }
+    }
+    list(
+      n_folds = n_folds,
+      folds_without_class = folds_without_class,
+      missing_classes = sort(missing_classes),   # in a fixed order, whatever fold found them first
+      fewest_classes_left = fewest_classes_left,
+      has_groups = length(task$col_roles$group) > 0
+    )
+  }, error = function(e) {
+    report_note(sprintf("%s, %s: the check for inner folds without a class could not run (%s).",
+                        method, label, short_failure_message(e)))
+    NULL
+  })
+
+  if (is.null(counts)) return(invisible(NA_integer_))
+  if (counts$folds_without_class == 0) return(invisible(0L))
+
+  # The warning, in four parts: what was found, why (grouped tasks only), what
+  # it does to this learner, and what to change. With several missing classes
+  # a counted fold may lack only one of them, hence "at least one of".
+  one_class <- length(counts$missing_classes) == 1
+  class_list <- paste(counts$missing_classes, collapse = ", ")
+  that_noun <- if (one_class) "that class" else "those classes"
+  pronoun <- if (one_class) "it" else "them"
+  if (one_class) {
+    found_text <- sprintf("%s, %s: in %d of %d inner folds the training part has no sample of class %s.",
+                          method, label, counts$folds_without_class, counts$n_folds, class_list)
+  } else {
+    found_text <- sprintf("%s, %s: in %d of %d inner folds the training part lacks at least one of the classes %s.",
+                          method, label, counts$folds_without_class, counts$n_folds, class_list)
+  }
+  if (counts$has_groups) {
+    why_text <- " The inner folds hold out whole groups (dataset.group), so a class found in one or a few groups can be held out entirely."
+    change_text <- "Merge or drop classes found in only one or two groups"
+  } else {
+    why_text <- ""
+    change_text <- "Merge or drop classes with very few samples (preprocessing.min_samples_per_class)"
+  }
+  # With preprocessing.smote: adasyn, po("adas") sits in the learner's graph
+  # (step 10) and fails on any such fold, whatever the learner. Otherwise
+  # glmnet stops on any such fold, and svm only on a fold left with a single
+  # class (see the comment above this function); the others are fitted
+  # without the missing class. inherits() is FALSE for a learner of NULL.
+  adasyn_in_graph <- inherits(learner, "GraphLearner") && "adas" %in% names(learner$graph$pipeops)
+  # Whether the learner itself stops on such a fold, whatever balancing runs
+  # before it. adasyn runs on binary targets only, where a fold without a
+  # class is left with a single class, so svm then always stops too.
+  learner_stops_too <- method == "glmnet" || (method == "svm" && counts$fewest_classes_left == 1)
+  if (adasyn_in_graph) {
+    effect_text <- "The class balancing of preprocessing.smote: adasyn cannot run on such a fold and, with preprocessing.learner_fallback false, stops the run with its own error (\"missing value where TRUE/FALSE needed\"), whatever the learner."
+    if (learner_stops_too) {
+      # Another balancing method would not help: the learner stops there
+      # anyway, so the advice leaves preprocessing.smote out.
+      effect_text <- paste0(effect_text, " Without it, ", method, " would stop there too.")
+      advice_text <- paste0(change_text, ", or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.")
+    } else {
+      # blsmote is left out of the advice: it stops on such a fold as well.
+      advice_text <- paste0(change_text, ", set preprocessing.smote to none, smote or balance, or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.")
+    }
+  } else if (method == "glmnet") {
+    effect_text <- "glmnet cannot be fitted on such a fold and, with preprocessing.learner_fallback false, stops the run with its own error (\"one multinomial or binomial class has 1 or 0 observations\")."
+    advice_text <- paste0(change_text, ", or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.")
+  } else if (method == "svm" && counts$fewest_classes_left == 1) {
+    effect_text <- "svm cannot be fitted on a fold whose training part is left with a single class and, with preprocessing.learner_fallback false, stops the run with its own error (\"Model is empty!\")."
+    advice_text <- paste0(change_text, ", or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.")
+  } else {
+    effect_text <- sprintf("%s is fitted on such a fold without %s and cannot predict %s there, so the settings are ranked partly on folds that cannot give credit for %s.",
+                           method, that_noun, pronoun, pronoun)
+    advice_text <- paste0(change_text, ".")
+  }
+  report_warning(found_text, why_text, " ", effect_text, " ", advice_text, call. = FALSE)
+  invisible(counts$folds_without_class)
+}
+
 # The fallback model for TabPFN itself: a model that never answers in
 # TabPFN's place (used by prepare_method_learner() below).
 # Why it is needed: mlr3 runs a learner in a separate process only with a
@@ -1473,8 +1646,10 @@ gather_stand_in_log <- function(save_dir, metrics_dir, method_names) {
 # The main loop of the "Train models" chunk. For each method in `methods`:
 #   1. copy the base learner, apply per-method settings, wrap it in the
 #      preprocessing graph and build the joint search space;
-#   2. tune it on task_train with the inner resampling, scoring each setting
-#      by train_measures (balanced accuracy, logloss);
+#   2. draw the inner folds, warn if the training part of one has no sample of
+#      a class (report_inner_folds_without_class()), then tune it on
+#      task_train with those folds, scoring each setting by train_measures
+#      (balanced accuracy, logloss);
 #   3. refit the chosen setting on ALL of task_train and save it.
 # Inputs come from the notebook: task_train (task chunk), preprocessing_pipe
 # and preproc_params (preprocessing chunk), tab (only to detect a grouping column),
@@ -1618,28 +1793,6 @@ train_methods <- function(methods,
       cat(" ", method, ": one fixed setting, nothing to tune; fitted once on the training rows to check that it runs.\n", sep = "")
     }
 
-    # A class that sits in few groups can land entirely inside one inner fold,
-    # leaving the other folds' TRAINING parts without it. ranger, kknn, svm
-    # and xgboost train anyway and never predict that class; glmnet
-    # refuses to fit ("one multinomial or binomial class has 1 or 0
-    # observations") and aborts the tuning run unless learner_fallback is on.
-    # run_outer_evaluation() reports the same situation for the outer folds;
-    # say it here too, because a learner that dies mid-tuning otherwise gives
-    # no clue why.
-    inner_missing <- tryCatch({
-      all_classes <- task_train$class_names
-      sum(vapply(seq_len(tuning_resampling$iters), function(k) {
-        seen <- unique(as.character(
-          task_train$data(rows = tuning_resampling$train_set(k), cols = task_train$target_names)[[1]]
-        ))
-        length(setdiff(all_classes, seen)) > 0
-      }, logical(1)))
-    }, error = function(e) 0L)
-    if (isTRUE(inner_missing > 0)) {
-      report_warning(sprintf("%s: %d of %d inner folds train without at least one class, so settings are ranked on folds that cannot predict it. Lower evaluation.inner_folds, or group by something the classes are spread over.",
-                      method, inner_missing, tuning_resampling$iters), call. = FALSE)
-    }
-
     # ── Parallel plan per method ─────────────────────────────────────────
     # TabPFN must run in one R process: its Python/GPU session cannot be
     # shared with workers. That must not hold the other learners back, so
@@ -1690,12 +1843,32 @@ train_methods <- function(methods,
     #     mid-tuning): the best setting found so far is refit as if tuning
     #     were complete, not resumed. Delete <method>_tuned_instance.rds to
     #     tune that method from scratch.
-    #   no archive -> tune from scratch. ti() bundles task, learner, inner
+    #   no archive -> tune from scratch. The inner folds are drawn and checked
+    #     first (see there), then ti() bundles task, learner, inner
     #     resampling, measures, terminator and search space into a tuning
     #     instance; store_benchmark_result keeps every fold score in the
     #     archive, store_models = FALSE keeps the .rds file small.
     if (file.exists(instance_file)) {
       instance <- readRDS(instance_file)
+      # The check for inner folds whose training part lacks a class, as
+      # before a new tuning (below), on the task, the folds and the learner
+      # of the saved tuning: the saved instance keeps all three
+      # (instance$objective). So the report of a resumed run gives the same
+      # warning as that of the first run (an outer fold that a nested run
+      # skips as a whole, because its predictions are saved, gets the check
+      # in run_outer_evaluation(), R/tabflux_evaluation_helpers.R). The check
+      # only reads the saved folds: it draws no random numbers and changes
+      # nothing in the saved tuning. TabPFN's single fit on the training rows
+      # has no inner folds, so there is nothing to check.
+      if (!single_setting) {
+        report_inner_folds_without_class(
+          method = method,
+          task = instance$objective$task,
+          resampling = instance$objective$resampling,
+          dir = save_dir,
+          learner = instance$objective$learner
+        )
+      }
       # Answers of the majority-class stand-in during that tuning (with
       # preprocessing.learner_fallback): reported and recorded again, as
       # after a fresh tuning below, so the report of a resumed run says the
@@ -1714,17 +1887,42 @@ train_methods <- function(methods,
         cat("Refit from saved tuning archive:", method, "\n")
       }
     } else {
-      # The method's own random stream for tuning: from here on ti() draws
-      # which samples go into each inner fold, and the tuner draws the settings
-      # it tries; future, which runs the fits (in parallel or one by one),
-      # gives every fit a seed of its own, made from this stream in the main R
+      # The method's own random stream for tuning: from here on the inner
+      # folds are drawn (next block), and the tuner draws the settings it
+      # tries; future, which runs the fits (in parallel or one by one), gives
+      # every fit a seed of its own, made from this stream in the main R
       # session, so the number of workers does not change them. Nothing above
       # draws random numbers, so this is the first draw of this method's
-      # tuning. (The check for inner folds without a class, further up, cannot
-      # see the folds: they are drawn only inside ti(), below, so at present it
-      # never warns. If it is changed to draw them, that must happen after this
-      # seed.)
+      # tuning.
       if (!is.null(seed)) set_learner_seed(seed, method, "tune")
+
+      # Draw the inner folds now: which samples (with dataset.group: which
+      # whole groups) each inner fold holds out. Before 1.7.0 ti() drew them,
+      # so the check for a class missing from a fold's training part ran
+      # before any fold existed, failed, and was silenced: it never warned.
+      # ti() draws folds only for a resampling whose folds are not drawn yet,
+      # and keeps those of one that has them. Drawn here, right after the
+      # seed, with nothing in between that draws random numbers, they are the
+      # folds ti() would have drawn, and the settings tried and every score
+      # stay the same. A resampling handed in with its folds already drawn is
+      # kept as it is, as ti() would keep it.
+      if (!tuning_resampling$is_instantiated) {
+        tuning_resampling$instantiate(task_train)
+      }
+      # Warn when a fold's training part has no sample of a class
+      # (report_inner_folds_without_class(), above), before the first fit:
+      # glmnet stops the run on such a fold with an error that does not say
+      # why. TabPFN's single fit on the training rows has no inner folds, so
+      # there is nothing to check.
+      if (!single_setting) {
+        report_inner_folds_without_class(
+          method = method,
+          task = task_train,
+          resampling = tuning_resampling,
+          dir = save_dir,
+          learner = final_learner
+        )
+      }
       instance <- ti(
         task_train,
         final_learner,

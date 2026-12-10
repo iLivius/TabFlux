@@ -8,7 +8,10 @@
 # prediction's rows after the stand-in answered for some samples, the
 # warnings and records of each result (stand_in.csv,
 # metrics/stand_in_log.csv), the count in the tuning warning, the per-learner
-# seeds (one random stream per learner), that a package a run loads
+# seeds (one random stream per learner), the warning when the training part
+# of an inner (tuning) fold has no sample of a class (also for a tuning read
+# back from disk, and with preprocessing.smote: adasyn, whose text needs the
+# learner that train_methods() hands to the check), that a package a run loads
 # (mlr3fselect) does not make the stand-in answer, that the stand-in's answers
 # in the worker processes of permutation importance reach the main R process
 # (build_predict_probabilities(), collect_stand_in_rows() in
@@ -112,7 +115,9 @@ cat("PASS: TabPFN does not correct its own probabilities (balance_probabilities 
 # off the first failure stops the tuning, before the archive is saved; with it
 # on, the majority-class stand-in scores every failed fit, and its answers are
 # counted instead, see further down. The stop guards against a saved archive
-# that holds no scored setting.)
+# that holds no scored setting.) This stand-in archive keeps no task and no
+# inner folds, so the check for inner folds without a class cannot run on it
+# and says so in a note ("could not run").
 failed_dir <- file.path(tempdir(), "failed_tuning")
 dir.create(failed_dir, showWarnings = FALSE)
 empty_archive <- list(
@@ -763,6 +768,261 @@ set.seed(5)
 tune_toy(c(ranger = "Random Forest"), dir_alone)
 stopifnot(identical(ranger_probs(dir_alone), probs_alone))
 cat("PASS: a refit from the saved tuning archive gives the same model as the first run\n")
+
+# ── an inner fold whose training part lacks a class is reported ──────────────
+# With dataset.group set, the inner (tuning) folds hold out whole groups and
+# are not stratified by class, so a class found in one group only is missing
+# from the training part of the fold that holds that group out. train_methods()
+# draws the inner folds, checks them (report_inner_folds_without_class()), and
+# only then tunes. Before 1.7.0 the check ran before the folds were drawn,
+# failed, and was silenced, so it never warned; with the check put back before
+# the folds are drawn, the first test below fails.
+# The toy table: 6 groups (fields) x 6 samples, classes a and b in every field,
+# class c (4 samples) in field 6 only. With 6 groups the inner folds are
+# leave-one-group-out, so 1 of the 6 trains without c. The same table without
+# the grouping column, stratified by class as step 09 sets it up, must give no
+# warning. kknn with the full grid (at most 5 values of k) keeps each tuning
+# to a few seconds.
+set.seed(11)
+n_rare <- 36
+rare <- as.data.frame(matrix(rnorm(n_rare * 4), n_rare, 4))
+names(rare) <- sprintf("taxon%02d", 1:4)
+rare$group <- rep(sprintf("field%d", 1:6), each = 6)
+rare$target <- factor(rep(c("a", "b"), length.out = n_rare), levels = c("a", "b", "c"))
+rare$target[rare$group == "field6"][1:4] <- "c"   # class c is found in field 6 only
+rare$taxon01 <- rare$taxon01 + 1.5 * (rare$target == "b")
+rare_grouped_task <- mlr3::as_task_classif(rare, target = "target", id = "rare_grouped")
+rare_grouped_task$set_col_roles("group", "group")
+rare_plain_table <- rare[, setdiff(names(rare), "group")]
+rare_plain_task <- mlr3::as_task_classif(rare_plain_table, target = "target", id = "rare_plain")
+rare_plain_task$set_col_roles("target", c("target", "stratum"))
+
+# Tune one learner on one of these tasks with train_methods() and collect,
+# without printing them, the warnings and the notes (messages) it gives. An
+# error (glmnet cannot be fitted on a fold without a class) ends the tuning;
+# what was collected until then is kept.
+# The last five arguments are for the adasyn checks further down; their
+# defaults give the plain three-class tuning used first: no preprocessing,
+# no stand-in, the class-prior correction on.
+tune_rare <- function(method, task, table, dir,
+                      preprocessing_pipe = mlr3pipelines::po("nop"), preproc_params = list(),
+                      learner_fallback = FALSE, target_type = "multi-class", prior_correction = TRUE) {
+  dir.create(dir, showWarnings = FALSE, recursive = TRUE)
+  methods <- setNames(method, method)
+  stats <- get_training_task_stats(task)
+  warning_texts <- character()
+  note_texts <- character()
+  error_text <- NULL
+  tryCatch(
+    withCallingHandlers(
+      invisible(capture.output(train_methods(
+        methods = methods,
+        learners = build_classification_learners(methods = methods, seed = 1L, num_jobs = 1L)$learners,
+        preprocessing_pipe = preprocessing_pipe,
+        task_train = task, tab = table, preproc_params = preproc_params,
+        save_dir = dir, train_measures = c("classif.bacc", "classif.logloss"),
+        fast_tuning = FALSE, learner_fallback = learner_fallback, num_threads = 1L, tuning_workers = 1L,
+        inner_folds = 3L, inner_repeats = 1L, term_min = 1L,
+        eval_metrics = get_eval_metrics(target_type),
+        min_count = stats$min_count, num_feat = stats$num_feat, num_obs = stats$num_obs,
+        assign_env = new.env(), prior_correction = prior_correction, seed = 242L
+      ))),
+      warning = function(w) {
+        warning_texts <<- c(warning_texts, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      },
+      message = function(m) {
+        note_texts <<- c(note_texts, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    ),
+    error = function(e) error_text <<- conditionMessage(e)
+  )
+  list(warnings = warning_texts, notes = note_texts, error = error_text)
+}
+rare_found_text <- "kknn, tuning: in 1 of 6 inner folds the training part has no sample of class c."
+rare_dir <- file.path(tempdir(), "inner_fold_classes")
+unlink(rare_dir, recursive = TRUE)
+
+grouped_run <- tune_rare("kknn", rare_grouped_task, rare, file.path(rare_dir, "grouped"))
+stopifnot(sum(startsWith(grouped_run$warnings, rare_found_text)) == 1,
+          any(grepl("Merge or drop classes found in only one or two groups.", grouped_run$warnings, fixed = TRUE)),
+          !any(grepl("could not run", grouped_run$notes, fixed = TRUE)),
+          is.null(grouped_run$error))
+cat("PASS: a class found in one group only: the warning names it and counts the inner folds that train without it\n")
+
+# A rerun into the same folder reads the saved tuning back (nothing is tuned
+# again) and must give the same warning, from the task and folds kept in the
+# saved tuning, without drawing random numbers or changing the saved file.
+rare_instance_file <- file.path(rare_dir, "grouped", "kknn_tuned_instance.rds")
+saved_file_before <- unname(tools::md5sum(rare_instance_file))
+set.seed(5)
+random_state_before <- .Random.seed
+resumed_rare_run <- tune_rare("kknn", rare_grouped_task, rare, file.path(rare_dir, "grouped"))
+stopifnot(identical(resumed_rare_run$warnings, grouped_run$warnings),
+          identical(.Random.seed, random_state_before),
+          identical(unname(tools::md5sum(rare_instance_file)), saved_file_before))
+cat("PASS: a rerun that reads the saved tuning back gives the same warning, draws no random numbers and leaves the file as it was\n")
+
+plain_run <- tune_rare("kknn", rare_plain_task, rare_plain_table, file.path(rare_dir, "plain"))
+stopifnot(!any(grepl("the training part has no sample of", plain_run$warnings, fixed = TRUE)),
+          !any(grepl("could not run", plain_run$notes, fixed = TRUE)),
+          is.null(plain_run$error))
+cat("PASS: the same table without groups, stratified by class: every inner fold trains on every class, no warning\n")
+
+# glmnet cannot be fitted on such a fold. The warning comes before the first
+# fit and gives glmnet's own advice; the tuning then stops with glmnet's error
+# (tune_rare() keeps it; not checked, it is glmnet's behaviour).
+glmnet_rare_run <- tune_rare("glmnet", rare_grouped_task, rare, file.path(rare_dir, "glmnet"))
+stopifnot(sum(startsWith(glmnet_rare_run$warnings, sub("^kknn", "glmnet", rare_found_text))) == 1,
+          any(grepl("or set preprocessing.learner_fallback: true", glmnet_rare_run$warnings, fixed = TRUE)))
+cat("PASS: glmnet is warned before its first fit, with the advice to turn on preprocessing.learner_fallback\n")
+
+# The check on its own. In an outer fold's folder the warning names the fold,
+# and the check draws no random numbers. A check that cannot run (here: the
+# folds are not drawn yet) gives a note with the reason and no warning; before
+# 1.7.0 that case was silent.
+drawn_folds <- mlr3::rsmp("loo")$instantiate(rare_grouped_task)
+set.seed(6)
+random_state_before <- .Random.seed
+fold_check <- catch_warnings(report_inner_folds_without_class("ranger", rare_grouped_task, drawn_folds,
+                                                             file.path(rare_dir, "outer_fold_02")))
+stopifnot(identical(fold_check$value, 1L), length(fold_check$warnings) == 1,
+          startsWith(fold_check$warnings, "ranger, outer fold 2, tuning: in 1 of 6 inner folds the training part has no sample of class c."),
+          identical(.Random.seed, random_state_before))
+cat("PASS: in an outer fold the warning names the fold; the check draws no random numbers\n")
+undrawn_notes <- character()
+undrawn_check <- withCallingHandlers(
+  catch_warnings(report_inner_folds_without_class("kknn", rare_grouped_task, mlr3::rsmp("cv", folds = 3), rare_dir)),
+  message = function(m) {
+    undrawn_notes <<- c(undrawn_notes, conditionMessage(m))
+    invokeRestart("muffleMessage")
+  })
+stopifnot(is.na(undrawn_check$value), length(undrawn_check$warnings) == 0, length(undrawn_notes) == 1,
+          startsWith(undrawn_notes, "kknn, tuning: the check for inner folds without a class could not run ("))
+cat("PASS: a check that cannot run says so in a note, with the reason, and gives no warning\n")
+
+# The classes compared are those found in the task's rows, not the task's
+# list of class names: after a filter, mlr3 keeps empty classes in that list.
+# Here the task loses field 6, the only group with class c (as in an outer
+# fold that holds field 6 out; run_outer_evaluation() already warns about
+# that fold). Compared with the list of class names, every inner fold would
+# be reported as lacking c.
+task_without_c <- rare_grouped_task$clone()$filter(which(rare$group != "field6"))
+stopifnot("c" %in% task_without_c$class_names)   # still listed, with no sample
+folds_without_c <- mlr3::rsmp("loo")$instantiate(task_without_c)
+check_without_c <- catch_warnings(report_inner_folds_without_class("kknn", task_without_c, folds_without_c, rare_dir))
+stopifnot(identical(check_without_c$value, 0L), length(check_without_c$warnings) == 0)
+cat("PASS: a class missing from the whole task is not reported for every inner fold\n")
+
+# svm cannot be fitted on a training part left with a single class (e1071
+# stops with "Model is empty!"), which is always the case on a binary target;
+# the warning then says the run stops, as for glmnet. With two classes left
+# (the three-class toy) svm is fitted, and the warning says so.
+rare_binary <- rare
+rare_binary$target <- factor(ifelse(rare$target == "c", "pos", "neg"), levels = c("neg", "pos"))
+rare_binary_task <- mlr3::as_task_classif(rare_binary, target = "target", id = "rare_binary")
+rare_binary_task$set_col_roles("group", "group")
+binary_folds <- mlr3::rsmp("loo")$instantiate(rare_binary_task)
+svm_binary_check <- catch_warnings(report_inner_folds_without_class("svm", rare_binary_task, binary_folds, rare_dir))
+svm_three_class_check <- catch_warnings(report_inner_folds_without_class("svm", rare_grouped_task, drawn_folds, rare_dir))
+stopifnot(identical(svm_binary_check$value, 1L),
+          grepl("svm cannot be fitted on a fold whose training part is left with a single class", svm_binary_check$warnings, fixed = TRUE),
+          grepl("(\"Model is empty!\")", svm_binary_check$warnings, fixed = TRUE),
+          grepl("or set preprocessing.learner_fallback: true", svm_binary_check$warnings, fixed = TRUE),
+          grepl("svm is fitted on such a fold without that class", svm_three_class_check$warnings, fixed = TRUE))
+cat("PASS: svm on a fold left with a single class: the warning says the run stops; with two classes left it says svm is fitted\n")
+
+# With preprocessing.smote: adasyn, step 10 puts po("adas") into the
+# learner's graph. It cannot balance a training part that lacks one of the two
+# classes and stops there, before the learner is fitted, whatever the learner
+# (or, with preprocessing.learner_fallback, the stand-in answers). The warning
+# must say so, with the learner_fallback advice, also for kknn, which on its
+# own is fitted without the class. The rest of the advice depends on the
+# learner: kknn is fitted on such a fold under another balancing method, so
+# the warning offers preprocessing.smote none, smote or balance; glmnet stops
+# there whatever balancing runs before it, so the warning says so and leaves
+# preprocessing.smote out of the advice.
+adasyn_text <- "The class balancing of preprocessing.smote: adasyn cannot run on such a fold"
+adasyn_learner <- as_learner(po("adas") %>>% lrn("classif.kknn"))
+adasyn_check <- catch_warnings(report_inner_folds_without_class("kknn", rare_binary_task, binary_folds, rare_dir,
+                                                                learner = adasyn_learner))
+stopifnot(identical(adasyn_check$value, 1L),
+          grepl(adasyn_text, adasyn_check$warnings, fixed = TRUE),
+          grepl("set preprocessing.smote to none, smote or balance", adasyn_check$warnings, fixed = TRUE),
+          grepl("or set preprocessing.learner_fallback: true", adasyn_check$warnings, fixed = TRUE),
+          !grepl("kknn is fitted on such a fold", adasyn_check$warnings, fixed = TRUE))
+cat("PASS: with preprocessing.smote: adasyn the warning says the class balancing stops the run, whatever the learner, and offers another preprocessing.smote\n")
+adasyn_glmnet_learner <- as_learner(po("adas") %>>% lrn("classif.glmnet"))
+adasyn_glmnet_check <- catch_warnings(report_inner_folds_without_class("glmnet", rare_binary_task, binary_folds, rare_dir,
+                                                                       learner = adasyn_glmnet_learner))
+stopifnot(identical(adasyn_glmnet_check$value, 1L),
+          grepl(adasyn_text, adasyn_glmnet_check$warnings, fixed = TRUE),
+          grepl("Without it, glmnet would stop there too.", adasyn_glmnet_check$warnings, fixed = TRUE),
+          !grepl("preprocessing.smote to", adasyn_glmnet_check$warnings, fixed = TRUE),
+          grepl("or set preprocessing.learner_fallback: true", adasyn_glmnet_check$warnings, fixed = TRUE))
+cat("PASS: with adasyn and glmnet the warning says glmnet would stop there too, and leaves preprocessing.smote out of the advice\n")
+
+# The checks above hand the learner to report_inner_folds_without_class()
+# directly. In a run, train_methods() hands it over, from two places: before
+# a new tuning, and for a tuning read back from disk. If either passed no
+# learner (or the bare graph, which is not a GraphLearner), the warning would
+# lose the adasyn text and every check above would still pass. So tune kknn
+# on the binary toy with the graph step 10 builds on a grouped binary target:
+# the group role dropped, then po("adas"), its neighbour count fixed at 2.
+#   - With preprocessing.learner_fallback false, the check warns before the
+#     first fit; adas then stops the tuning on the fold without pos (that
+#     error is adas's own behaviour and is not checked).
+#   - With learner_fallback true, the stand-in answers for that fold and the
+#     tuning is saved; a rerun into the same folder reads it back and must
+#     warn the same way.
+adasyn_pipe <- function() {
+  po("colroles", new_role = list(group = character(0))) %>>% po("adas")
+}
+adasyn_params <- list(adas.K = p_int(2L, 2L))
+tune_rare_adasyn <- function(dir, learner_fallback) {
+  tune_rare("kknn", rare_binary_task, rare_binary, dir,
+            preprocessing_pipe = adasyn_pipe(), preproc_params = adasyn_params,
+            learner_fallback = learner_fallback, target_type = "binary", prior_correction = FALSE)
+}
+# Keep only the warning of the check (the stand-in has warnings of its own).
+class_check_warnings <- function(run) {
+  grep("inner folds the training part", run$warnings, value = TRUE, fixed = TRUE)
+}
+adasyn_new_run <- tune_rare_adasyn(file.path(rare_dir, "adasyn_new"), learner_fallback = FALSE)
+stopifnot(length(class_check_warnings(adasyn_new_run)) == 1,
+          grepl(adasyn_text, class_check_warnings(adasyn_new_run), fixed = TRUE))
+cat("PASS: train_methods() hands the learner to the check before a new tuning: the warning gives the adasyn text\n")
+adasyn_saved_dir <- file.path(rare_dir, "adasyn_saved")
+adasyn_first_run <- tune_rare_adasyn(adasyn_saved_dir, learner_fallback = TRUE)
+adasyn_rerun <- tune_rare_adasyn(adasyn_saved_dir, learner_fallback = TRUE)
+stopifnot(is.null(adasyn_first_run$error),
+          file.exists(file.path(adasyn_saved_dir, "kknn_tuned_instance.rds")),
+          length(class_check_warnings(adasyn_rerun)) == 1,
+          grepl(adasyn_text, class_check_warnings(adasyn_rerun), fixed = TRUE))
+cat("PASS: train_methods() hands the learner to the check for a tuning read back from disk: the warning gives the adasyn text\n")
+
+# Two classes, each in one group: class d (3 samples) in field 3 as well as
+# class c in field 6. Each of the two counted folds lacks only one of them,
+# so the warning says "at least one of", and lists the classes sorted. The
+# two folds are set by hand, the one that holds out field 3 (no d) first, so
+# the check meets d before c, and only sorting gives "c, d". Drawn folds come
+# in a random order, which can give "c, d" without any sorting.
+rare_two <- rare
+rare_two$target <- factor(as.character(rare$target), levels = c("a", "b", "c", "d"))
+rare_two$target[rare_two$group == "field3"][1:3] <- "d"
+rare_two_task <- mlr3::as_task_classif(rare_two, target = "target", id = "rare_two")
+rare_two_task$set_col_roles("group", "group")
+held_out_fields <- c("field3", "field6")
+two_class_folds <- mlr3::rsmp("custom")$instantiate(
+  rare_two_task,
+  train_sets = lapply(held_out_fields, function(field) which(rare_two$group != field)),
+  test_sets = lapply(held_out_fields, function(field) which(rare_two$group == field))
+)
+two_class_check <- catch_warnings(report_inner_folds_without_class("kknn", rare_two_task, two_class_folds, rare_dir))
+stopifnot(identical(two_class_check$value, 2L),
+          startsWith(two_class_check$warnings, "kknn, tuning: in 2 of 2 inner folds the training part lacks at least one of the classes c, d."))
+cat("PASS: two missing classes: the warning counts the folds that lack at least one of them and lists them sorted\n")
 
 # ── with learner_fallback, the packages of a run do not trip the stand-in ────
 # A run loads mlr3fselect (step 02), which adds a column role
