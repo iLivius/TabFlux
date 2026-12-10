@@ -9,9 +9,9 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from seven messages that spoke of the notebook, its chunks or
   rendering, three comments in step 13, and the lines of steps 02, 03, 13 to 15 and 17
-  to 19 changed by eight fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
+  to 19 changed by nine fixes and changes (*Fixed: a failed TabPFN fit stops the run*,
   *Fixed: a method whose final model cannot be loaded or refit stops the run*,
-  *Every answer of the majority-class stand-in is recorded* and the five entries after
+  *Every answer of the majority-class stand-in is recorded* and the six entries after
   it, below); each file starts with a header saying what the step takes in, does and
   produces, and which steps must run before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
@@ -203,10 +203,10 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   shipped with TabFlux sets `dataset.pta`.
 - **Fixed: permutation importance stopped with "object 'feature_cols' not found".** Step
   19 has iml spread permutation importance over worker R processes
-  (`execution.num_threads` of them; `auto` = all cores) for every learner but `mlp` and
-  `tabpfn`; iml sends them the function that asks the model for probabilities, but none
-  of the objects that function read from step 19's workspace. So
-  `importance.method: perm` stopped the run in step 19 whenever it used worker
+  (`execution.num_threads` of them; `auto` = every core the run may use) for every
+  learner but `mlp` and `tabpfn`; iml sends them the function that asks the model for
+  probabilities, but none of the objects that function read from step 19's workspace.
+  So `importance.method: perm` stopped the run in step 19 whenever it used worker
   processes. The function is now made by a helper and carries those objects with it;
   the scores do not depend on the number of worker processes. With
   `execution.num_threads: 1` the future package did that work in the run's own R
@@ -231,6 +231,23 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   preprocessing.filtering false and no class balancing there is no scaling step). Only
   the filter summary is shown." (1.6.0 raised the old text inside `suppressWarnings()`,
   so it was never shown; TabFlux's own warnings now reach the report, see below.)
+- **Fixed: `execution.num_threads: auto` ignored CPU limits.** `auto` counted every core
+  of the machine (`parallel::detectCores()`), also under a limit on the cores the run may
+  use: a container started with `docker run --cpus`, a job of a scheduler such as Slurm,
+  PBS, SGE or LSF, or a process pinned to some CPUs. TabFlux then started more worker R
+  processes than the run may use, for tuning (`execution.num_jobs: auto`: one per inner
+  fold or group, up to `num_threads`) and for permutation importance (`num_threads` of
+  them), and gave each learner and the feature selection more threads. The future
+  package, which starts the worker processes, warns when they outnumber the cores the
+  run may use and refuses to start more than three times as many. Under
+  `docker run --cpus=2` on a 32-core machine, for example, `auto` gave 32: step 19's
+  permutation importance asked for 32 worker processes and stopped, and so did tuning
+  whenever `num_jobs: auto` came to more than six workers, as in the amplicon demo (one
+  worker per field, 9). `auto` now counts the cores the run may use, with
+  `parallelly::availableCores()`, which reads these limits and the R option `mc.cores`.
+  Without a limit it gives the same number as before, so such runs do not change.
+  parallelly, which future already installs, is now a direct dependency: step 02
+  attaches it and `conda/install_r_packages.R` lists it.
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the

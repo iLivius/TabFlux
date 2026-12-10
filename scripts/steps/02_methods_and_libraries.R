@@ -4,10 +4,12 @@
 # Report section "Methods and Libraries". This code was the chunk "sourcing pkgs"
 # of the former notebook analysis/tabflux.qmd; it is copied below unchanged,
 # apart from two messages, reworded so they no longer speak of the notebook or
-# of rendering, and an addition for dataset.pta: new last lines have mlr3's
+# of rendering; an addition for dataset.pta: new last lines have mlr3's
 # parallel workers (the extra R processes that run tuning fits at the same
 # time) load mlr3fairness, and the comment where mlr3fairness joins the
-# packages says so.
+# packages says so; and parallelly, added to the attached packages (base_pkgs)
+# with a line in the comment above them, for step 03's count of the cores this
+# R process may use.
 #
 # What it is for
 #   Gets the R session ready for modelling: reads the config, keeps the classifiers
@@ -294,13 +296,15 @@ conflict_prefer("cor", "stats", quiet = TRUE)
 #   Rtsne – t-SNE; factoextra – the PCA plots (the PCA itself is base R prcomp())
 #   smotefamily – SMOTE; iml – SHAP values; stabm, fastVoteR – selection stability
 #   future, future.apply, callr, progressr – parallel workers and progress bars
+#   parallelly – how many cores this R process may use (step 03, num_threads
+#                "auto"); future depends on it, so it comes with future anyway
 #   tidyverse, data.table, magrittr – data handling; patchwork – multi-panel figures
 base_pkgs <- c(
   "callr","compositions","data.table","emoa",
   "factoextra","fastVoteR","FSelectorRcpp","future",
   "future.apply","jsonlite","kknn","iml","magrittr","mlr3filters","mlr3fselect","mlr3hyperband",
   "mlr3learners","mlr3pipelines","mlr3tuning",
-  "mlr3viz","paradox","parallel","patchwork",
+  "mlr3viz","paradox","parallel","parallelly","patchwork",
   "progressr","ranger","scales","smotefamily","stabm","tidyverse","Rtsne",
   "zCompositions"
 )

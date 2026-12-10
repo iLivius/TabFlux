@@ -52,7 +52,10 @@ tabflux_default_config <- function() {
       )
     ),
     # How the training runs, not what it learns. num_threads = CPU threads per
-    # learner ("auto" = let the notebook pick); num_jobs = parallel R workers
+    # learner ("auto" = the cores this R process may use: all of the machine's,
+    # or fewer under a container CPU limit, a job scheduler's allocation, CPU
+    # affinity or the R option mc.cores; parallelly::availableCores() in step
+    # 03, scripts/steps/03_set_parameters.R); num_jobs = parallel R workers
     # inside one tuning or benchmark run, i.e. folds fitted at the same time
     # (the methods themselves are still tuned one after another); "auto" (and
     # the legacy "kfold") = one worker per group when dataset.group is set,

@@ -51,7 +51,10 @@ runtime:
 # Reproducibility and parallel execution
 execution:
   seed: 42                # global seed; every outer fold is seeded again from it
-  num_threads: auto       # cores one learner may use internally; auto = all detected cores
+  # Cores one learner may use internally. auto = the cores this R process may
+  # use: all of the machine's, or fewer under a container CPU limit (docker run
+  # --cpus), a job scheduler's allocation (Slurm, PBS, SGE, LSF) or CPU affinity.
+  num_threads: auto
   # Parallel R workers for tuning the R learners (TabPFN always runs in one
   # process): "auto" = one worker per group when dataset.group is set,
   # evaluation.inner_folds otherwise, never more than num_threads; a number

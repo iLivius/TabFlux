@@ -34,7 +34,7 @@ cran_packages <- c(
   "kknn", "lgr", "magrittr", "mlr3fairness", "mlr3filters", "mlr3fselect",
   "mlr3hyperband", "mlr3learners", "mlr3pipelines",
   "mlr3torch", "mlr3tuning", "mlr3viz", "pacman",
-  "paradox", "patchwork", "progressr", "Rtsne", "ranger",
+  "paradox", "parallelly", "patchwork", "progressr", "Rtsne", "ranger",
   "readr", "remotes", "reticulate", "R.utils", "scales", "smotefamily", "stabm",
   "stringr", "tidyverse", "torch",
   "xgboost", "yaml", "zCompositions"

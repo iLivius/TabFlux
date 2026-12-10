@@ -116,11 +116,20 @@ accuracy undefined.
 
 ### Parallelism
 
-`execution.num_threads` (`auto` = all cores) is what one learner may use internally;
+`execution.num_threads` is what one learner may use internally;
 `execution.num_jobs` is how many R processes tune in parallel (`auto` = one worker per
 inner fold, or per group when `dataset.group` is set, capped by `num_threads`). TabPFN
 always runs in one process, on the GPU when one is visible; the R learners are still
 tuned with `num_jobs` workers when TabPFN is in the same run.
+
+`num_threads: auto` is the number of cores the run's R process may use, as the
+parallelly package counts them (`parallelly::availableCores()`): every core of the
+machine, unless a limit allows fewer. The limits it reads are a container's CPU limit
+(`docker run --cpus=8`), the cores a job scheduler gave the job (Slurm, PBS, SGE, LSF),
+the CPUs the process is pinned to (`taskset`, `docker run --cpuset-cpus`) and the R
+option `mc.cores`. A number in `num_threads` or `num_jobs` is used as it is. The future
+package, which starts the worker processes, warns when there are more of them than the
+cores the R process may use, and refuses to start more than three times as many.
 
 ## What is cached, and how to retune
 
@@ -162,8 +171,10 @@ cannot fix:
 
 - **The number of cores.** Random search (mlp, xgboost) and grid search (glmnet, kknn
   and svm when `fast_tuning` is off) score their settings in batches sized by
-  `num_threads` and `num_jobs`, and the batch size changes the random draws. Pin both
-  to a number to repeat such a run on another machine. Hyperband (ranger) and
+  `num_threads` and `num_jobs`, and the batch size changes the random draws. With
+  `auto`, both follow the cores the run may use, which change with the machine and
+  with a CPU limit (see [Parallelism](#parallelism)). Pin both to a number to repeat
+  such a run on another machine. Hyperband (ranger) and
   successive halving (the fast-mode default for glmnet, kknn and svm) do not depend on
   it. Fast tuning is switched off below 500 samples or 25 features, whatever the config
   says.

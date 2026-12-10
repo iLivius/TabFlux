@@ -3,9 +3,12 @@
 # =============================================================================
 # Report section "Set Parameters". This code was the chunk "settings" of the
 # former notebook analysis/tabflux.qmd; it is copied below unchanged, apart from
-# two messages, reworded so they no longer speak of the notebook or of rendering,
-# and the comments on learner_fallback, which now describe the majority-class
-# stand-in of every learner and its records.
+# two messages, reworded so they no longer speak of the notebook or of rendering;
+# the comments on learner_fallback, which now describe the majority-class
+# stand-in of every learner and its records; and the line that turns
+# execution.num_threads "auto" into a number, with the comment above it: "auto"
+# now counts the cores this R process may use (parallelly::availableCores()),
+# no longer every core of the machine (parallel::detectCores()).
 #
 # What it is for
 #   Turns the config into plain R variables for the later steps: which samples and
@@ -28,12 +31,18 @@
 #     a cFMD release from GitHub, downloaded to input.cfmd.cache_dir or reused from it
 #     (if set, the environment variable GITHUB_TOKEN is sent with the request for
 #     the release's file list; without it GitHub allows few such requests per hour).
+#   - for execution.num_threads "auto": the limits on the cores this R process may
+#     use, read by parallelly::availableCores(): a container's CPU limit (docker
+#     run --cpus), a job scheduler's allocation (variables such as
+#     SLURM_CPUS_PER_TASK, also for PBS, SGE and LSF), the CPUs the process is
+#     pinned to, and the R option mc.cores.
 #
 # What it does (in code order; each block reads one part of the config)
 #   1. execution: log level of mlr3 and bbotk (its tuning engine); the seed, then
-#      set.seed(seed); num_threads ("auto" = all cores); num_jobs (parallel workers
-#      per tuning; "auto" is resolved in step 09); the size limit for data sent to
-#      worker processes; progress bars.
+#      set.seed(seed); num_threads ("auto" = the cores this R process may use,
+#      see Takes in); num_jobs (parallel workers per tuning; "auto" is resolved
+#      in step 09); the size limit for data sent to worker processes; progress
+#      bars.
 #   2. Helpers: taxonomic-level spellings (raw, lowercase key, label, file-safe
 #      "slug"), the run-folder name, `%||%` ("x, or y when x is NULL or has no
 #      elements"; an empty text "" counts as a value) and sanitize_feature_names()
@@ -121,10 +130,23 @@ seed <- as.integer(tabflux_config$execution$seed[[1]])   # global RNG seed for r
 set.seed(seed)
 
 # num_threads: cores used *inside* a single learner (e.g. ranger/xgboost internal parallelism).
-# Set to "auto" to use all detected cores, or an integer to cap usage.
+# Set to "auto" to use every core this R process may use, or an integer to cap usage.
+# "auto" asks parallelly::availableCores(), not parallel::detectCores(): the
+# latter counts every core of the machine, also those a limit keeps from this
+# process. availableCores() takes the smallest of these limits: a container's
+# CPU limit (docker run --cpus), a job scheduler's allocation (Slurm, PBS, SGE,
+# LSF), the CPUs the process is pinned to (CPU affinity) and the R option
+# mc.cores. Without any limit it gives the same number as detectCores().
+# num_threads also decides how many worker R processes start (at most
+# num_threads for num_jobs "auto", step 09; exactly num_threads for
+# permutation importance, step 19), and the parallelly package, which the
+# future package uses to start them, warns when there are more of them than
+# availableCores() reports and refuses more than three times as many.
+# as.integer() keeps the bare number: availableCores() names it after the
+# limit that set it (e.g. "cgroups2.cpu.max" for docker run --cpus).
 num_threads_cfg <- tabflux_config$execution$num_threads[[1]]
 if (is.character(num_threads_cfg) && identical(num_threads_cfg, "auto")) {
-  num_threads <- parallel::detectCores()
+  num_threads <- as.integer(parallelly::availableCores())
 } else {
   num_threads <- as.integer(num_threads_cfg)
 }

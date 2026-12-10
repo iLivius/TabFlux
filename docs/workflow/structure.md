@@ -122,7 +122,7 @@ which steps must run before it when you
 [run it by hand](../getting-started/interactive.md). Below the header is the code of
 the matching chunk of the former notebook (`analysis/tabflux.qmd`, before it became the
 report template), unchanged apart from a few reworded messages and comments and the
-lines changed by later fixes (steps 02, 13 to 15 and 17 to 19); the header says
+lines changed by later fixes (steps 02, 03, 13 to 15 and 17 to 19); the header says
 which. Each report section shows what its step printed and drew.
 
 | step file | report section | what it does |
