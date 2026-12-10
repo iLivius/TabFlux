@@ -398,6 +398,22 @@ combined_metrics <- vector("list", length(tax_levels))
 run_manifest <- vector("list", length(tax_levels))
 names(combined_metrics) <- vapply(tax_levels, make_tax_level_slug, character(1))
 
+# The first part of the name of each level's temporary config (the loop
+# below): the wrapper config's file name without its extension, e.g.
+# "config_metaflux_demo". Every character other than a plain letter, a digit,
+# ".", "_" or "-" becomes "_" (a letter such as "é" becomes "__", one "_" per
+# byte), and the result is cut to 50 characters, so that any config file name
+# gives a short, valid file name on every system (a file name may hold at most
+# 255 characters, and Windows forbids some characters). useBytes = TRUE makes
+# gsub() look at the bytes of the name, so a name written in another character
+# encoding cannot stop the wrapper (a plain gsub() stops on such a name with
+# the error "input string 1 is invalid"). The characters are replaced before
+# the extension is cut off, because file_path_sans_ext() stops on such a name
+# too.
+config_file_stem <- gsub("[^A-Za-z0-9._-]", "_", basename(config_path), useBytes = TRUE)
+config_file_stem <- tools::file_path_sans_ext(config_file_stem)
+config_file_stem <- substr(config_file_stem, 1, 50)
+
 # Run TabFlux once per requested level. Each pass: write a one-level config ->
 # run the step files (the computing) -> render the report -> move the HTML ->
 # read that level's metrics into the collectors. Levels run in turn; a failed
@@ -430,11 +446,16 @@ for (i in seq_along(tax_levels)) {
   # through TABFLUX_CONFIG (set just before the two child processes below). The
   # temp file is deleted when this wrapper's R process ends, so config.yaml plus
   # the level list is the only record of what ran.
-  child_config_path <- tempfile(
-    pattern = paste0("tabflux_", tax_level_i_slug, "_"),
-    tmpdir = tempdir(),
-    fileext = ".yaml"
-  )
+  # The file is named after the config it was made from and the level, e.g.
+  # config_metaflux_demo_genus.yaml (config_file_stem, set before this loop):
+  # step 02 prints the file name in the report ("Config source:"), and the
+  # child run sees only this copy. So that the name needs no random part, each
+  # level's copy goes into a new, empty folder of its own, which tempfile()
+  # names inside R's temporary folder.
+  child_config_dir <- tempfile("tabflux_level_config_")
+  dir.create(child_config_dir)
+  child_config_path <- file.path(child_config_dir,
+                                 paste0(config_file_stem, "_", tax_level_i_slug, ".yaml"))
   yaml::write_yaml(child_config, child_config_path)
 
   # Work out where this child will write before it runs: the save folder (named by

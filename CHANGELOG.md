@@ -9,11 +9,12 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from seven messages that spoke of the notebook, its chunks or
   rendering, three comments in step 13, and the lines of steps 02, 03, 13 to 15 and 17
-  to 19 changed by eleven fixes and changes (*Fixed: a failed TabPFN fit stops the
+  to 19 changed by twelve fixes and changes (*Fixed: a failed TabPFN fit stops the
   run*, *Fixed: a method whose final model cannot be loaded or refit stops the run*,
   *Every answer of the majority-class stand-in is recorded* and the eight entries after
-  it, below); each file starts with a header saying what the step takes in, does and
-  produces, and which steps must run before it. For each
+  it, and *The report names files relative to the run folder*, below); each file starts
+  with a header saying what the step takes in, does and produces, and which steps must
+  run before it. For each
   taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
   which runs the 19 steps one after another in one R process, so each step finds what
   the earlier ones made. The step runner saves what each step printed and drew in the
@@ -330,6 +331,31 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   the features selection kept, why a section was skipped, fallback and missing-class
   warnings. They are printed into the report now (`report_note()`,
   `report_warning()`); in a step run by hand they stay ordinary messages and warnings.
+- **The report names files relative to the run folder.** The lines TabFlux prints into
+  the report name no file or folder by its full path, which would show where the
+  project, the run folder or Python sat on the machine of the run. The run folder is
+  named by its name (date, dataset, version, target and level):
+  `Created new directory: <run folder>` or `Using existing directory: <run folder>`.
+  Files and folders inside it are named by their path from there:
+  `Saved metric exports to: metrics/ in the run folder`; `outer_fold_03/` in the
+  warning about fold predictions saved without a record of the majority-class
+  stand-in; `tabpfn_tuned_learner.rds` (or `outer_fold_03/tabpfn_tuned_learner.rds`)
+  when a saved TabPFN model is fitted again. A cFMD run names the folder of its input
+  files by its place in the cache, `<ref>/subsets/<key> in the cFMD cache`.
+  `Config source:` gives the config file's name, and `Using TabPFN env:` the
+  environment's name. In a wrapper run the steps read a one-level copy of the config,
+  which is now named after the config file and the level, `<config name>_<level>.yaml`
+  (before, `tabflux_<level>_<random>.yaml`): characters other than A-Z, a-z, digits,
+  `.`, `_` and `-` (accented letters included) become `_`, one per byte, and the config
+  name is cut to 50 characters. Two outputs that 1.6.0 reports showed change as well. On
+  a resumed run, step 14 names the saved model by its file name
+  (`Method: ranger -> ranger_tuned_learner.rds | file exists, loading from disk`). A
+  run with TabPFN shows the versions of Python, numpy, the tabpfn package and the
+  TabPFN model instead of reticulate's `py_config()` listing, which gave the paths of
+  the Python interpreter, its library and numpy. Error messages keep full paths: they
+  tell the person running TabFlux which file to delete or fix, and the wrapper renders
+  no report after an error. So do the console lines of the step runner and the wrapper
+  (`Run folder: …`, `Wrapper config: …`), which do not reach the report.
 - **Reads kept at the rank, per sample and per class.** The import step prints the
   spread and the median share per class; the depth line is labelled as reads at the
   modelled level, which after aggregation can be far below the sequencing depth.

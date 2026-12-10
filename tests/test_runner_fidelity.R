@@ -67,7 +67,8 @@
 #      has one, and the report must not depend on it). Then Quarto renders the
 #      report from the saved output.
 #   4. Compares the two results: the toy's output reached the report (so two
-#      empty or broken reports cannot pass by being equal), both hold the 8
+#      empty or broken reports cannot pass by being equal), neither holds the
+#      path of the toy project or of an R temporary folder, both hold the 8
 #      toy figures, every figure is the same PNG file byte for byte, and the
 #      two HTML files are identical byte for byte.
 #
@@ -142,7 +143,9 @@ setwd(toy_root)
   # expression. Then TabPFN's set-up, cut down from the real step 02 and, as
   # there, inside one if-block: a message, use_python() (which ties reticulate
   # to the TabPFN Python), py_config() (which starts Python), the import
-  # check, then print(py_cfg) and two lines printed from Python.
+  # check, then four lines printed from Python: the versions of Python,
+  # numpy, tabpfn and the TabPFN model, without paths, as the real step 02
+  # prints them.
   "02_methods_and_libraries" = r"---(
 source(file.path("..", "R", "tabflux_config_helpers.R"))
 suppressPackageStartupMessages(library(ggplot2))
@@ -167,23 +170,28 @@ if (needs_tabpfn) {
   if (inherits(import_error, "error")) {
     stop("import check failed: ", conditionMessage(import_error))
   }
-  print(py_cfg)
   reticulate::py_run_string("
+import platform
+import numpy
 import tabpfn
 from tabpfn.settings import settings
+print('Python:', platform.python_version())
+print('numpy:', numpy.__version__)
 print('tabpfn package:', tabpfn.__version__)
 print('model version:', settings.tabpfn.model_version)
 ")
 }
 )---",
 
-  # Makes the run folder as the real step 03 does (save_dir), then a note and
-  # a warning line through the config helpers, and a named vector printed by
-  # leaving it alone on a line (R's "autoprint"). Also sets the random seed
-  # that the jittered points of step 10 and the numbers of step 12 use.
+  # Makes the run folder as the real step 03 does (save_dir) and names it by
+  # its name only, as the real step 03 does; then a note and a warning line
+  # through the config helpers, and a named vector printed by leaving it
+  # alone on a line (R's "autoprint"). Also sets the random seed that the
+  # jittered points of step 10 and the numbers of step 12 use.
   "03_set_parameters" = r"---(
 save_dir <- normalizePath(file.path("..", "out", "run_toy"), mustWork = FALSE)
 dir.create(save_dir, recursive = TRUE, showWarnings = FALSE)
+report_note("Created new directory: ", basename(save_dir))
 set.seed(42)
 report_note("A note from report_note(): ", 3, " things happened.")
 report_warning("A warning from report_warning().")
@@ -594,6 +602,7 @@ report_text <- rawToChar(report_bytes)
 toy_markers <- c(
   "second cat, its own expression",   # printed text (step 02)
   "tabpfn package:",                  # Python print in TabPFN's set-up (step 02)
+  "Created new directory: run_toy",   # the run folder, by its name (step 03)
   "things happened",                  # a note from report_note() (step 03)
   "<title>Predicting",                # the YAML block (step 04) read as the page title
   "after the warning",                # text after a hidden warning (step 07)
@@ -607,6 +616,22 @@ if (!all(marker_found)) {
   cat("Not in the report:", paste0("\n  ", toy_markers[!marker_found]), "\n")
 }
 ok("the toy's printed text, note, title and Python prints are in the report", all(marker_found))
+
+# No full path in either report: neither the toy project's folder nor any R
+# temporary folder (named Rtmp... on Linux and macOS; the toy project sits in
+# the one of this R process, and the runner and the two renders make their
+# own). A report is meant to be shared, and a path of the machine it ran on
+# means nothing to its reader. The toy steps name the run folder by its name
+# and print the Python versions without paths, as the real steps 02 and 03
+# do, so a path found here was added by the runner, the report template or
+# Quarto.
+temporary_folders <- file.path(dirname(tempdir()), "Rtmp")
+path_in_notebook_html <- grepl(toy_project, notebook_text, fixed = TRUE) ||
+  grepl(temporary_folders, notebook_text, fixed = TRUE)
+path_in_report_html <- grepl(toy_project, report_text, fixed = TRUE) ||
+  grepl(temporary_folders, report_text, fixed = TRUE)
+ok("neither report holds the toy project's folder or an R temporary folder",
+   !path_in_notebook_html && !path_in_report_html)
 
 # The figures. The notebook render embeds each figure in its HTML as a data
 # URI: the PNG file written into the HTML as text, "data:image/png;base64,...".

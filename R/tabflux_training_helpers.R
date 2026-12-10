@@ -1085,15 +1085,17 @@ set_learner_seed <- function(step_seed, method, purpose = c("tune", "refit")) {
 # Output: TRUE if train_methods() may reuse the file; FALSE, with a printed
 #         reason, for a TabPFN model that is old or cannot be read:
 #         train_methods() then refits TabPFN from its saved tuning archive and
-#         overwrites the file. Any other learner: TRUE, without reading the file
-#         (its stand-in, if any, sits behind the whole pipeline and is set
-#         again before every refit).
+#         overwrites the file. The reason names the file relative to the run
+#         folder (run_folder_file_label(), below). Any other learner: TRUE,
+#         without reading the file (its stand-in, if any, sits behind the
+#         whole pipeline and is set again before every refit).
 saved_learner_is_current <- function(learner_file, method) {
   if (method != "tabpfn") return(TRUE)
 
+  file_label <- run_folder_file_label(learner_file)
   saved <- tryCatch(readRDS(learner_file), error = function(e) NULL)
   if (is.null(saved)) {
-    cat(" The saved TabPFN model cannot be read; TabPFN is fitted again:", learner_file, "\n")
+    cat(" The saved TabPFN model cannot be read; TabPFN is fitted again:", file_label, "\n")
     return(FALSE)
   }
 
@@ -1102,10 +1104,26 @@ saved_learner_is_current <- function(learner_file, method) {
   fallback <- tryCatch(saved$base_learner()$fallback, error = function(e) NULL)
   if (!inherits(fallback, "LearnerClassifNoStandIn")) {
     cat(" The saved TabPFN model is from TabFlux 1.6.0 or earlier, with a stand-in inside the pipeline that could answer for it unrecorded; TabPFN is fitted again:",
-        learner_file, "\n")
+        file_label, "\n")
     return(FALSE)
   }
   TRUE
+}
+
+# How a printed line names a file of the run folder: by its path from the run
+# folder, so the report shows no full path of the machine it ran on. A file in
+# an outer fold's folder (nested runs) keeps that folder in front,
+# "outer_fold_03/tabpfn_tuned_learner.rds"; a file in the run folder itself is
+# named by its file name, "tabpfn_tuned_learner.rds". The same folder test as
+# stand_in_label() below.
+# Input:  file - the file's full path. Output: a string. Used by
+#         saved_learner_is_current().
+run_folder_file_label <- function(file) {
+  folder <- basename(dirname(file))
+  if (grepl("^outer_fold_[0-9]+$", folder)) {
+    return(file.path(folder, basename(file)))
+  }
+  basename(file)
 }
 
 # ── The majority-class stand-in (preprocessing.learner_fallback) ─────────────

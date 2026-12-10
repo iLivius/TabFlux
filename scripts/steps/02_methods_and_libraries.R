@@ -7,9 +7,14 @@
 # of rendering; an addition for dataset.pta: new last lines have mlr3's
 # parallel workers (the extra R processes that run tuning fits at the same
 # time) load mlr3fairness, and the comment where mlr3fairness joins the
-# packages says so; and parallelly, added to the attached packages (base_pkgs)
+# packages says so; parallelly, added to the attached packages (base_pkgs)
 # with a line in the comment above them, for step 03's count of the cores this
-# R process may use.
+# R process may use; and the three places that printed paths of the machine
+# into the report, with the comments above them: "Config source:" now gives
+# the config file's name only, "Using TabPFN env:" the environment's name
+# only, and the Python set-up shows the versions of Python, numpy, the tabpfn
+# package and the TabPFN model, instead of reticulate's py_config() listing
+# with the paths of the interpreter and its libraries.
 #
 # What it is for
 #   Gets the R session ready for modelling: reads the config, keeps the classifiers
@@ -22,7 +27,10 @@
 #   - WORKDIR (made by step 01 Project Setup): the project folder
 #   - TABFLUX_CONFIG, an environment variable: the config file to read (relative
 #     paths count from the project folder; unset = config.yaml there).
-#     scripts/run_multi_tax_levels.R points it at a one-level copy per level.
+#     scripts/run_multi_tax_levels.R points it at a one-level copy per level,
+#     named after the config it was made from and the level
+#     (<config name>_<level>.yaml, in a folder of its own inside R's temporary
+#     folder).
 #   - TabPFN runs only: the config's runtime.tabpfn block (fallbacks: TABPFN_PYTHON,
 #     TABPFN_ENV_NAME, TABPFN_CONDA_ROOT, TABPFN_MODEL_VERSION) and a Hugging Face
 #     token (HF_TOKEN, else runtime.tabpfn.hf_token), required for v2.x weights only
@@ -47,7 +55,8 @@
 #      var: compositions).
 #   5. TabPFN only: finds the Hugging Face token (stops without one for v2.x weights),
 #      binds reticulate to that Python, checks the binding and that ssl, tabpfn,
-#      torch and sklearn import; prints the Python set-up and TabPFN's versions.
+#      torch and sklearn import; prints the versions of Python, numpy, the
+#      tabpfn package and the TabPFN model (no paths).
 #   6. Sources the nine other helper files in R/ (training, scoring, data,
 #      selection, evaluation, prediction, cFMD, figures, summary).
 #   7. With dataset.pta set, puts mlr3fairness on mlr3's list of packages for
@@ -71,8 +80,10 @@
 #     the rest of the run (e.g. a GITHUB_TOKEN there reaches step 03's cFMD download).
 #   - files: none (step 03 creates the run folder); may install missing packages
 #   - in the report: notes on outdated config keys (if any); "Config source:
-#     <file>"; "Methods selected:" and the list; for TabPFN also "Using TabPFN env:
-#     <name>", the Python set-up, and the tabpfn package and model versions
+#     <file name>" (in wrapper runs the name of the one-level copy, see Takes
+#     in); "Methods selected:" and the list; for TabPFN also "Using TabPFN env:
+#     <name>" and the versions of Python, numpy, the tabpfn package and the
+#     TabPFN model; no full path of a file or folder
 #
 # Random numbers
 #   None in this code. In TabPFN runs, reticulate's use_python() draws from R's
@@ -108,7 +119,13 @@ config_path <- Sys.getenv("TABFLUX_CONFIG", unset = "config.yaml")
 is_absolute_path <- function(path) grepl("^(/|[A-Za-z]:)", path)
 if (!is_absolute_path(config_path)) config_path <- file.path(WORKDIR, config_path)
 tabflux_config <- load_tabflux_config(config_path)
-report_note("Config source: ", normalizePath(config_path, winslash = "/", mustWork = FALSE))
+# Name the config in the report by its file name only. The full path would
+# show where the project sits on this machine, which a reader of the report
+# does not need, and in a wrapper run it is a temporary file deleted after
+# the run. There the file is the one-level copy the wrapper writes for each
+# taxonomic level, named after the config it was made from and the level,
+# e.g. config_metaflux_demo_genus.yaml (scripts/run_multi_tax_levels.R).
+report_note("Config source: ", basename(config_path))
 
 # ── Method selection ───────────────────────────────────────────────────────────
 # Every classifier this notebook can tune. Names are mlr3's own learner ids
@@ -267,7 +284,11 @@ if (needs_tabpfn) {
     ld_parts <- c(tabpfn_lib_dir, Sys.getenv("LD_LIBRARY_PATH", unset = ""))
     Sys.setenv(LD_LIBRARY_PATH = paste(ld_parts[nzchar(ld_parts)], collapse = .Platform$path.sep))
   }
-  report_note("Using TabPFN env: ", tabpfn_runtime$env_name)
+  # The environment's name only: env_name may be the environment's full path
+  # (runtime.tabpfn.env_name), which says where Conda sits on this machine.
+  # basename() keeps the last part, the environment's name, and leaves a
+  # bare name such as "tabflux-tabpfn35-gpu" as it is.
+  report_note("Using TabPFN env: ", basename(tabpfn_runtime$env_name))
 }
 
 # ── Package loading ────────────────────────────────────────────────────────────
@@ -461,14 +482,21 @@ if (needs_tabpfn) {
     ))
   }
 
-  # Record the Python side in the report: which interpreter and numpy
-  # reticulate bound to (py_cfg, read above), then the TabPFN package version
-  # and the model version it will load. print() is needed because inside an
-  # if-block R shows nothing it is not told to print.
-  print(py_cfg)
+  # Record the Python side in the report: the versions of Python, numpy and
+  # the tabpfn package, and the TabPFN model version it will load. Versions
+  # only: up to TabFlux 1.6.0 this printed reticulate's py_config() listing
+  # (py_cfg, read above), whose paths of the interpreter, libpython and numpy
+  # say where Python sits on this machine, not what the analysis ran with.
+  # Python prints the four lines itself; reticulate passes Python's printed
+  # output on to R's, so they reach the report like any printed line. The
+  # checks above (the binding, the imports) are unchanged.
   reticulate::py_run_string("
+import platform
+import numpy
 import tabpfn
 from tabpfn.settings import settings
+print('Python:', platform.python_version())
+print('numpy:', numpy.__version__)
 print('tabpfn package:', tabpfn.__version__)
 print('model version:', settings.tabpfn.model_version)
 ")

@@ -5,7 +5,8 @@
 # mean row is the plain average over sites, that a site missing at one rank
 # gives NA rather than a shifted value, that the figure's subtitle follows the
 # nested flag, and that the wrapper creates a missing output.dir, runs the step
-# files before the report, and says which of the two failed.
+# files before the report, says which of the two failed, and names each
+# level's temporary config after its own config file and the level.
 source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_summary_helpers.R"))
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
@@ -109,6 +110,11 @@ cat("PASS: a missing plot is a no-op, not an error\n")
 #   wrapper expects.
 # Case 2: dummy step 05 stops with an error -> "Child run failed", no report,
 #   and the step's output.txt in the run folder holds the error.
+# Case 3: the config file has a name with spaces and other characters, longer
+#   than 50 characters. Each level's temporary copy of the config is named
+#   after the config file and the level, and dummy step 02 prints that name
+#   as the real step 02 does ("Config source: <file name>"); it must be a
+#   short, valid file name. Case 1 checks the plain name (config.yaml).
 # Needs the Quarto CLI and the yaml, evaluate and knitr packages (the step
 # runner needs the last two), all in the container; skipped without them,
 # except in CI, where a missing one is an error (see the end of this block).
@@ -125,9 +131,11 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   # Build the throw-away project with the given output.dir value, run the
   # wrapper from its root with the given report template, and return the root
   # plus the wrapper's exit status and console output. fail_step names the
-  # dummy step that stops with an error ("" = none).
+  # dummy step that stops with an error ("" = none). config_name is the file
+  # name of the config given to the wrapper (case 3).
   run_wrapper_with_output_dir <- function(output_dir_value, fail_step = "",
-                                          report_template = "broken.qmd") {
+                                          report_template = "broken.qmd",
+                                          config_name = "config.yaml") {
     root <- tempfile("wrapper_root_")
     for (d in c("R", "input", "analysis", file.path("scripts", "steps"))) {
       dir.create(file.path(root, d), recursive = TRUE)
@@ -137,12 +145,18 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
               file.path(root, "R"))
     file.copy(c(wrapper_script, file.path("scripts", "tabflux_run_level.R")),
               file.path(root, "scripts"))
-    # The dummy steps. Each prints its name. Dummy step 03 creates the run
-    # folder the wrapper names in TABFLUX_RUN_DIR and calls it save_dir, as
-    # the real step 03 does; the step runner saves every step's output there.
-    # The step named by fail_step then stops with an error.
+    # The dummy steps. Each prints its name. Dummy step 02 also prints the
+    # file name of the config it was given (TABFLUX_CONFIG), as the real step
+    # 02 does. Dummy step 03 creates the run folder the wrapper names in
+    # TABFLUX_RUN_DIR and calls it save_dir, as the real step 03 does; the
+    # step runner saves every step's output there. The step named by
+    # fail_step then stops with an error.
     for (step in tabflux_steps) {
       code <- sprintf('cat("this is %s\\n")', step)
+      if (step == "02_methods_and_libraries") {
+        code <- c(code,
+                  'cat("Config source: ", basename(Sys.getenv("TABFLUX_CONFIG")), "\\n", sep = "")')
+      }
       if (step == "03_set_parameters") {
         code <- c(code,
                   'save_dir <- Sys.getenv("TABFLUX_RUN_DIR")',
@@ -157,17 +171,22 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
     writeLines(c("---", "title: toy report", "---", "", "Nothing to show."),
                file.path(root, "analysis", "report.qmd"))
     # ranger only, so the wrapper skips its TabPFN environment lookup.
-    yaml::write_yaml(
-      list(methods = list(pick = list("ranger")),
-           dataset = list(id = "wraptest", version = "v1", tax_level = ""),
-           output = list(dir = output_dir_value, run_date = "2026-01-01")),
-      file.path(root, "config.yaml")
-    )
+    config_values <- list(methods = list(pick = list("ranger")),
+                          dataset = list(id = "wraptest", version = "v1", tax_level = ""),
+                          output = list(dir = output_dir_value, run_date = "2026-01-01"))
+    yaml::write_yaml(config_values, file.path(root, "config.yaml"))
+    # The wrapper finds the project folder by its config.yaml, so a config
+    # under another name is written next to it, with the same content.
+    if (config_name != "config.yaml") {
+      yaml::write_yaml(config_values, file.path(root, config_name))
+    }
     old_wd <- setwd(root)
     on.exit(setwd(old_wd))
+    # system2() hands its arguments to the shell, so the config name is
+    # quoted (shQuote()): a name with spaces or "&" stays one argument.
     console <- suppressWarnings(system2(
       file.path(R.home("bin"), "Rscript"),
-      c(file.path("scripts", "run_multi_tax_levels.R"), "config.yaml", file.path("analysis", report_template)),
+      c(file.path("scripts", "run_multi_tax_levels.R"), shQuote(config_name), file.path("analysis", report_template)),
       stdout = TRUE, stderr = TRUE
     ))
     list(root = root, status = attr(console, "status"), console = console)
@@ -190,6 +209,15 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   rel_parts <- file.path(rel_dir, run_folder_name, "report_parts")
   ok("the step runner saved every step's output in the run folder the wrapper expects",
      all(file.exists(file.path(rel_parts, tabflux_steps, "output.rds"))))
+  # What dummy step 02 printed: the name of the temporary config the wrapper
+  # wrote for the level, made of the config's name (config) and the level
+  # (asv), with no random part (the copy sits in a temporary folder of its
+  # own).
+  rel_step02 <- readLines(file.path(rel_parts, "02_methods_and_libraries", "output.txt"))
+  rel_config_line <- grep("^Config source: ", rel_step02, value = TRUE)
+  ok("the level's temporary config is named after the wrapper's config and the level (config_asv.yaml)",
+     length(rel_config_line) == 1 &&
+       identical(rel_config_line, "Config source: config_asv.yaml"))
 
   # Case 1, absolute output.dir, outside the project.
   abs_dir <- file.path(tempfile("abs_out_"), "deeper")
@@ -214,6 +242,25 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   ok("the failed step's output.txt, where the step runner's message points, holds its error",
      file.exists(failed_log) &&
        any(grepl("dummy failure in 05_import_data", readLines(failed_log), fixed = TRUE)))
+
+  # Case 3: a config named "my config (v2) & co xxx...x.yaml", 125 characters.
+  # Each space, "(", ")" and "&" becomes "_", and only the first 50 characters
+  # are kept: "my_config__v2____co_" (20 characters) and 30 x's. Without the
+  # cut, a long enough config name would give a temporary name over the
+  # 255-character limit of a file name, and the wrapper would stop.
+  odd_config_name <- paste0("my config (v2) & co ", strrep("x", 100), ".yaml")
+  odd <- run_wrapper_with_output_dir("results", config_name = odd_config_name)
+  odd_step02_log <- file.path(odd$root, "results", run_folder_name, "report_parts",
+                              "02_methods_and_libraries", "output.txt")
+  odd_config_line <- character(0)
+  if (file.exists(odd_step02_log)) {
+    odd_config_line <- grep("^Config source: ", readLines(odd_step02_log), value = TRUE)
+  }
+  if (length(odd_config_line) != 1) cat(odd$console, sep = "\n")
+  expected_odd_name <- paste0("^Config source: my_config__v2____co_", strrep("x", 30),
+                              "_asv[.]yaml$")
+  ok("a config name with spaces, brackets, '&' and over 50 characters gives a short, valid temporary name",
+     length(odd_config_line) == 1 && grepl(expected_odd_name, odd_config_line))
 } else {
   # In CI a skip would switch this test off without anyone noticing: CI only
   # looks at whether each test passed, and the image has everything the test

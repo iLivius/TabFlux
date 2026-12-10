@@ -6,7 +6,9 @@
 # written here, one per profile-file variant seen in cFMD releases up to
 # v1.3.2: the plain "sample" header, the "clade_name" header of v1.3.2, the
 # leftover metadata rows of HeilCS_2018 / pre-1.3.1 files, and the spurious
-# extra header line of v1.3.0.
+# extra header line of v1.3.0. Section 4 runs cfmd_prepare_inputs() on a small
+# cached release with the GitHub listing switched off, and checks the note it
+# prints into the report.
 suppressMessages({ library(data.table); library(jsonlite) })
 source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_cfmd_helpers.R"))
@@ -69,4 +71,42 @@ if (identical(Sys.getenv("TABFLUX_CFMD_NETWORK_TESTS"), "1")) {
                              min_samples_per_dataset = 1L, cache_dir = file.path(tmp, "cache"))
   ok("two small datasets produce the three files", all(file.exists(c(out$counts_path, out$taxa_path, out$meta_path))) && out$n_datasets == 2)
 }
+
+# ── 4. from a cached release, without network: the note on the files ────────
+# When GitHub cannot be reached, cfmd_prepare_inputs() takes the release's
+# file list from the cache's manifest.rds, and a cached file whose hash is on
+# that list is not downloaded again. Here the cache holds one small dataset
+# (dsA: two samples, two taxa, the plain profile of section 1) and its
+# cFMD_metadata.tsv, and the GitHub listing is replaced by a function that
+# always fails, so nothing goes to the network. The note on the written input
+# files reaches the report, so it must name their folder relative to the cache
+# ("<ref>/subsets/<key>"), never by its full path. report_note() prints into
+# the report only while the option knitr.in.progress is TRUE (as during a
+# run), so the option is set for this call and the printed text is caught.
+offline_cache <- file.path(tmp, "offline_cache")
+offline_ref_dir <- file.path(offline_cache, "v_test")
+dir.create(offline_ref_dir, recursive = TRUE, showWarnings = FALSE)
+invisible(file.copy(p_plain, file.path(offline_ref_dir, "dsA_taxonomic_profiles.tsv"), overwrite = TRUE))
+writeLines(c("dataset_name\tsample_id\tcategory", "dsA\tS1\tdairy", "dsA\tS2\tmeat"),
+           file.path(offline_ref_dir, "cFMD_metadata.tsv"))
+saveRDS(c("cFMD_data/dsA/dsA_taxonomic_profiles.tsv" = "hash_of_profile",
+          "cFMD_metadata.tsv" = "hash_of_metadata"),
+        file.path(offline_ref_dir, "manifest.rds"))
+github_listing <- cfmd_list_release_files
+cfmd_list_release_files <- function(repo, ref, token = "") stop("no network in this test")
+previous_options <- options(knitr.in.progress = TRUE)
+# suppressMessages(): the message that the run goes on from the cache goes to
+# the console during a run, not to the report.
+printed_notes <- capture.output(suppressMessages(
+  offline <- cfmd_prepare_inputs(ref = "v_test", min_samples_per_dataset = 1L, cache_dir = offline_cache)
+))
+options(previous_options)
+cfmd_list_release_files <- github_listing
+ok("from a cached release without network, the three input files are written",
+   all(file.exists(c(offline$counts_path, offline$taxa_path, offline$meta_path))) &&
+     offline$n_samples == 2 && offline$n_features == 2)
+ok("the note names the files' folder relative to the cache, not by its full path",
+   any(grepl("^cFMD v_test: 2 samples x 2 taxa from 1 datasets written to v_test/subsets/[0-9a-f]{12} in the cFMD cache",
+             printed_notes)) &&
+     !any(grepl(offline_cache, printed_notes, fixed = TRUE)))
 cat("\nAll cFMD-helper tests passed.\n")

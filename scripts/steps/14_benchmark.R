@@ -2,11 +2,14 @@
 # Step 14 of 19: Benchmark
 # =============================================================================
 # Report section "Benchmark". This code was the chunk "benchmarking" of the former
-# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from three
+# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from four
 # changes:
 #   - the loading of the final models (point 2 below): a model that cannot be
 #     read, set to one thread or refit now stops the run, and so does a method
 #     without a model. Before, the method was left out with a printed line.
+#   - the line printed when a final model is read from its file (a resumed
+#     run), with a comment above it: it names the file (e.g.
+#     "ranger_tuned_learner.rds"), no longer its full path.
 #   - the records of the majority-class stand-in (preprocessing.learner_fallback,
 #     see "The majority-class stand-in" in R/tabflux_training_helpers.R): each
 #     final model gets the stand-in of this run before its refit, a failed
@@ -302,8 +305,11 @@ for (method in names(methods)) {
     cat("\nMethod:", method, "| found in memory (", obj_name, ")\n")
     learner <- get(obj_name, envir = .GlobalEnv)
   } else if (file.exists(learner_path)) {
-    # Priority 2: .rds file from a previous session
-    cat("\nMethod:", method, "->", learner_path, "| file exists, loading from disk\n")
+    # Priority 2: .rds file from a previous session. The printed line names
+    # the file only (learner_name, in the run folder): the full path would
+    # show where the run folder sits on this machine. The two errors below
+    # keep the full path, for the person who has to delete or check the file.
+    cat("\nMethod:", method, "->", learner_name, "| file exists, loading from disk\n")
     # A file that cannot be read (for example one damaged by a power cut
     # while step 13 saved it) stops the run, and so does a method without a
     # model (below). Before, the method was left out of

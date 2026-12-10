@@ -294,14 +294,26 @@ writeLines("a file cut short", broken_file)
 fallback_file <- file.path(saved_dir, "fallback_tuned_learner.rds")
 fallback_inner <- prepare_method_learner("tabpfn", lrn("classif.debug", predict_type = "prob"), eval_metrics = NULL)
 saveRDS(set_stand_in(as_learner(po("scale") %>>% fallback_inner), TRUE), fallback_file)
-invisible(capture.output({   # the function prints why it refuses a file
+refusal_lines <- capture.output({   # the function prints why it refuses a file
   current_ok <- saved_learner_is_current(current_file, "tabpfn")
   old_ok <- saved_learner_is_current(old_file, "tabpfn")
   broken_ok <- saved_learner_is_current(broken_file, "tabpfn")
   fallback_ok <- saved_learner_is_current(fallback_file, "tabpfn")
-}))
+})
 stopifnot(isTRUE(current_ok), isFALSE(old_ok), isFALSE(broken_ok), isTRUE(fallback_ok))
 cat("PASS: a saved TabPFN model is reused only if it can be read and no stand-in inside the pipeline can answer for it\n")
+# The printed reasons reach the report, so they name the file from the run
+# folder (here saved_dir stands for it): the file name, never the full path.
+stopifnot(any(endsWith(trimws(refusal_lines), "cannot be read; TabPFN is fitted again: broken_tuned_learner.rds")),
+          any(endsWith(trimws(refusal_lines), "TabPFN is fitted again: old_tuned_learner.rds")),
+          !any(grepl(saved_dir, refusal_lines, fixed = TRUE)))
+cat("PASS: the printed reason names the saved file by its name, not by its full path\n")
+# A file in an outer fold's folder (nested runs) keeps that folder in front.
+stopifnot(identical(run_folder_file_label(file.path(saved_dir, "outer_fold_03", "tabpfn_tuned_learner.rds")),
+                    "outer_fold_03/tabpfn_tuned_learner.rds"),
+          identical(run_folder_file_label(file.path(saved_dir, "tabpfn_tuned_learner.rds")),
+                    "tabpfn_tuned_learner.rds"))
+cat("PASS: a file in an outer fold's folder is named outer_fold_NN/<file>, one in the run folder by its name\n")
 stopifnot(isTRUE(saved_learner_is_current(broken_file, "ranger")))
 cat("PASS: the saved models of the other learners are not checked here\n")
 

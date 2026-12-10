@@ -5,10 +5,13 @@
 # former notebook analysis/tabflux.qmd; it is copied below unchanged, apart from
 # two messages, reworded so they no longer speak of the notebook or of rendering;
 # the comments on learner_fallback, which now describe the majority-class
-# stand-in of every learner and its records; and the line that turns
+# stand-in of every learner and its records; the line that turns
 # execution.num_threads "auto" into a number, with the comment above it: "auto"
 # now counts the cores this R process may use (parallelly::availableCores()),
-# no longer every core of the machine (parallel::detectCores()).
+# no longer every core of the machine (parallel::detectCores()); and the two
+# notes on the run folder ("Created new directory:", "Using existing
+# directory:"), with a comment above them: they name the folder by its name,
+# no longer by its full path.
 #
 # What it is for
 #   Turns the config into plain R variables for the later steps: which samples and
@@ -100,9 +103,10 @@
 #     every step's report output in save_dir/report_parts/;
 #     scripts/run_multi_tax_levels.R rebuilds the folder name to find metrics/.
 #   - cFMD input only: the downloads and three input files in the cache folder
-#   - in the report: "Created new directory: <run folder>" on a fresh run, or
-#     "Using existing directory: <run folder>"; with cFMD input also the cFMD notes
-#     and "Input source: cFMD <release>, <n> samples x <n> taxa ..."
+#   - in the report: "Created new directory: <run folder name>" on a fresh run,
+#     or "Using existing directory: <run folder name>" (the name only, not the
+#     full path); with cFMD input also the cFMD notes and "Input source: cFMD
+#     <release>, <n> samples x <n> taxa ..."
 #
 # Random numbers
 #   set.seed(seed) right after execution.seed is read; nothing else here draws
@@ -703,12 +707,17 @@ save_dir <- file.path(output_dir, build_tax_level_save_dir(
 ))
 metrics_dir <- file.path(save_dir, "metrics")
 
+# The two notes name the run folder by its name only (basename(): the last
+# part of the path). The name holds the date, dataset, version, target and
+# level, which is what tells runs apart; the full path would only show where
+# output.dir sits on this machine. The error keeps the full path: it is for
+# the person who has to fix the folder.
 if (!dir.exists(save_dir)) {
   dir.create(save_dir, recursive = TRUE)
   if (!dir.exists(save_dir)) stop("Could not create the run folder '", save_dir, "'.")
-  report_note("Created new directory: ", save_dir)
+  report_note("Created new directory: ", basename(save_dir))
 } else {
-  report_note("Using existing directory: ", save_dir)
+  report_note("Using existing directory: ", basename(save_dir))
 }
 # Create the metrics folder up front: several chunks before "Save Metrics"
 # already export CSVs into it (selected features, predictions, LODO metrics),

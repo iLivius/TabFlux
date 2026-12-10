@@ -284,8 +284,11 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       stand_in_flags <- saved_fold_stand_in(fold_dir, names(methods))
       not_recorded <- names(stand_in_flags)[stand_in_flags == "not recorded"]
       if (length(not_recorded) > 0) {
+        # The warning reaches the report, so it names the fold's folder from
+        # the run folder ("outer_fold_03/"), not by its full path.
+        fold_folder_name <- paste0(basename(fold_dir), "/")
         report_warning(sprintf("Outer fold %d: the saved predictions of %s in %s have no record of the majority-class stand-in (stand_in.csv), so whether it answered for them is not known: column stand_in of metrics/fold_metrics.csv says \"not recorded\". Delete the fold's predictions_*.rds files to predict the fold again.",
-                               i, paste(not_recorded, collapse = ", "), fold_dir), call. = FALSE)
+                               i, paste(not_recorded, collapse = ", "), fold_folder_name), call. = FALSE)
       }
       report_saved_fold_stand_in(fold_dir, names(methods))
       # The check for inner folds whose training part lacks a class

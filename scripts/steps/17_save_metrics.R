@@ -5,7 +5,10 @@
 # former notebook analysis/tabflux.qmd; it is copied below unchanged, apart from
 # the column stand_in_folds of benchmark_metrics.csv and of the .rds bundle
 # (point 4 below): in how many outer folds the majority-class stand-in
-# answered for each method (preprocessing.learner_fallback).
+# answered for each method (preprocessing.learner_fallback); and the note
+# naming the metrics folder, with a comment above it: it names the folder
+# relative to the run folder ("metrics/ in the run folder"), no longer by its
+# full path.
 #
 # What it is for
 #   Writes this taxonomic level's performance numbers to the metrics/ folder of
@@ -59,7 +62,8 @@
 #   - train_metrics_wide, test_metrics_wide, metric_cols, performance_metrics_wide,
 #     performance_metrics_long, stand_in_folds, bench_export: no later step uses
 #     them
-#   - in the report: the note naming the metrics folder, and the wide table
+#   - in the report: the note naming the metrics folder ("metrics/ in the run
+#     folder"), and the wide table
 #
 # Random numbers
 #   None.
@@ -179,6 +183,9 @@ saveRDS(
   file.path(metrics_dir, "performance_metrics.rds")
 )
 
-report_note("Saved metric exports to: ", metrics_dir)
+# The folder relative to the run folder ("metrics/"), which step 03 names in
+# the report; the full path would only show where the run folder sits on this
+# machine.
+report_note("Saved metric exports to: ", basename(metrics_dir), "/ in the run folder")
 print(performance_metrics_wide)
 # ---- End of step code ----

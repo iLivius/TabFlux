@@ -414,9 +414,13 @@ ok("a resumed run warns again about each recorded answer, and about nothing else
 invisible(file.remove(file.path(stand_in_dir, "outer_fold_02", "stand_in.csv")))
 unrecorded_run <- run_with_stand_in()
 fold2 <- unrecorded_run$result$stand_in[unrecorded_run$result$stand_in$iteration == 2, ]
-ok("a fold without a record is flagged 'not recorded', with a warning",
+# The warning reaches the report, so it names the fold's folder from the run
+# folder ("outer_fold_02/"), not by its full path.
+ok("a fold without a record is flagged 'not recorded', with a warning that names the fold's folder",
    all(fold2$stand_in == "not recorded") &&
-     any(grepl("^Outer fold 2: the saved predictions of glmnet, kknn in .* have no record", unrecorded_run$warnings)))
+     any(startsWith(unrecorded_run$warnings,
+                    "Outer fold 2: the saved predictions of glmnet, kknn in outer_fold_02/ have no record")) &&
+     !any(grepl(stand_in_dir, unrecorded_run$warnings, fixed = TRUE)))
 # saved_fold_stand_in() reads one flag per learner from the rows "test part":
 # a learner without a row is "not recorded" even when another learner has
 # one, and an answer that does not start with "all" is for the samples

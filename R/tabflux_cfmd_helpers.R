@@ -351,8 +351,15 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   data.table::fwrite(counts, counts_path, compress = "gzip")
   data.table::fwrite(taxa[, c("feature_id", "Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species", "taxonomy")], taxa_path, compress = "gzip")
   data.table::fwrite(meta_out, meta_path)
-  report_note(sprintf("cFMD %s: %d samples x %d taxa from %d datasets written to %s", ref, ncol(abundance), nrow(abundance),
-                  length(unique(meta_out$dataset)), subset_dir))
+  # The note names the folder relative to the cache folder
+  # (input.cfmd.cache_dir), "<ref>/subsets/<key>": the full path would show
+  # where the cache sits on this machine, which a reader of the report does
+  # not need. basename(ref_dir) is the ref as its folder is named (characters
+  # other than letters, digits, ".", "_" and "-" replaced, see above).
+  subset_in_cache <- file.path(basename(ref_dir), "subsets", basename(subset_dir))
+  report_note(sprintf("cFMD %s: %d samples x %d taxa from %d datasets written to %s in the cFMD cache (input.cfmd.cache_dir)",
+                      ref, ncol(abundance), nrow(abundance),
+                      length(unique(meta_out$dataset)), subset_in_cache))
   list(counts_path = counts_path, taxa_path = taxa_path, meta_path = meta_path,
        n_samples = ncol(abundance), n_features = nrow(abundance),
        n_datasets = length(unique(meta_out$dataset)), datasets = sort(unique(meta_out$dataset)))
