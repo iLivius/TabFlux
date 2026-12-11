@@ -45,7 +45,12 @@
 # 32-core machine, the step took about three times as long). Permutation
 # importance now starts no more worker processes than the cores this R process
 # may use, as SHAP already did (importance_worker_count()); before, a
-# num_threads above three times the cores stopped the run here.
+# num_threads above three times the cores stopped the run here. When what each
+# SHAP worker would receive is more than execution.future_globals_max_gb allows,
+# SHAP now explains the samples in this R session instead, with a note
+# (shap_fits_in_workers()); before, future's refusal stopped the run. For
+# permutation importance, which cannot run here, the error now names that
+# setting.
 #
 # What it is for
 #   Finds the taxa the best model relies on to tell the classes apart (on its
@@ -78,7 +83,8 @@
 #     by step 02 Methods and Libraries): learner names for the titles.
 #   - settings from step 03 Set Parameters: importance_method, shap_max_rows,
 #     shap_sample_size_default, tabpfn_shap_max_rows, tabpfn_shap_sample_size,
-#     learner_fallback, num_threads, seed, save_dir, metrics_dir.
+#     learner_fallback, num_threads, future_globals_max_gb, seed, save_dir,
+#     metrics_dir.
 #   - files: <method>_shap_values.rds in the run folder (SHAP), if an earlier run
 #     there saved it; <method>_tuned_learner.rds only when no in-memory copy
 #     exists; stand_in.csv in the run folder and its outer_fold_NN/ folders
@@ -116,7 +122,9 @@
 #      one thread). SHAP, R learners with num_threads above 1: the explained
 #      samples are shared out to num_threads worker processes (at most one
 #      per sample, and no more than the cores this R process may use),
-#      started in 7 only when the values are computed.
+#      started in 7 only when the values are computed, and only when what
+#      each would receive fits under execution.future_globals_max_gb
+#      (shap_fits_in_workers(); else this R session, with a note).
 #      Otherwise SHAP explains the samples one after another in this R
 #      session, without future. mlp and TabPFN always stay in this R
 #      session: mlp's network, held by torch outside R, cannot be copied into
@@ -160,9 +168,10 @@
 #     importance.method says (every answer of the majority-class stand-in in
 #     the run) -> the user
 #   - in the report: the skip note, or the bar charts, the warning that SHAP
-#     replaces perm (mlp, tabpfn), the SHAP read-back or recompute note and
-#     model-call count, and any stand-in warning; at the end, the table of
-#     every stand-in answer in the run, if there was one.
+#     replaces perm (mlp, tabpfn), the SHAP read-back or recompute note, the
+#     note that SHAP's workers would receive too much (then this R session),
+#     the model-call count, and any stand-in warning; at the end, the table
+#     of every stand-in answer in the run, if there was one.
 #
 # Random numbers
 #   - Model read from the .rds only: set_learner_seed(seed + 200, method, "refit")
@@ -508,13 +517,21 @@ if (target %in% colnames(meta_df)) {
     # perm_workers worker processes first and stops them when FeatureImp
     # ends (see the comment above future::plan(sequential)). Starting them
     # draws no random number, so they may start after the seed is set.
+    # FeatureImp sends each worker the model and the training table, as iml
+    # packs them. When future finds that more than
+    # execution.future_globals_max_gb allows, it refuses before any taxon is
+    # shuffled, and with_importance_workers() stops the run with a message
+    # that names that setting ("what" says whose work it was). Permutation
+    # importance cannot fall back to this R session (see above), and what
+    # iml sends can only be measured inside FeatureImp, so there is no check
+    # beforehand as for SHAP.
     set.seed(seed + 400L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
     permutation_run <- with_importance_workers(perm_workers, collect_stand_in_rows(FeatureImp$new(
       temp_pred,
       loss = "ce",
       n.repetitions = 100,
       compare = "difference"
-    )))
+    )), what = paste0(method, ", permutation importance"))
     feat_imp <- permutation_run$value
     report_importance_stand_in(permutation_run$log, 0L, method, save_dir, "permutation importance")
     
@@ -639,7 +656,14 @@ if (target %in% colnames(meta_df)) {
       # repeated requests the sample cost. The function carries what it needs
       # with it, so it gives the same values in this R session and in a
       # worker process.
-      #  * In worker processes (shap_in_workers, set above):
+      #  * In worker processes (shap_in_workers, set above), if they can
+      #    receive explain_sample: future refuses to send a worker more than
+      #    execution.future_globals_max_gb allows. shap_fits_in_workers()
+      #    (R/tabflux_prediction_helpers.R) measures explain_sample as future
+      #    does, before the workers start; if future would refuse it, the
+      #    samples are explained in this R session instead (lapply() below),
+      #    with a note that names the setting to raise. The values are the
+      #    same either way. Before, future's refusal stopped the run here.
       #    with_importance_workers() starts shap_workers worker processes and
       #    stops them once the samples are explained, or the work stops with
       #    an error or is interrupted. future.apply's
@@ -667,9 +691,10 @@ if (target %in% colnames(meta_df)) {
       #    shorter list would have to be checked for every learner and
       #    preprocessing step. Attaching takes a few seconds per worker,
       #    little next to the time SHAP takes.
-      #  * In this R session: lapply(), one sample after another, without
-      #    future (why: see the comment above future::plan(sequential)
-      #    further up).
+      #  * In this R session (one thread, one core or one sample to explain,
+      #    or workers that could not receive explain_sample): lapply(), one
+      #    sample after another, without future (why: see the comment above
+      #    future::plan(sequential) further up).
       # Both run inside collect_stand_in_rows(), which gathers the answers
       # the majority-class stand-in gives, wherever a prediction ran (stand-in
       # check below).
@@ -679,13 +704,17 @@ if (target %in% colnames(meta_df)) {
       model_calls_before <- shap_counter$model_calls
       reused_calls_before <- shap_counter$reused_calls
       if (shap_in_workers) {
+        shap_in_workers <- shap_fits_in_workers(explain_sample, future_globals_max_gb, method,
+                                                length(shap_row_ids), shap_workers)
+      }
+      if (shap_in_workers) {
         shap_run <- with_importance_workers(shap_workers, collect_stand_in_rows(future.apply::future_lapply(
           shap_row_ids,
           explain_sample,
           future.seed = TRUE,
           future.globals = FALSE,
           future.packages = loadedNamespaces()
-        )))
+        )), what = paste0(method, ", SHAP"))
       } else {
         shap_run <- collect_stand_in_rows(lapply(shap_row_ids, explain_sample))
       }

@@ -113,7 +113,10 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   amplicon demo (genus level, ranger only, no feature selection: 906 taxa; 8 explained
   samples, `shap_sample_size: 10`), step 19 took 50 s with `num_threads: 4` instead of
   2.6 min. `mlp` and `tabpfn`, whose fitted model lives outside R, and runs with
-  `num_threads: 1` explain the samples one after another as before.
+  `num_threads: 1` explain the samples one after another as before. So do runs whose
+  workers would receive more than `execution.future_globals_max_gb` allows (the model,
+  the training table and the function that explains a sample, which future counts
+  twice), with a note naming the setting to raise.
 - **Step 19's worker processes compute on one thread each; same values, faster.** Each
   worker process of SHAP and of permutation importance ran data.table (the table package
   of mlr3 and iml) on half the machine's cores, so with many workers far more threads
@@ -130,6 +133,14 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   starts no more workers than those cores, as SHAP already did. The scores do not depend
   on the number of workers (amplicon demo: the same `permutation_importance.csv` with
   32, 12 and 4 workers).
+- **Permutation importance over the size limit names the setting to raise.** When what
+  each worker process of permutation importance would receive (the model and the
+  training table) was more than `execution.future_globals_max_gb` allows, future refused
+  to send it, and the run stopped in its last step with an error naming only future's R
+  option `future.globals.maxSize`. The run still stops there, before any taxon is
+  shuffled (permutation importance cannot run in the run's own R process), but the
+  message now names `execution.future_globals_max_gb`; a rerun into the same run folder
+  with a higher value reuses the saved tuning and models.
 - **TabPFN's fixed setting is fitted once, not once per inner fold.** TabPFN has no
   real hyperparameters, so scoring its single setting on every inner fold chose nothing
   and cost about 20 s per fold (26 min of the amplicon demo). It is now fitted once on

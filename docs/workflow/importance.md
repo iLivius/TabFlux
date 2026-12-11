@@ -111,9 +111,13 @@ of the number of taxa explained: it is small with feature selection
 (`preprocessing.selecting: true`, as in the shipped configs), but on the amplicon demo
 at genus level without feature selection (906 taxa) it was about 1.5 GB per worker with
 `shap_sample_size: 10`, twice that with 20. Where memory is short, lower `num_threads`,
-`shap_sample_size` or the number of taxa. With `num_threads: 1`, and always for `mlp`
-and `tabpfn` (see [below](#permutation-importance) for why), SHAP explains the samples
-one after another in the main R process. These settings bound the cost:
+`shap_sample_size` or the number of taxa. The future package, which sends each worker
+what it needs, also refuses to send more than `execution.future_globals_max_gb` (2 GB by
+default; it counts what SHAP sends twice). When SHAP's workers would need more, SHAP
+explains the samples one after another in the main R process instead: the same values,
+more slowly, and a note names the setting to raise. With `num_threads: 1`, and always
+for `mlp` and `tabpfn` (see [below](#permutation-importance) for why), SHAP explains the
+samples one after another in the main R process. These settings bound the cost:
 
 - `importance.shap_sample_size` (default 100): how many permutation draws back each
   Shapley value — more draws, less noise, proportionally more time.
@@ -140,8 +144,10 @@ the cores the run may use (one with `num_threads: 1`), one thread each as for
 [SHAP](#cost-and-how-to-bound-it). Each taxon draws its shuffles from its own random
 stream, so the scores do not depend on the number of workers. With
 `preprocessing.learner_fallback: true`, the answers the stand-in gives in the workers
-are counted too (see [above](#same-values-on-every-run)). Output:
-`metrics/permutation_importance.csv`.
+are counted too (see [above](#same-values-on-every-run)). When what each worker would
+receive is more than `execution.future_globals_max_gb` allows, the run stops with a
+message naming that setting: permutation importance cannot run in the main R process
+(see below). Output: `metrics/permutation_importance.csv`.
 
 Permutation importance cannot run for `mlp` and `tabpfn`. Their fitted model lives
 outside R (the network in torch, TabPFN in Python), so it cannot be copied into worker

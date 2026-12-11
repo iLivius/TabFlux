@@ -25,7 +25,8 @@
 # build_explain_sample(), which makes the function that explains one sample
 # with SHAP, in the importance chunk's R session or in a worker process,
 # importance_worker_count(), which says how many worker processes the
-# importance starts, with_importance_workers(), which starts the
+# importance starts, shap_fits_in_workers(), which checks that SHAP's workers
+# can receive what they need, with_importance_workers(), which starts the
 # importance's worker processes (one thread each) for one piece of work and
 # stops them however it ends, and
 # shap_model_identity() and saved_shap_matches(), which decide when SHAP
@@ -938,6 +939,52 @@ importance_worker_count <- function(num_threads, tasks = Inf,
   as.integer(min(num_threads, available_cores, tasks))
 }
 
+# Can SHAP's worker processes receive what they need, under the size limit?
+#
+# future sends each worker process what its work needs, and refuses to send
+# more than execution.future_globals_max_gb (step 03 sets it as the R option
+# future.globals.maxSize; 2 GB by default): the run then stopped with an
+# error that names only that R option. Each SHAP worker receives
+# explain_sample, the function made by build_explain_sample(), which carries
+# the model, the training table and iml's Predictor; with a large model or
+# table this can pass the limit.
+# This function measures explain_sample as future does, before any worker
+# starts: parallelly::serializedSize(), the size of the object written out
+# as bytes, with everything it carries. future checks that size twice: when
+# it collects what to send, and again as it starts each worker's share of
+# the work, and there it counts the function twice, plus a few KB of its
+# own (future 1.75 with future.apply 1.20, the versions of the container
+# image: refused with a limit of twice the size plus 512 bytes, sent with
+# twice the size plus 1 MB; tests/test_prediction_helpers.R checks this).
+# So the workers get explain_sample only when the limit is more than twice
+# its size plus 1 MB, which leaves room for those few KB. Otherwise
+# step 19 explains the samples one after another in this R session, where
+# nothing is sent: the values are the same (each sample has its own seed,
+# see build_explain_sample()), only slower. A note says so and names the
+# setting to raise.
+# Input:  explain_function - the function made by build_explain_sample();
+#         limit_gb         - execution.future_globals_max_gb (step 03);
+#         method           - the learner, for the note;
+#         n_samples        - how many samples SHAP explains, for the note;
+#         n_workers        - how many worker processes it would have used
+#                            (importance_worker_count()), for the note.
+# Output: TRUE when it fits (step 19 uses the workers), FALSE after the note.
+shap_fits_in_workers <- function(explain_function, limit_gb, method, n_samples, n_workers) {
+  size_gb <- parallelly::serializedSize(explain_function) / 1024^3
+  needed_gb <- 2 * size_gb + 1 / 1024   # twice the function, plus 1 MB (1/1024 GB) for future's few KB; see above
+  if (needed_gb < limit_gb) {
+    return(TRUE)
+  }
+  # The value to raise the setting to is printed 1% above needed_gb: rounded
+  # to three digits, it is then always above what is needed and never the
+  # same number as the limit printed before it.
+  report_note(sprintf(
+    "%s, SHAP: each worker process would receive %.3g GB (the model, the training table and the function that explains a sample). future counts that twice against execution.future_globals_max_gb, so step 19 uses the worker processes only when that setting is more than twice as much plus 1 MB; it is %.3g GB. The %d samples are explained one after another in the run's own R process instead of in %d worker processes: the same values, but slower. To use the worker processes, raise execution.future_globals_max_gb to %.3g or more.",
+    method, size_gb, limit_gb, n_samples, n_workers, needed_gb * 1.01
+  ))
+  FALSE
+}
+
 # Run one piece of step 19's work in worker processes, then stop them, however
 # the work ends.
 #
@@ -981,19 +1028,49 @@ importance_worker_count <- function(num_threads, tasks = Inf,
 # This R session keeps its threads, and so do TabPFN, which runs in it, and
 # the tuning workers of steps 13 and 14 (started by train_methods()).
 #
+# When future refuses to send the work to the workers because it is larger
+# than execution.future_globals_max_gb, its error names only the R option
+# future.globals.maxSize. It refuses at one of two checks (see
+# shap_fits_in_workers()): when it collects what to send (the message then
+# names future.globals.maxSize) or as it starts a worker's share of the work
+# ("Will not launch future due to the size of the globals ..."); those two
+# pieces of text identify the refusal. That error is replaced by one that
+# names the config setting, says what to change, and ends with the first
+# sentence of future's message (the sizes; the rest repeats the code sent).
+# Permutation importance cannot run in this R session (see the comment above
+# future::plan() in step 19), so for it the run stops there, before any
+# taxon is shuffled; SHAP checks the size first (shap_fits_in_workers()) and
+# falls back to this R session. Every other error passes through unchanged.
+#
 # Input:  workers - how many worker processes: a number, or I(1) for a single
 #                   one (future would do the work of a plain 1 in this R
 #                   session, see the comment above future::plan() in step
 #                   19);
 #         code    - the work, e.g. collect_stand_in_rows(FeatureImp$new(...)).
 #                   R evaluates an argument only when it is first used: here
-#                   on the last line, after the workers have started.
+#                   inside tryCatch() on the last lines, after the workers
+#                   have started;
+#         what    - the learner and the work, for the error message, e.g.
+#                   "ranger, permutation importance".
 # Output: what code returns. Used by step 19, in its perm and SHAP branches.
-with_importance_workers <- function(workers, code) {
+with_importance_workers <- function(workers, code, what = "feature importance") {
   on.exit(future::plan(future::sequential), add = TRUE)
   future::plan(future::multisession, workers = workers,
                rscript_envs = c(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1"))
-  code
+  tryCatch(code, error = function(e) {
+    future_message <- conditionMessage(e)
+    refused_for_size <- grepl("future.globals.maxSize", future_message, fixed = TRUE) ||
+      grepl("due to the size of the globals", future_message, fixed = TRUE)
+    if (!refused_for_size) {
+      stop(e)   # any other error: as it came
+    }
+    first_sentence <- strsplit(future_message, ". ", fixed = TRUE)[[1]][1]
+    limit_gb <- getOption("future.globals.maxSize") / 1024^3
+    stop(sprintf(
+      "%s: the work could not be sent to the worker processes: what each one would receive (the model, the training table and the functions that use them) is more than execution.future_globals_max_gb (%.3g GB) allows. Raise execution.future_globals_max_gb in the config and rerun into the same run folder (the saved tuning and models are reused). future: %s.",
+      what, limit_gb, first_sentence
+    ), call. = FALSE)
+  })
 }
 
 

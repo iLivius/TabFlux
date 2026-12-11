@@ -14,8 +14,10 @@
 # reuse of saved SHAP values, the functions handed to iml and to the worker
 # processes, and with_importance_workers(), which stops the importance's
 # worker processes however their work ends (error and interrupt included)
-# and starts each of them with one thread for data.table, and
-# importance_worker_count(), which keeps their number to the cores.
+# and starts each of them with one thread for data.table,
+# importance_worker_count(), which keeps their number to the cores, and the
+# size limit for what a worker may receive (shap_fits_in_workers() and the
+# message with_importance_workers() gives when future refuses).
 suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3pipelines); library(data.table); library(dplyr); library(tidyr)
 })
@@ -600,5 +602,78 @@ started_workers <- with_importance_workers(two_core_workers, future::nbrOfWorker
 options(old_mc_cores)
 stopifnot(two_core_workers == 2L, started_workers == 2, inherits(future::plan(), "sequential"))
 cat("PASS: importance_worker_count() keeps the workers to the cores (and to the samples for SHAP); 8 threads on 2 cores start 2 workers\n")
+
+# ── What a worker may receive: execution.future_globals_max_gb ──────────────
+# future refuses to send a worker process more than the R option
+# future.globals.maxSize allows (step 03 sets it from
+# execution.future_globals_max_gb) and stops with an error that names only
+# that option. It checks twice: when it collects what to send, and as it
+# starts each worker's share, where it counts the function twice, plus a
+# few KB of its own. Step 19 checks SHAP's function with
+# shap_fits_in_workers() before the workers start (when future would refuse,
+# SHAP explains the samples in this R session, with a note), and
+# with_importance_workers() replaces future's refusal, which permutation
+# importance can still meet, by an error that names the setting. The claims:
+# (1) a function that carries about 3 MB fits under 1 GB, not under
+# 0.001 GB, and then a note names the learner and the setting;
+# (2) shap_fits_in_workers() agrees with future: with a limit of 1.99 times
+# the function's size, or of twice its size plus 512 bytes, neither sends it
+# (twice the size is not quite enough for future); with twice the size plus
+# 1 MB (what shap_fits_in_workers() asks for) and 1 KB, both do (and the
+# values come back); (3) inside with_importance_workers() both of future's
+# refusals (limit 1.5 times the size: the second check; 0.99 times: the
+# first) become an error that names the work and the setting and gives
+# future's sizes, and the workers stop. (Other errors pass unchanged: the
+# forced error above.)
+make_big_function <- function() {
+  payload <- runif(3 * 1024^2 / 8)   # about 3 MB of numbers, carried by the function below
+  function(i) sum(payload[1:10]) + i
+}
+big_function <- make_big_function()
+big_size <- parallelly::serializedSize(big_function)   # in bytes
+size_notes <- character(0)
+keep_note <- function(m) {
+  size_notes <<- c(size_notes, conditionMessage(m))
+  invokeRestart("muffleMessage")
+}
+fits_1_gb <- withCallingHandlers(shap_fits_in_workers(big_function, 1, "toy", 3L, 2L), message = keep_note)
+fits_tiny <- withCallingHandlers(shap_fits_in_workers(big_function, 0.001, "toy", 3L, 2L), message = keep_note)
+stopifnot(isTRUE(fits_1_gb), isFALSE(fits_tiny), length(size_notes) == 1,
+          grepl("toy, SHAP", size_notes, fixed = TRUE),
+          grepl("execution.future_globals_max_gb", size_notes, fixed = TRUE))
+cat("PASS: shap_fits_in_workers() lets a 3 MB function through under 1 GB, not under 0.001 GB, with a note naming execution.future_globals_max_gb\n")
+# Send big_function to two workers with the limit at `ratio` times its size,
+# set before the workers start, as in step 19. Returns the values, or the
+# error message.
+send_with_limit <- function(ratio, what) {
+  old_limit <- options(future.globals.maxSize = ratio * big_size)
+  on.exit(options(old_limit))
+  suppressWarnings(tryCatch(   # suppressWarnings(): future.apply's "Caught FutureError" before the second refusal
+    with_importance_workers(2L, future.apply::future_lapply(1:2, big_function, future.globals = FALSE), what = what),
+    error = function(e) conditionMessage(e)))
+}
+limit_just_above <- 2 * big_size + 512           # bytes: more than twice the size, less than future needs
+limit_with_room <- 2 * big_size + 1024^2 + 1024  # bytes: a little more than shap_fits_in_workers() asks for
+fits_1.99 <- withCallingHandlers(shap_fits_in_workers(big_function, 1.99 * big_size / 1024^3, "toy", 3L, 2L), message = keep_note)
+fits_just_above <- withCallingHandlers(shap_fits_in_workers(big_function, limit_just_above / 1024^3, "toy", 3L, 2L), message = keep_note)
+fits_with_room <- withCallingHandlers(shap_fits_in_workers(big_function, limit_with_room / 1024^3, "toy", 3L, 2L), message = keep_note)
+refused_1.99 <- send_with_limit(1.99, "toy, SHAP")
+refused_just_above <- send_with_limit(limit_just_above / big_size, "toy, SHAP")
+sent_with_room <- send_with_limit(limit_with_room / big_size, "toy, SHAP")
+stopifnot(isFALSE(fits_1.99), is.character(refused_1.99), startsWith(refused_1.99, "toy, SHAP: "),
+          isFALSE(fits_just_above), is.character(refused_just_above), startsWith(refused_just_above, "toy, SHAP: "),
+          isTRUE(fits_with_room), identical(sent_with_room, lapply(1:2, big_function)))
+cat("PASS: shap_fits_in_workers() agrees with future: refused with a limit of 1.99 times the size and of twice the size plus 512 bytes, sent with twice the size plus 1 MB\n")
+refused_second_check <- send_with_limit(1.5, "toy, permutation importance")
+refused_first_check <- send_with_limit(0.99, "toy, permutation importance")
+for (refusal in c(refused_second_check, refused_first_check)) {
+  stopifnot(startsWith(refusal, "toy, permutation importance: the work could not be sent to the worker processes"),
+            grepl("execution.future_globals_max_gb", refusal, fixed = TRUE),
+            grepl("MiB", refusal, fixed = TRUE))
+}
+stopifnot(grepl("Will not launch future", refused_second_check, fixed = TRUE),
+          grepl("The total size of", refused_first_check, fixed = TRUE),
+          inherits(future::plan(), "sequential"))
+cat("PASS: both of future's refusals become an error that names the work, execution.future_globals_max_gb and the sizes\n")
 
 cat("\nAll prediction-helper tests passed.\n")
