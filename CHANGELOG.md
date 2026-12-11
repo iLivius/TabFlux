@@ -284,6 +284,19 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `<method>_tuned_learner.rds` to tune them again, and the `outer_fold_*/` folders,
   whose saved predictions a rerun reuses as well (see *The inner loop* on the
   documentation page *Evaluation design*).
+- **Fixed: a nested run with as many inner folds as groups stopped in its first outer
+  fold.** With `dataset.group` set, `evaluation.inner: cv` or `repeated_cv` took its
+  fold count from the groups of all the training data (at most
+  `evaluation.inner_folds`), but the training part of an outer fold lacks the groups the
+  fold holds out: on the amplicon demo under `lodo`, `inner_folds: 9` or more gave 9
+  inner folds over 8 fields. One inner fold was then empty, and step 14 (Benchmark)
+  stopped with mlr3's `DataBackend did not return the queried rows correctly` (`cv`) or
+  `Assertion on 'truth' failed: Must have length >= 1` (`repeated_cv`). `auto` could
+  stop the same way above `max(inner_folds, 10)` groups, when the outer folds or
+  `evaluation.test_split` took several groups away. The inner folds are now lowered to
+  the number of groups in the training part they split, with a note. A training part
+  with a single group (a nested run under `lodo` over two groups) stops the run with a
+  message that says what to change. Runs that finished before give the same results.
 - **Fixed: a run stopped while saving a file left the file cut short, and the rerun
   stopped on it.** A rerun into an existing run folder reads back the tuning archives
   and models (`<method>_tuned_instance.rds`, `<method>_tuned_learner.rds`), each outer

@@ -156,7 +156,10 @@ or restrict the run to groups that contain every class. The [grouping](workflow/
 
 **Fewer folds than asked for** — the fold count is capped by the number of groups;
 without a grouping column, by the size of the rarest class. The report prints the fold
-table it used.
+table it used. The inner folds of a tuning are capped by the groups of the training part
+they split, with the note
+`<method>, outer fold <n>, tuning: inner folds reduced from … to … (number of groups in the training part).`
+([The inner loop](workflow/evaluation.md#4-the-inner-loop)).
 
 **`Outer fold <n>: class(es) … occur in the held-out part but not in the training part`** —
 the fold holds out every group that carries those classes, so its model is trained
@@ -185,6 +188,18 @@ class with 10 or fewer samples there keeps one and glmnet stops with the same er
 without this warning; set `preprocessing.fast_tuning: false`. Merge or drop classes
 found in only one or two groups, raise `preprocessing.min_samples_per_class`, or set
 `preprocessing.learner_fallback: true`.
+
+**`… the training part keeps a single group (dataset.group) …`** — the folds of feature
+selection and the inner folds of a tuning hold out whole groups, which needs at least
+two groups in the training part (feature selection on 10 training samples or fewer needs
+6 or more: its ensemble mode keeps 5 folds inside each 80 % subsample of the groups). In
+a nested run (`Feature selection, outer fold <n>: …` or `<method>, outer fold <n>,
+tuning: …`) the outer fold left a single group for training, for example under
+`evaluation.outer: lodo` over two groups: use data with more groups, or set
+`evaluation.nested: false`, so that the outer folds refit the final models instead of
+selecting and tuning their own. For the final models (`Feature selection: …` or
+`<method>, tuning: …`), the data hold a single group, or `evaluation.test_split` left a
+single group for training: use data with more groups, or lower `evaluation.test_split`.
 
 ## Caching and reruns
 

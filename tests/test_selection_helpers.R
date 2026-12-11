@@ -12,6 +12,8 @@
 #      task with fewer groups than folds does not produce empty folds.
 #   3. With the class-prior correction on, selection still runs and keeps an
 #      informative feature.
+#   4. A grouped task with a single group stops with a message that says what
+#      to change, also naming the outer fold when it runs in a fold's folder.
 suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3pipelines); library(mlr3extralearners)
   library(mlr3fselect); library(mlr3filters); library(paradox); library(data.table); library(future)
@@ -79,5 +81,29 @@ stopifnot(length(fs_c$selected_feats) >= 1, all(fs_c$selected_feats %in% tsel$fe
 cat("PASS: feature selection runs with the corrected measure and returns a subset\n")
 stopifnot(any(c("f1", "f2", "f3") %in% fs_c$selected_feats))
 cat("PASS: that subset holds at least one of the three informative features\n")
+
+
+# ── a grouped task with a single group ───────────────────────────────────────
+# Only study ds1 of the toy task: no fold can hold out a whole group and keep
+# samples to fit on. Without the stop, mlr3 fails later with "No
+# observations". out_dir decides the advice: the run's metrics folder (final
+# model) points at the data and evaluation.test_split, an outer fold's folder
+# at the outer folds.
+one_group_task <- task$clone(deep = TRUE)
+one_group_task$filter(which(dt$lodo == "ds1"))
+single_group_stop <- function(out_dir) {
+  tryCatch({
+    suppressMessages(select_features(task_train = one_group_task$clone(deep = TRUE), seed = 1,
+                                     num_threads = 1, out_dir = out_dir))
+    "no stop"
+  }, error = function(e) conditionMessage(e))
+}
+in_run <- single_group_stop(file.path(tempdir(), "one_group", "metrics"))
+in_fold <- single_group_stop(file.path(tempdir(), "one_group", "outer_fold_02"))
+ok("a grouped task with a single group stops with a message that says what to change",
+   startsWith(in_run, "Feature selection: the training part keeps a single group (dataset.group)") &&
+     grepl("Use data with more groups, or a smaller evaluation.test_split.", in_run, fixed = TRUE) &&
+     startsWith(in_fold, "Feature selection, outer fold 2: the training part keeps a single group (dataset.group)") &&
+     grepl("set evaluation.nested: false", in_fold, fixed = TRUE))
 
 cat("\nAll selection-helper tests passed.\n")

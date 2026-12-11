@@ -8,6 +8,12 @@
 #   1. build_test_split() reserves whole sites / a stratified draw, or nothing;
 #      build_outer_resampling(): every outer strategy yields the expected
 #      number of folds; grouped tasks split by whole groups; the fold cap.
+#      Inner resampling (sections after part 3): choose_tuning_resampling(),
+#      inner_resampling_for_method(), and fit_inner_folds_to_groups(), which
+#      lowers grouped inner folds to the groups of the training part they
+#      are drawn on, with a note (end to end in a nested lodo run, and again
+#      when a rerun skips the folds), and stops on a training part with a
+#      single group.
 #   2. The outer loop scores EXACTLY what mlr3's own nested resampling
 #      (AutoTuner inside resample()) scores, on a case both can express:
 #      one measure, grid search, a deterministic learner, identical folds.
@@ -287,6 +293,111 @@ cat("PASS: the fold count follows evaluation.inner_folds\n")
 stopifnot(inherits(choose_tuning_resampling(data.frame(target = factor(rep(c("a","b"), 60))),
           60, 5, 3, 600, "ranger"), "ResamplingCV"))
 cat("PASS: an ungrouped task is unaffected\n")
+# inner_resampling_for_method(): the config's evaluation.inner as a copy, or
+# the "auto" choice above
+explicit_inner <- rsmp("cv", folds = 3)
+chosen <- inner_resampling_for_method("kknn", explicit_inner, mk(10), 60, 5, 3, 120)
+stopifnot(inherits(chosen, "ResamplingCV"), chosen$param_set$values$folds == 3,
+          !identical(chosen, explicit_inner))
+stopifnot(inherits(inner_resampling_for_method("ranger", NULL, mk(10), 60, 5, 3, 120), "ResamplingLOO"))
+cat("PASS: inner_resampling_for_method() copies an explicit evaluation.inner, else takes the auto choice\n")
+
+# ── fit_inner_folds_to_groups(): never more inner folds than groups ─────────
+# With dataset.group set, every inner fold holds out whole groups. The fold
+# count of cv / repeated_cv is set on the whole training data (step 09) or
+# from evaluation.inner_folds (auto), but the training part of a nested outer
+# fold lacks the groups the fold holds out: under lodo over the 4 toy sites,
+# 3. With 4 folds over 3 groups one fold was empty and mlr3 stopped the run.
+lodo_toy <- build_outer_resampling("lodo", 10, 3, min_count, task_g)
+three_sites <- task_g$clone(deep = TRUE)$filter(lodo_toy$train_set(1))
+fold_dir_label <- file.path(tempdir(), "outer_fold_02")   # only its name is used, for the note
+notes_of <- function(expr) {
+  notes <- character()
+  value <- withCallingHandlers(expr, message = function(m) {
+    notes <<- c(notes, conditionMessage(m)); invokeRestart("muffleMessage")
+  })
+  list(value = value, notes = notes)
+}
+inner_four <- build_inner_resampling("cv", inner_folds = 10, inner_repeats = 2, min_count = min_count, task = task_g)
+stopifnot(inner_four$param_set$values$folds == 4)   # capped at the 4 sites of the whole task
+fit <- notes_of(fit_inner_folds_to_groups(inner_four, three_sites, "kknn", fold_dir_label))
+stopifnot(fit$value$param_set$values$folds == 3,
+          inner_four$param_set$values$folds == 4,   # the resampling handed in is not changed
+          length(fit$notes) == 1,
+          grepl("kknn, outer fold 2, tuning: inner folds reduced from 4 to 3 (number of groups in the training part).",
+                fit$notes, fixed = TRUE))
+fit$value$instantiate(three_sites)
+stopifnot(all(sapply(seq_len(fit$value$iters), function(i) length(fit$value$test_set(i)) > 0)),
+          all(sapply(seq_len(fit$value$iters), function(i) length(unique(dt$group[fit$value$test_set(i)])) == 1)))
+cat("PASS: grouped cv with more folds than the training part has groups is lowered to one fold per group, with a note\n")
+fit_rcv <- notes_of(fit_inner_folds_to_groups(rsmp("repeated_cv", folds = 4, repeats = 2), three_sites, "kknn", fold_dir_label))
+stopifnot(fit_rcv$value$param_set$values$folds == 3, fit_rcv$value$param_set$values$repeats == 2,
+          length(fit_rcv$notes) == 1)
+fit_rcv$value$instantiate(three_sites)
+stopifnot(fit_rcv$value$iters == 6, all(sapply(1:6, function(i) length(fit_rcv$value$test_set(i)) > 0)))
+cat("PASS: repeated_cv is lowered the same way and keeps its repeats\n")
+# Unchanged, without a note: enough groups, loo (one fold per group), TabPFN's
+# single fit, an ungrouped task, or folds already drawn.
+enough <- rsmp("cv", folds = 3)
+drawn <- rsmp("cv", folds = 4); drawn$instantiate(task_g)
+unchanged <- list(
+  enough   = notes_of(fit_inner_folds_to_groups(enough, three_sites, "kknn", fold_dir_label)),
+  loo      = notes_of(fit_inner_folds_to_groups(rsmp("loo"), three_sites, "kknn", fold_dir_label)),
+  insample = notes_of(fit_inner_folds_to_groups(rsmp("insample"), three_sites, "tabpfn", fold_dir_label)),
+  plain    = notes_of(fit_inner_folds_to_groups(rsmp("cv", folds = 10), task_p, "kknn", fold_dir_label)),
+  drawn    = notes_of(fit_inner_folds_to_groups(drawn, three_sites, "kknn", fold_dir_label))
+)
+stopifnot(identical(unchanged$enough$value, enough), identical(unchanged$drawn$value, drawn),
+          inherits(unchanged$loo$value, "ResamplingLOO"), inherits(unchanged$insample$value, "ResamplingInsample"),
+          unchanged$plain$value$param_set$values$folds == 10,
+          all(lengths(lapply(unchanged, `[[`, "notes")) == 0))
+cat("PASS: enough groups, loo, insample, an ungrouped task and drawn folds are left as they are\n")
+# A training part with a single group: no inner fold can hold out a group and
+# leave samples to fit on. The run stops with a message that names the cause
+# and what to change; in an outer fold that is evaluation.nested, for the
+# final models (run folder) the data themselves (a single group in all, with
+# evaluation.test_split 0) or evaluation.test_split.
+one_site <- task_g$clone(deep = TRUE)$filter(which(dt$group == "siteA"))
+single_in_fold <- tryCatch(fit_inner_folds_to_groups(rsmp("loo"), one_site, "kknn", fold_dir_label),
+                           error = function(e) conditionMessage(e))
+single_final <- tryCatch(fit_inner_folds_to_groups(rsmp("cv", folds = 3), one_site, "kknn", file.path(tempdir(), "run")),
+                         error = function(e) conditionMessage(e))
+stopifnot(grepl("kknn, outer fold 2, tuning: the training part keeps a single group (dataset.group)", single_in_fold, fixed = TRUE),
+          grepl("evaluation.nested: false", single_in_fold, fixed = TRUE),
+          grepl("kknn, tuning: the training part keeps a single group", single_final, fixed = TRUE),
+          grepl("The data hold a single group, or evaluation.test_split leaves a single group for training.",
+                single_final, fixed = TRUE),
+          !grepl("evaluation.nested", single_final, fixed = TRUE))
+cat("PASS: a training part with a single group stops with a message naming what to change\n")
+# End to end: a nested run under lodo over the 4 sites with evaluation.inner:
+# cv (4 folds, as step 09 builds it): every fold's training part has 3 sites.
+# Before, the first fold stopped ("DataBackend did not return the queried
+# rows correctly"). Now each fold tunes on 3 inner folds, with one note per
+# fold, and a rerun that skips the saved folds gives the notes again.
+kknn_methods <- list(kknn = "k-nearest neighbours")
+kknn_setup <- build_classification_learners(kknn_methods, seed = 1, num_jobs = 1)
+cap_args <- list(
+  methods = kknn_methods, learners = kknn_setup$learners, preprocessing_pipe = po("scale", center = TRUE),
+  preproc_params = list(), tab = as.data.frame(dt), train_measures = c("classif.bacc", "classif.logloss"),
+  fast_tuning = FALSE, learner_fallback = FALSE, num_threads = 1, tuning_workers = 1L, inner_folds = 10L,
+  inner_repeats = 2L, term_min = 0.05, selection_rule = "one_se", eval_metrics = c("error", "logloss"),
+  inner_resampling = inner_four
+)
+cap_dir <- file.path(tempdir(), "inner_cap"); unlink(cap_dir, recursive = TRUE)
+run_cap <- function() notes_of(capture.output(run_outer_evaluation(
+  task = task_g, outer_resampling = lodo_toy, methods = kknn_methods, nested = TRUE, selecting = FALSE,
+  train_args = cap_args, fs_args = list(seed = 1, num_threads = 1), save_dir = cap_dir)))
+cap_first <- run_cap()
+cap_notes <- grep("inner folds reduced from 4 to 3", cap_first$notes, value = TRUE)
+fold_inner_iters <- sapply(1:4, function(i)
+  readRDS(file.path(cap_dir, sprintf("outer_fold_%02d", i), "kknn_tuned_instance.rds"))$objective$resampling$iters)
+stopifnot(length(cap_notes) == 4, all(fold_inner_iters == 3),
+          all(file.exists(file.path(cap_dir, sprintf("outer_fold_%02d", 1:4), "predictions_kknn.rds"))))
+cat("PASS: a nested lodo run with more inner folds than each fold's training part has groups runs, 3 inner folds per fold\n")
+cap_again <- run_cap()
+stopifnot(sum(grepl("fold skipped", cap_again$value)) == 4,
+          identical(grep("inner folds reduced from 4 to 3", cap_again$notes, value = TRUE), cap_notes))
+cat("PASS: a rerun that skips the saved folds gives the notes on the lowered inner folds again\n")
 
 # ── nested selection must search the FULL feature space in every fold ────────
 # Handed a task that feature selection had already reduced, each fold would

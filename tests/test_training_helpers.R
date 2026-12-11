@@ -33,6 +33,7 @@ suppressMessages({library(mlr3); library(mlr3tuning); library(mlr3torch); librar
 source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_training_helpers.R"))
 source(file.path("R", "tabflux_prediction_helpers.R"))   # build_predict_probabilities(), collect_stand_in_rows(), build_explain_sample()
+source(file.path("R", "tabflux_evaluation_helpers.R"))   # fit_inner_folds_to_groups(), check_saved_inner_folds(), called by train_methods()
 # call a helper with only the arguments it declares, so the test does not
 # depend on argument order
 call_declared <- function(f, ...) { a <- list(...); do.call(f, a[intersect(names(a), names(formals(f)))]) }

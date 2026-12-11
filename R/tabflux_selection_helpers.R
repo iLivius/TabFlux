@@ -15,13 +15,16 @@
 #         prior_correction – evaluation.prior_correction: rank subsets by the
 #                      class-prior corrected balanced accuracy ("simple" mode)
 #         out_dir    – where selected_features.csv (and, in ensemble mode,
-#                      feature_selection_stability.csv) are written
+#                      feature_selection_stability.csv) are written: the
+#                      run's metrics folder (final model) or an outer fold's
+#                      folder (outer_fold_01, ...), which the stop below names
 #         num_col    – below this many columns RFE may shrink to 2 taxa
 #                      instead of 10
 #         num_row    – at or below this many samples the mode is "ensemble"
 # Output: list(selected_feats = character vector,
 #              task_train = the task reduced to those taxa,
 #              task_test  = the companion task reduced the same way, or NULL)
+#         Stops when a grouped training part keeps a single group (below).
 #
 # Runs sequentially: the CV folds of every selector are evaluated one after
 # another. The only parallelism is the thread count given to ranger /
@@ -59,6 +62,36 @@ make_fs_subset_sizes <- function(start, stop) {
 
 select_features <- function(task_train, task_test = NULL, seed, num_threads, out_dir,
                             num_col = 100L, num_row = 10L, prior_correction = FALSE) {
+  # With dataset.group set, the folds below hold out whole groups. A training
+  # part with a single group cannot be split that way: the fold that holds out
+  # its group leaves no sample to fit on, and mlr3 stops with "No
+  # observations", which does not say why. This happens when the data hold a
+  # single group, or when evaluation.test_split (final model) or an outer fold
+  # of a nested run (evaluation.outer: lodo over two groups) leaves a single
+  # group for training. Stop here instead, with a message that says what to
+  # change. The tuning that follows feature selection stops the same way, with
+  # the same advice (fit_inner_folds_to_groups(),
+  # R/tabflux_evaluation_helpers.R); with feature selection on, this stop
+  # comes first.
+  if (length(task_train$col_roles$group) > 0 &&
+      length(unique(task_train$groups$group)) < 2) {
+    fold_folder <- basename(out_dir)
+    if (grepl("^outer_fold_[0-9]+$", fold_folder)) {
+      # "outer_fold_02" -> ", outer fold 2", as in the other fold messages.
+      where <- paste0(", ", sub("^outer_fold_0*", "outer fold ", fold_folder))
+      advice <- paste("The outer fold leaves a single group for training (for example evaluation.outer: lodo over",
+                      "two groups). Use data with more groups, or set evaluation.nested: false: the outer folds then",
+                      "refit the final models, whose taxa were selected and settings tuned on all the groups,",
+                      "instead of choosing their own.")
+    } else {
+      where <- ""
+      advice <- paste("The data hold a single group, or evaluation.test_split leaves a single group for training.",
+                      "Use data with more groups, or a smaller evaluation.test_split.")
+    }
+    stop(sprintf("Feature selection%s: the training part keeps a single group (dataset.group), so no fold can hold out a whole group and still leave samples to fit on. %s",
+                 where, advice), call. = FALSE)
+  }
+
   future::plan(sequential)
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 

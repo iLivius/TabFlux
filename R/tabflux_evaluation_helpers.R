@@ -126,6 +126,104 @@ build_inner_resampling <- function(inner, inner_folds, inner_repeats, min_count,
   )
 }
 
+# Lower the number of inner (tuning) folds to the number of groups in the
+# training part they are drawn on, before they are drawn.
+#
+# Why: with dataset.group set, every inner fold holds out whole groups. The
+# fold count of cv and repeated_cv is set before the training part is known:
+# build_inner_resampling() above (evaluation.inner set) caps it at the groups
+# of the whole training data, once, in step 09; choose_tuning_resampling()
+# (evaluation.inner: auto, R/tabflux_training_helpers.R) takes
+# evaluation.inner_folds folds when the data have more than
+# max(inner_folds, 10) groups. The training part tuned on can keep fewer
+# groups than that: the training part of a nested outer fold lacks the groups
+# the fold holds out (8 of 9 groups under lodo), and that of the final models
+# lacks the groups evaluation.test_split reserved. With more folds than
+# groups, a fold gets no group at all, and mlr3 stops the run on that empty
+# fold with an error that does not say why: "DataBackend did not return the
+# queried rows correctly ... The resampling was probably instantiated on a
+# different task" for cv, "Assertion on 'truth' failed: Must have length >=
+# 1" for repeated_cv. With as many folds as groups, each fold holds out one
+# group. Feature selection caps its own folds the same way in its simple mode
+# (select_features(), R/tabflux_selection_helpers.R); its ensemble mode
+# (training parts of 10 samples or fewer) keeps 5 folds inside each 80%
+# subsample of the groups, which needs 6 or more groups. loo holds out one
+# group per fold, so it never has more folds than groups.
+# No scheme works on a training part with a single group: the inner fold that
+# holds it out leaves no sample to fit on, and mlr3 stops with "No
+# observations". That happens when the data hold a single group (dataset.group
+# names a column with one value), or when an outer fold of a nested run
+# (evaluation.outer: lodo over two groups) or evaluation.test_split leaves a
+# single group for training; the run then stops here, with a message that
+# says why and what to change. With preprocessing.selecting: true, feature
+# selection runs on that training part first and stops the same way, with
+# the same advice (select_features()).
+# Draws no random numbers, and changes only the fold count of folds not drawn
+# yet: a tuning whose training part has enough groups gets exactly the folds
+# it got before.
+#
+# Input:  resampling - the inner resampling one learner is tuned with
+#                      (inner_resampling_for_method(), training helpers),
+#                      folds not drawn yet; one whose folds are already
+#                      drawn is returned as it is;
+#         task       - the training part the folds are drawn on (task_train
+#                      in train_methods(), the fold's training part in
+#                      run_outer_evaluation());
+#         method     - the learner's short name, for the note;
+#         dir        - the folder of the tuning: an outer fold's folder puts
+#                      the fold into the note, "kknn, outer fold 2, tuning"
+#                      (stand_in_label(), training helpers).
+# Output: the resampling, with as many folds as the training part has groups
+#         when it had more (a note, report_note(), says so); otherwise the
+#         resampling unchanged. Stops when a grouped training part keeps a
+#         single group. Called by train_methods() for every learner, before
+#         it reads a saved tuning or draws the folds of a new one, and by
+#         run_outer_evaluation() for a nested fold it skips because its
+#         predictions are saved, so that the report gives the note again.
+fit_inner_folds_to_groups <- function(resampling, task, method, dir) {
+  # Nothing to fit: no grouping column, folds already drawn, or no folds at
+  # all ("insample", TabPFN's single fit on the training rows).
+  if (length(task$col_roles$group) == 0) return(resampling)
+  if (resampling$is_instantiated) return(resampling)
+  if (!resampling$id %in% c("cv", "repeated_cv", "loo")) return(resampling)
+
+  n_groups <- length(unique(task$groups$group))
+  label <- stand_in_label(dir, "tuning")
+  if (n_groups < 2) {
+    # What leaves a single group, and so what to change, depends on where the
+    # tuning runs: in an outer fold's folder, the outer folds; in the run
+    # folder (the final models), the data themselves (one group in all, with
+    # evaluation.test_split 0) or the internal test set. The final models are
+    # tuned first (step 13), so data with a single group stop there, before
+    # any outer fold (in step 11 already with feature selection on). The
+    # advice is the same as in select_features().
+    in_outer_fold <- grepl("^outer_fold_[0-9]+$", basename(dir))
+    advice <- if (in_outer_fold) {
+      paste("The outer fold leaves a single group for training (for example evaluation.outer: lodo over",
+            "two groups). Use data with more groups, or set evaluation.nested: false: the outer folds then",
+            "refit the final models, which are tuned on all the groups, instead of tuning their own.")
+    } else {
+      paste("The data hold a single group, or evaluation.test_split leaves a single group for training.",
+            "Use data with more groups, or a smaller evaluation.test_split.")
+    }
+    stop(sprintf("%s, %s: the training part keeps a single group (dataset.group), so no inner fold can hold out a whole group and still leave samples to fit on. %s",
+                 method, label, advice), call. = FALSE)
+  }
+
+  # loo has no fold count: one fold per group.
+  folds <- resampling$param_set$values$folds
+  if (is.null(folds) || folds <= n_groups) return(resampling)
+
+  report_note(sprintf("%s, %s: inner folds reduced from %d to %d (number of groups in the training part).",
+                      method, label, as.integer(folds), n_groups))
+  # A deep copy: a plain $clone() shares the settings (param_set) with the
+  # resampling handed in, which step 09 made once for every learner and
+  # fold, so the lower count would carry over to them.
+  fitted <- resampling$clone(deep = TRUE)
+  fitted$param_set$values$folds <- n_groups
+  fitted
+}
+
 # One row per outer fold: how many samples train and test it, and which
 # group(s) the test part holds (under LODO: the held-out group). Printed in
 # the task chunk so the design is visible before anything runs.
@@ -173,7 +271,9 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
 # that record back with its predictions (saved_fold_stand_in(), below).
 # A nested fold skipped on a rerun also repeats the warning about inner folds
 # without a class (report_inner_folds_without_class(),
-# R/tabflux_training_helpers.R), from its saved tunings.
+# R/tabflux_training_helpers.R), from its saved tunings, and the note on
+# inner folds lowered to the number of groups in its training part
+# (fit_inner_folds_to_groups(), above).
 # With preprocessing.smote: smote or adasyn, a note says where the class
 # balancing lowers K because a training part keeps too few samples of the
 # smaller class: for a nested fold in the note on its tuning, otherwise once
@@ -345,7 +445,15 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       # not need it. A nested run always saves it, so a missing file means it
       # was deleted, or that the predictions came from a run with
       # evaluation.nested false into the same run folder.
+      # The note on inner folds lowered to the groups of the fold's training
+      # part (fit_inner_folds_to_groups(), above) is given again too, before
+      # that check, as train_methods() gives it: from the inner resampling
+      # this run gives each learner on that training part
+      # (inner_resampling_for_method(), training helpers), with the counts
+      # of the training part (get_training_task_stats()) that
+      # evaluation.inner: auto chooses by.
       if (nested) {
+        fold_stats <- get_training_task_stats(fold_train)
         for (m in names(methods)) {
           saved_tuning_file <- file.path(fold_dir, paste0(m, "_tuned_instance.rds"))
           if (!file.exists(saved_tuning_file)) {
@@ -358,6 +466,18 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
             report_note(sprintf("%s, %s: the check for inner folds without a class could not run (%s).",
                                 m, stand_in_label(fold_dir, "tuning"), short_failure_message(saved_tuning)))
             next
+          }
+          # TabPFN's single fit on the training rows ("insample") has no
+          # inner folds, and so no note.
+          if (saved_tuning$objective$resampling$id != "insample") {
+            fit_inner_folds_to_groups(
+              resampling = inner_resampling_for_method(
+                method = m, inner_resampling = train_args$inner_resampling, tab = train_args$tab,
+                min_count = fold_stats$min_count, inner_folds = train_args$inner_folds,
+                inner_repeats = train_args$inner_repeats, num_obs = fold_stats$num_obs
+              ),
+              task = fold_train, method = m, dir = fold_dir
+            )
           }
           report_inner_folds_without_class(
             method = m,

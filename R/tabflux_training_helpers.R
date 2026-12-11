@@ -261,6 +261,40 @@ choose_tuning_resampling <- function(tab, min_count, inner_folds, inner_repeats,
   }
 }
 
+# The inner resampling one learner is tuned with: the one named in the config
+# (evaluation.inner: cv, repeated_cv or loo, built once by
+# build_inner_resampling() in step 09 and handed in as inner_resampling), or,
+# for evaluation.inner: auto (inner_resampling NULL), the one
+# choose_tuning_resampling() above picks for this learner and training part.
+# Kept in one place because two callers must make the same choice:
+# train_methods(), before it tunes a learner or reads its saved tuning, and
+# run_outer_evaluation() (R/tabflux_evaluation_helpers.R), for a nested
+# outer fold it skips because its predictions are saved.
+# Input:  method - the learner's short name;
+#         inner_resampling - an mlr3 Resampling (folds not drawn), or NULL;
+#         tab, min_count, inner_folds, inner_repeats, num_obs - as for
+#           choose_tuning_resampling(); min_count and num_obs describe the
+#           training part (get_training_task_stats()).
+# Output: a new Resampling object, folds not drawn yet (a copy of
+#         inner_resampling, so that drawing its folds leaves the one handed
+#         in untouched for the next learner). TabPFN's single fit
+#         ("insample") and the cap at the groups of the training part
+#         (fit_inner_folds_to_groups()) are applied by the callers.
+inner_resampling_for_method <- function(method, inner_resampling, tab, min_count, inner_folds,
+                                        inner_repeats, num_obs) {
+  if (!is.null(inner_resampling)) {
+    return(inner_resampling$clone())   # explicit choice from the config, same for every method
+  }
+  choose_tuning_resampling(
+    tab = tab,
+    min_count = min_count,
+    inner_folds = inner_folds,
+    inner_repeats = inner_repeats,
+    num_obs = num_obs,
+    method = method
+  )
+}
+
 # Warn when the training part of an inner (tuning) fold has no sample of a
 # class.
 #
@@ -2078,8 +2112,10 @@ gather_stand_in_log <- function(save_dir, metrics_dir, method_names) {
 # The main loop of the "Train models" chunk. For each method in `methods`:
 #   1. copy the base learner, apply per-method settings, wrap it in the
 #      preprocessing graph and build the joint search space;
-#   2. draw the inner folds, warn if the training part of one has no sample of
-#      a class (report_inner_folds_without_class()), then tune it on
+#   2. draw the inner folds (with dataset.group, never more of them than
+#      task_train has groups: fit_inner_folds_to_groups(),
+#      R/tabflux_evaluation_helpers.R), warn if the training part of one has
+#      no sample of a class (report_inner_folds_without_class()), then tune it on
 #      task_train with those folds, scoring each setting by train_measures
 #      (balanced accuracy, logloss);
 #   3. refit the chosen setting on ALL of task_train and save it.
@@ -2173,18 +2209,17 @@ train_methods <- function(methods,
       eval_metrics = eval_metrics
     )
 
-    tuning_resampling <- if (!is.null(inner_resampling)) {
-      inner_resampling$clone()   # explicit choice from the config, same for every method
-    } else {
-      choose_tuning_resampling(
-        tab = tab,
-        min_count = min_count,
-        inner_folds = inner_folds,
-        inner_repeats = inner_repeats,
-        num_obs = num_obs,
-        method = method
-      )
-    }
+    # The inner resampling: the config's evaluation.inner, or the "auto"
+    # choice for this learner (inner_resampling_for_method(), above).
+    tuning_resampling <- inner_resampling_for_method(
+      method = method,
+      inner_resampling = inner_resampling,
+      tab = tab,
+      min_count = min_count,
+      inner_folds = inner_folds,
+      inner_repeats = inner_repeats,
+      num_obs = num_obs
+    )
 
     learner_pipe <- build_training_graph(
       method = method,
@@ -2228,6 +2263,17 @@ train_methods <- function(methods,
       tuning_resampling <- mlr3::rsmp("insample")
       cat(" ", method, ": one fixed setting, nothing to tune; fitted once on the training rows to check that it runs.\n", sep = "")
     }
+
+    # With dataset.group set, each inner fold holds out whole groups, and
+    # task_train can keep fewer groups than the inner resampling has folds:
+    # the training part of a nested outer fold lacks the groups the fold
+    # holds out. The folds are then lowered to the number of groups, with a
+    # note, instead of leaving a fold empty, on which mlr3 would stop the run
+    # (fit_inner_folds_to_groups(), R/tabflux_evaluation_helpers.R). A
+    # training part with a single group stops the run here, with a message
+    # that says why. Done before a saved tuning is read or new folds are
+    # drawn (below); it draws no random numbers.
+    tuning_resampling <- fit_inner_folds_to_groups(tuning_resampling, task_train, method, save_dir)
 
     # ── Parallel plan per method ─────────────────────────────────────────
     # TabPFN must run in one R process: its Python/GPU session cannot be

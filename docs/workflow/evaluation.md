@@ -111,6 +111,15 @@ know before choosing one:
   start a new run folder by changing `dataset.version` (see
   [What is cached, and how to retune](learners.md#what-is-cached-and-how-to-retune)).
 
+With a grouping column, k-fold over the groups (`auto` above `max(inner_folds, 10)`
+groups, or `cv` and `repeated_cv` set in `inner`) never gets more folds than the training
+part it splits has groups. The training part of a nested outer fold lacks the groups the
+fold holds out (under `lodo` over 9 groups it has 8), and that of the final models lacks
+the groups `test_split` reserved. Where there are fewer groups than folds, each group
+becomes a fold of its own, and a note in the report says so. A training part with a
+single group, as in a nested run under `lodo` over two groups, cannot be tuned on whole
+groups: the run stops with a message that says what to change.
+
 !!! note "The bound on grouped tasks"
 
     On the 57 cFMD datasets, leave-one-group-out would need 57 refits per evaluated
