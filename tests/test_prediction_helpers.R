@@ -13,7 +13,8 @@
 # (step 19): the stored reference predictions, the seeds per SHAP sample, the
 # reuse of saved SHAP values, the functions handed to iml and to the worker
 # processes, and with_importance_workers(), which stops the importance's
-# worker processes however their work ends (error and interrupt included).
+# worker processes however their work ends (error and interrupt included)
+# and starts each of them with one thread for data.table.
 suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3pipelines); library(data.table); library(dplyr); library(tidyr)
 })
@@ -552,5 +553,28 @@ Sys.sleep(2)
 stopifnot(identical(interrupted, "interrupted"), inherits(future::plan(), "sequential"),
           !any(vapply(seen$pids, process_running, logical(1))))
 cat("PASS: when the work is interrupted, the plan is sequential and the workers have stopped\n")
+# One thread per worker: with_importance_workers() starts each worker with
+# OMP_NUM_THREADS and OPENBLAS_NUM_THREADS set to "1", so that data.table
+# (which reads OMP_NUM_THREADS when it is loaded) uses one thread there;
+# without them, every worker would use half the machine's cores. The claims:
+# in a worker both variables are "1" and data.table uses one thread; in this
+# R session the two variables and data.table's thread count are the same
+# before and after. (On a machine with two cores, data.table uses one thread
+# anyway, half the cores; the two variables are checked everywhere.)
+threads_here_before <- data.table::getDTthreads()
+variables_here_before <- Sys.getenv(c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"), unset = NA)
+in_worker <- with_importance_workers(2L, future::value(future::future(list(
+  pid = Sys.getpid(),
+  omp = Sys.getenv("OMP_NUM_THREADS"),
+  openblas = Sys.getenv("OPENBLAS_NUM_THREADS"),
+  dt_threads = data.table::getDTthreads()
+))))
+stopifnot(in_worker$pid != Sys.getpid(),
+          identical(in_worker$omp, "1"), identical(in_worker$openblas, "1"), in_worker$dt_threads == 1,
+          data.table::getDTthreads() == threads_here_before,
+          identical(Sys.getenv(c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"), unset = NA), variables_here_before),
+          inherits(future::plan(), "sequential"))
+cat(sprintf("PASS: the workers start with OMP_NUM_THREADS and OPENBLAS_NUM_THREADS at 1 and run data.table on one thread; this R session keeps its %d\n",
+            threads_here_before))
 
 cat("\nAll prediction-helper tests passed.\n")

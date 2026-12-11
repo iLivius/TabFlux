@@ -99,7 +99,11 @@ to `num_threads` worker R processes, at most one per sample and no more than the
 the run may use (`parallelly::availableCores()`), which makes SHAP up to `num_threads`
 times faster (starting the workers takes a few seconds). The values are the same as when
 the samples are explained one after another: each sample starts from its own seed. The
-final models are set to one thread each. Memory grows with the number of workers: each
+final models are set to one thread each, and every worker starts with
+`OMP_NUM_THREADS=1`, so data.table (the table package of mlr3 and iml) uses one thread
+there too; otherwise each worker would use half the machine's cores for it, far more
+threads in all than there are cores. The main R process keeps its threads.
+Memory grows with the number of workers: each
 worker loads every package of the run (about 0.4 GB in the container image) and holds
 the model and the training table, and while it explains a sample it needs what
 explaining one sample takes. That part grows with `shap_sample_size` and with the square
@@ -132,8 +136,9 @@ one after another in the main R process. These settings bound the cost:
 learners it is cheaper than SHAP, but it is unsigned: it says a taxon matters, not for
 which class. The shuffles are seeded from the run seed, so a rerun gives the same
 scores. The work is spread over `execution.num_threads` worker R processes (one with
-`num_threads: 1`). Each taxon draws its shuffles from its own random stream, so the
-scores do not depend on the number of workers. With
+`num_threads: 1`), one thread each as for [SHAP](#cost-and-how-to-bound-it). Each taxon
+draws its shuffles from its own random stream, so the scores do not depend on the number
+of workers. With
 `preprocessing.learner_fallback: true`, the answers the stand-in gives in the workers
 are counted too (see [above](#same-values-on-every-run)). Output:
 `metrics/permutation_importance.csv`.

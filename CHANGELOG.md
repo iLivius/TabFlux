@@ -114,6 +114,14 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   samples, `shap_sample_size: 10`), step 19 took 50 s with `num_threads: 4` instead of
   2.6 min. `mlp` and `tabpfn`, whose fitted model lives outside R, and runs with
   `num_threads: 1` explain the samples one after another as before.
+- **Step 19's worker processes compute on one thread each; same values, faster.** Each
+  worker process of SHAP and of permutation importance ran data.table (the table package
+  of mlr3 and iml) on half the machine's cores, so with many workers far more threads
+  ran than there are cores. Each worker now starts with `OMP_NUM_THREADS=1`, which gives
+  data.table one thread; the run's own R process (and TabPFN in it) and the tuning
+  workers keep their threads. On a 32-core machine (amplicon demo at order level,
+  glmnet, 40 explained samples, `num_threads: auto`, so 32 workers), step 19 took 1.6
+  min instead of 4.5, with the same SHAP values.
 - **TabPFN's fixed setting is fitted once, not once per inner fold.** TabPFN has no
   real hyperparameters, so scoring its single setting on every inner fold chose nothing
   and cost about 20 s per fold (26 min of the amplicon demo). It is now fitted once on

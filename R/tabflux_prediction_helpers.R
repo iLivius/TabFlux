@@ -25,7 +25,7 @@
 # build_explain_sample(), which makes the function that explains one sample
 # with SHAP, in the importance chunk's R session or in a worker process,
 # with_importance_workers(), which starts the importance's worker processes
-# for one piece of work and stops them however it ends, and
+# (one thread each) for one piece of work and stops them however it ends, and
 # shap_model_identity() and saved_shap_matches(), which decide when SHAP
 # values saved by an earlier render can be reused.
 #
@@ -930,6 +930,28 @@ build_explain_sample <- function(predictor, explained_data, task_row_ids, sample
 # run of the step runner, the R process ends after a failed step, and its
 # workers with it.)
 #
+# The workers compute on one thread each. rscript_envs has parallelly (the
+# package future starts the workers with) set two environment variables in
+# each worker as it starts (with Sys.setenv()), before the worker loads any
+# of the run's packages:
+#   - OMP_NUM_THREADS = 1: the number of threads for OpenMP, a common way for
+#     compiled code to use several cores. data.table, which mlr3 and iml use
+#     for their tables, reads it when the worker loads data.table, and then
+#     uses one thread. Without it, data.table uses half the machine's cores
+#     in every worker, and many workers then run far more threads than there
+#     are cores: with 32 workers of 16 threads each on a 32-core machine,
+#     step 19 took about three times as long, with the same values;
+#   - OPENBLAS_NUM_THREADS = 1: the same for OpenBLAS, the library for matrix
+#     arithmetic in the container image, but in the workers it comes too
+#     late. R loads OpenBLAS when it starts, and OpenBLAS reads the variable
+#     then, a moment before rscript_envs sets it; so OpenBLAS keeps the
+#     threads it started (one per core). They stay idle unless a model
+#     multiplies large matrices: in a test with 32 workers, workers whose
+#     OpenBLAS ran on one thread (the variable set before they started) were
+#     no faster.
+# This R session keeps its threads, and so do TabPFN, which runs in it, and
+# the tuning workers of steps 13 and 14 (started by train_methods()).
+#
 # Input:  workers - how many worker processes: a number, or I(1) for a single
 #                   one (future would do the work of a plain 1 in this R
 #                   session, see the comment above future::plan() in step
@@ -940,7 +962,8 @@ build_explain_sample <- function(predictor, explained_data, task_row_ids, sample
 # Output: what code returns. Used by step 19, in its perm and SHAP branches.
 with_importance_workers <- function(workers, code) {
   on.exit(future::plan(future::sequential), add = TRUE)
-  future::plan(future::multisession, workers = workers)
+  future::plan(future::multisession, workers = workers,
+               rscript_envs = c(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1"))
   code
 }
 

@@ -39,7 +39,10 @@
 # work ends, also with an error or an interrupt; before, the step stopped them
 # only at its end, so that, with the steps run by hand, a stop in between left
 # them running in the R session; the comment above the step's last line, which
-# sets the plan back, says so.
+# sets the plan back, says so. It also starts each worker with one thread for
+# data.table (OMP_NUM_THREADS = 1); before, every worker used half the machine's
+# cores for it, so many workers ran far more threads than there are cores (on a
+# 32-core machine, the step took about three times as long).
 #
 # What it is for
 #   Finds the taxa the best model relies on to tell the classes apart (on its
@@ -115,7 +118,8 @@
 #      session: mlp's network, held by torch outside R, cannot be copied into
 #      another R process, and TabPFN already uses the GPU or several cores.
 #      The workers run only while they work (with_importance_workers()): they
-#      stop when the work ends, also with an error or an interrupt.
+#      stop when the work ends, also with an error or an interrupt. Each
+#      computes on one thread.
 #   6. perm: iml FeatureImp shuffles each taxon 100 times; bar chart and CSV of the
 #      median rise in classification error, with 5th-95th percentile bars.
 #      Stand-in answers among its predictions, in this R session or in a
@@ -442,12 +446,16 @@ if (target %in% colnames(meta_df)) {
   # sample, the memory one sample takes here (iml's table of 2 x
   # shap_sample_size x taxa rows, one column per taxon, and the copies the
   # model makes of it). So the memory used grows with the number of
-  # workers. Each predicts with the model's own thread setting: step 14 sets
-  # the final models to one thread (a linear-algebra library such as
-  # OpenBLAS can still start threads of its own in each worker). The answers
-  # the majority-class stand-in gives in a worker are reported back (perm
-  # and SHAP branches below). The results are the same with any number of
-  # worker processes (see the seeds in the perm and SHAP branches).
+  # workers. Each computes on one thread: the model predicts with its own
+  # thread setting, which step 14 sets to one thread, and
+  # with_importance_workers() starts each worker with OMP_NUM_THREADS set to
+  # 1, so data.table (the table package of mlr3 and iml) uses one thread
+  # there too, instead of half the machine's cores in every worker. This R
+  # session keeps its threads. (OpenBLAS, the library for matrix arithmetic,
+  # keeps its threads in the workers, idle; see with_importance_workers().)
+  # The answers the majority-class stand-in gives in a worker are reported
+  # back (perm and SHAP branches below). The results are the same with any
+  # number of worker processes (see the seeds in the perm and SHAP branches).
   # The workers run only while they work: with_importance_workers()
   # (R/tabflux_prediction_helpers.R) starts them right before FeatureImp in
   # the perm branch, or before the SHAP samples are explained, and stops
