@@ -18,8 +18,9 @@
 #
 # Also here, at the end, because the other helper files and the steps use them:
 # report_note() and report_warning() (notes and warnings the report must show)
-# and write_complete_file() (saves a file that a later run reads back under a
-# temporary name first, so that it is never found cut short).
+# and write_complete_file() (saves a file that a later run, or the report,
+# reads back under a temporary name first, so that it is never found cut
+# short).
 
 # Built-in defaults, one entry per section of config.yaml with the same names
 # and nesting. A key missing from the YAML gets the value listed here; a key
@@ -695,7 +696,11 @@ report_warning <- function(..., call. = FALSE) {
 # start_stand_in_record() and record_stand_in()
 # (R/tabflux_training_helpers.R), run_outer_evaluation()
 # (R/tabflux_evaluation_helpers.R), cfmd_prepare_inputs()
-# (R/tabflux_cfmd_helpers.R) and step 19 (Feature Importance).
+# (R/tabflux_cfmd_helpers.R) and step 19 (Feature Importance). Also by the
+# step runner, for the two files of each step's report_parts/<step>/ folder
+# that are not figures (save_step_output(), R/tabflux_runner_helpers.R):
+# output.rds, which the report reads back when it is rendered, and
+# output.txt, the step's log.
 write_complete_file <- function(writer, object, file, ...) {
   temporary_file <- paste0(file, ".partial-", Sys.getpid(), "-", basename(tempfile("")))
 
@@ -746,7 +751,9 @@ write_complete_file <- function(writer, object, file, ...) {
 #               reads without an error, as a shorter table. A table cut inside
 #               a quoted text reads with the warning "EOF within quoted
 #               string".
-#   Files with another extension are not checked (none is written this way).
+#   Files with another extension are not checked. The only one written this
+#   way is a step's output.txt (the step runner's log of the step, read by
+#   people only); it still gets its final name only once it is written.
 # Reading back costs one more read of the file: a few seconds for the
 # largest, usually a tuning archive (<method>_tuned_instance.rds), and, while
 # it is read, memory for the copy read back, which can be many times the

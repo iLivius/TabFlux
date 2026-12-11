@@ -90,7 +90,11 @@
 #
 # Packages: base R, grDevices, evaluate and knitr (both listed in
 # conda/install_r_packages.R; they also come with rmarkdown, which Quarto needs
-# anyway).
+# anyway). One function from another TabFlux file: write_complete_file() from
+# R/tabflux_config_helpers.R, which save_step_output() uses to write each
+# step's output.rds and output.txt; scripts/tabflux_run_level.R loads that
+# file next to this one (and the tests that call save_step_output() source it
+# first).
 
 
 # ── Which steps run ───────────────────────────────────────────────────────────
@@ -495,6 +499,15 @@ replay_step_figures <- function(result, figure_folder) {
 #                "Warning: ...", "Error: ...".
 # The folder is emptied first, so files of an earlier run of the same step
 # (a resumed run folder) never mix with this run's.
+# output.rds and output.txt come last, each written under a temporary name in
+# the step's folder and renamed once complete (write_complete_file(), in
+# R/tabflux_config_helpers.R, which scripts/tabflux_run_level.R loads next to
+# this file). A run stopped while they are written (Ctrl+C, the Stop button,
+# a stopped job) then leaves no file cut short: the step has a complete
+# output.rds or none, and the report shows a step without one as not run yet.
+# Before, the two files were written straight under their final names: a cut
+# output.rds stopped the report's render with R's bare "error reading from
+# connection", and a cut output.txt showed only part of the log.
 # Output: the step's folder, invisibly. Used by run_level() after each step;
 # show_step_output() reads the files back when the report is rendered.
 save_step_output <- function(result, run_dir) {
@@ -536,9 +549,26 @@ save_step_output <- function(result, run_dir) {
                 items = saved_items,
                 started = result$started,
                 finished = result$finished)
-  saveRDS(saved, file.path(step_folder, "output.rds"))
-  cat(result$log, file = file.path(step_folder, "output.txt"), sep = "")
+  # Same content as a plain saveRDS() and cat() would write; only the way the
+  # files reach their final names differs (see above). output.rds is read
+  # back before the rename, so a file cut short by a full disk stops the run
+  # with a message naming it; output.txt is not read back (only people read
+  # it), but it is renamed only once its writing has ended.
+  write_complete_file(saveRDS, saved, file.path(step_folder, "output.rds"))
+  write_complete_file(write_step_log, result$log, file.path(step_folder, "output.txt"))
   invisible(step_folder)
+}
+
+# Write a step's log into a text file: its entries one after another, as they
+# are (each already ends with a newline, see step_log_entry()).
+# Input:  log  - the log run_step() collected (result$log), a character vector;
+#         file - the file to write: write_complete_file()'s temporary file.
+# Why a function of its own: write_complete_file() calls the writer as
+# writer(object, file); cat() takes the file only as a named argument
+# (cat(log, file = file)), so it cannot be handed over as it is.
+# Output: nothing. Used by save_step_output(), through write_complete_file().
+write_step_log <- function(log, file) {
+  cat(log, file = file, sep = "")
 }
 
 # TRUE when two paths lead to the same folder, however they are written: a

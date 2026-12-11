@@ -8,8 +8,10 @@
 # process, and saves what each step printed and drew in
 # <run folder>/report_parts/<step>/. The report template (analysis/tabflux.qmd)
 # is rendered afterwards and only shows those saved outputs. All the work is
-# done by run_level() in R/tabflux_runner_helpers.R; this file finds that file,
-# calls run_level(), and turns its answer into an exit status.
+# done by run_level() in R/tabflux_runner_helpers.R; this file finds that file
+# (and R/tabflux_config_helpers.R, whose write_complete_file() the runner uses
+# to save each step's output), calls run_level(), and turns its answer into an
+# exit status.
 #
 # How it is started
 # -----------------
@@ -48,8 +50,9 @@
 # learners_best), as the notebook's chunks did.
 
 local({
-  # Find the project root: the first of these folders that holds both this
-  # script and the runner helpers:
+  # Find the project root: the first of these folders that holds this script
+  # and the two helper files it loads below (the runner helpers and
+  # R/tabflux_config_helpers.R):
   #   1. the folder above scripts/, where this script sits. Rscript names the
   #      script it runs among R's start-up arguments, as --file=<path>;
   #   2. TABFLUX_WORKDIR, for when there is no --file= argument (e.g. the
@@ -74,7 +77,8 @@ local({
   for (candidate in candidates) {
     this_script <- file.path(candidate, "scripts", "tabflux_run_level.R")
     helpers <- file.path(candidate, "R", "tabflux_runner_helpers.R")
-    if (file.exists(this_script) && file.exists(helpers)) {
+    config_helpers <- file.path(candidate, "R", "tabflux_config_helpers.R")
+    if (file.exists(this_script) && file.exists(helpers) && file.exists(config_helpers)) {
       project_root <- normalizePath(candidate, winslash = "/")
       break
     }
@@ -90,7 +94,15 @@ local({
   # one, so the steps see none of the runner's objects. Its parent is base R:
   # a step that defines a global object named like a base R function cannot
   # change what the runner calls.
+  # R/tabflux_config_helpers.R goes into the same environment, first: the
+  # runner saves each step's output.rds and output.txt with its
+  # write_complete_file() (under a temporary name, renamed once complete).
+  # That file holds only function definitions, none named like a runner
+  # helper. Step 02 sources it too, into the global environment, for the
+  # steps; the runner keeps its own copy, so that what it calls does not
+  # depend on what the steps define or change.
   runner <- new.env(parent = baseenv())
+  sys.source(file.path(project_root, "R", "tabflux_config_helpers.R"), envir = runner)
   sys.source(file.path(project_root, "R", "tabflux_runner_helpers.R"), envir = runner)
 
   # Run the steps. A step's own error is handled inside run_level() (it

@@ -298,9 +298,11 @@ TabFlux 1.6.0 or earlier, which has no `report_parts/` and cannot be shown. Give
 path ([Rebuild the report](getting-started/interactive.md#rebuild-the-report)).
 
 **The report says "This step has not been run yet."** — the run in that folder stopped
-at an earlier step, and the report was rebuilt by hand (the wrapper builds none for such
-a run). It shows the steps that ran, the failed step with its error, and this line for
-the rest; the failed step's log is in its `report_parts/<step>/output.txt`
+at an earlier step, or was stopped while the step runner saved this step's output (it
+saves a step's `output.rds` complete or not at all), and the report was rebuilt by hand
+(the wrapper builds none for such a run). It shows the steps that ran, the failed step
+with its error, and this line for the rest; the failed step's log is in its
+`report_parts/<step>/output.txt`
 ([Rebuild the report](getting-started/interactive.md#rebuild-the-report)).
 
 ## The cFMD module

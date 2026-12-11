@@ -386,6 +386,17 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   still lose the newest files; see *Troubleshooting*. `tests/test_config_helpers.R`
   checks the new helper, `write_complete_file()`, on writes that fail halfway, are
   stopped, or end normally after leaving an empty or cut-short file.
+- **Fixed: a run stopped while the step runner saved a step's output left it cut
+  short.** After each step the step runner saves `report_parts/<step>/output.rds`, which
+  the report reads, and `output.txt`, the step's log. Both were written straight under
+  their final names, so a run stopped during the write (Ctrl+C, a stopped job) left them
+  cut short: rebuilding the report then stopped with R's bare
+  `error reading from connection`, and `output.txt` held part of the log. Both are now
+  written under a temporary name and renamed once complete, like the files a rerun reads
+  back (entry above): each file is saved complete or not at all, and a rebuilt report
+  shows a step without `output.rds` as not run yet. The files hold the same content as
+  before. The step runner now loads `R/tabflux_config_helpers.R`, where the helper
+  lives, next to its own helpers.
 - **Fixed: the warning about inner folds without a class never appeared.** With
   `dataset.group` set, the inner (tuning) folds hold out whole groups and are not
   stratified by class, so a class found in one group only, or in a few groups that end

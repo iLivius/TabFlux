@@ -15,7 +15,9 @@
 #      devices, random numbers, global objects, options);
 #   4. save_step_output() writes 3000 x 2100 pixel figures, output.rds and
 #      output.txt, and stops when a figure cannot be copied into the run
-#      folder;
+#      folder; a write of output.rds or output.txt stopped halfway leaves no
+#      file cut short and no temporary file (the report then shows the step
+#      as not run yet);
 #   5. show_step_output() writes Quarto's exact markup, including knitr's
 #      end-of-text rule and fence lengths;
 #   6. tabflux_steps, scripts/steps/ and the report's chunks agree, the figure
@@ -27,11 +29,12 @@
 #      whatever TABFLUX_WORKDIR names, refuses a different run folder, saves a
 #      failed step's output, fails and saves a step whose figure cannot be
 #      written, writes nothing for a failure before the run folder exists (not
-#      even into the folder the wrapper named), and leaves no runner objects
-#      for the steps to see.
+#      even into the folder the wrapper named), leaves no runner objects for
+#      the steps to see, and does not take a folder without
+#      R/tabflux_config_helpers.R (which it loads) for the project.
 # Whether the whole chain gives the same HTML as Quarto rendering the same code
 # is checked by tests/test_runner_fidelity.R.
-source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning()
+source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), write_complete_file()
 source(file.path("R", "tabflux_runner_helpers.R"))
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
 
@@ -256,6 +259,12 @@ invisible(grDevices::dev.off(callers_device))   # invisible(): no "null device" 
 setwd(old_folder)
 
 # ── 4. save_step_output(): figures, output.rds, output.txt ────────────────────
+# The temporary files write_complete_file() writes before it renames them
+# ("<file>.partial-<process id>-<random part>") still in a step's folder;
+# none may be left after a save, however it ends.
+temporary_files_in <- function(folder) {
+  list.files(folder, pattern = "[.]partial-", all.files = TRUE)
+}
 run_dir <- tempfile("run_")
 dir.create(run_dir)
 figure_step <- write_step(c('cat("text before\\n")', 'plot(1:10)', 'cat("text after\\n")'), "04_figure_step")
@@ -277,6 +286,7 @@ ok("output.rds keeps the text items as they were printed",
    identical(saved$items[[1]], list(type = "text", text = "text before\n")))
 ok("output.txt is the readable log",
    identical(readLines(file.path(step_folder, "output.txt")), c("text before", "[figure 01]", "text after")))
+ok("a save leaves no temporary file in the step's folder", length(temporary_files_in(step_folder)) == 0)
 
 # The way run_level() saves: figures replayed right after the step into a
 # temporary folder, moved into the run folder later. Same file, byte for byte.
@@ -306,6 +316,73 @@ copy_error <- tryCatch({
 ok("save_step_output() stops when a figure cannot be copied, before saving output.rds",
    startsWith(copy_error, "could not copy the figure") &&
      !file.exists(file.path(run_dir, "report_parts", "04_lost_figure", "output.rds")))
+
+# A write stopped halfway: the user stops the run (Ctrl+C, the Stop button of
+# RStudio or Positron) while save_step_output() writes output.rds or
+# output.txt. Both are written under a temporary name and renamed once
+# complete (write_complete_file()), so the stop must leave no file cut short
+# under the final name, and no temporary file. The stop is simulated as in
+# tests/test_config_helpers.R: a stand-in writer writes the first half of the
+# file, then signals an "interrupt" condition, as R does when the user stops
+# it. The stand-in replaces saveRDS() (or cat()) for one call only: defined in
+# the global environment, where this test sourced the runner helpers, it is
+# the one save_step_output() finds, and it is removed right after. When the
+# two files are written straight under their final names (as before), the
+# half-written file stays there and these tests fail: a cut output.rds then
+# stops show_step_output(), and so the report's render, with R's bare "error
+# reading from connection".
+signal_interrupt <- function() {
+  signalCondition(structure(class = c("interrupt", "condition"), list(message = "", call = NULL)))
+}
+cut_step <- write_step(sprintf('cat("printed line %d\\n")', 1:50), "04_cut_write")
+cut_result <- run_step_quietly(cut_step, analysis_dir)
+
+# output.rds: the stand-in for saveRDS() writes half of the serialized object.
+cut_rds_dir <- tempfile("run_")
+dir.create(cut_rds_dir)
+saveRDS <- function(object, file, ...) {
+  object_bytes <- serialize(object, NULL)
+  writeBin(object_bytes[seq_len(length(object_bytes) %/% 2)], file)
+  signal_interrupt()
+}
+cut_rds <- tryCatch({
+  save_step_output(cut_result, cut_rds_dir)
+  "not stopped"
+}, interrupt = function(i) "stopped")
+rm(saveRDS)
+cut_rds_folder <- file.path(cut_rds_dir, "report_parts", "04_cut_write")
+ok("a write of output.rds stopped halfway leaves no output.rds and no temporary file",
+   identical(cut_rds, "stopped") &&
+     !file.exists(file.path(cut_rds_folder, "output.rds")) &&
+     length(temporary_files_in(cut_rds_folder)) == 0)
+ok("... and the report then shows the step as not run yet, instead of stopping on a cut file",
+   identical(printed_by(show_step_output(cut_rds_dir, "04_cut_write")),
+             "::: {.cell}\n\n*This step has not been run yet.*\n\n:::\n"))
+
+# output.txt: the stand-in for cat() writes the first half of the log when it
+# writes into output.txt (or its temporary file) and passes every other call
+# on to R's own cat().
+cut_txt_dir <- tempfile("run_")
+dir.create(cut_txt_dir)
+cat <- function(..., file = "", sep = " ", fill = FALSE, labels = NULL, append = FALSE) {
+  if (is.character(file) && startsWith(basename(file), "output.txt")) {
+    log_text <- paste(c(...), collapse = "")
+    base::cat(substr(log_text, 1, nchar(log_text) %/% 2), file = file)
+    signal_interrupt()
+  }
+  base::cat(..., file = file, sep = sep, fill = fill, labels = labels, append = append)
+}
+cut_txt <- tryCatch({
+  save_step_output(cut_result, cut_txt_dir)
+  "not stopped"
+}, interrupt = function(i) "stopped")
+rm(cat)
+cut_txt_folder <- file.path(cut_txt_dir, "report_parts", "04_cut_write")
+ok("a write of output.txt stopped halfway leaves no output.txt and no temporary file; output.rds is complete",
+   identical(cut_txt, "stopped") &&
+     !file.exists(file.path(cut_txt_folder, "output.txt")) &&
+     length(temporary_files_in(cut_txt_folder)) == 0 &&
+     identical(readRDS(file.path(cut_txt_folder, "output.rds"))$items, cut_result$items))
 
 # ── 5. show_step_output(): Quarto's markup ────────────────────────────────────
 text_cases_step <- write_step(c(
@@ -414,8 +491,9 @@ if (isTRUE(file.symlink(folder_a, link_to_a))) {
 ok("same_folder(): two different folders fail", !same_folder(folder_a, file.path(folders, "b")))
 
 # ── 8. The entry point on a toy project, in a separate R process ──────────────
-# A throw-away project with the entry point, the runner helpers and one dummy
-# file per step name. Each dummy prints its name and stops when the variable
+# A throw-away project with the entry point, the two helper files it loads
+# (the runner helpers and R/tabflux_config_helpers.R) and one dummy file per
+# step name. Each dummy prints its name and stops when the variable
 # TOY_FAIL_STEP names it; step 02 draws a figure; step 03 makes the run folder
 # ../out/run_1 (from analysis/) and names it in save_dir, like the real step 03;
 # step 19 writes down the global objects it can see. The step named by
@@ -428,7 +506,8 @@ make_toy_project <- function(flaky_figure_step = "") {
   for (folder in c("analysis", "R", file.path("scripts", "steps"), "out")) {
     dir.create(file.path(root, folder), recursive = TRUE)
   }
-  file.copy(file.path("R", "tabflux_runner_helpers.R"), file.path(root, "R"))
+  file.copy(file.path("R", c("tabflux_runner_helpers.R", "tabflux_config_helpers.R")),
+            file.path(root, "R"))
   file.copy(file.path("scripts", "tabflux_run_level.R"), file.path(root, "scripts"))
   for (step in tabflux_steps) {
     code <- c(sprintf('cat("this is %s\\n")', step),
@@ -528,6 +607,19 @@ ok("entry point: the steps come from the entry point's own copy, whatever TABFLU
    own_copy_run$status == 0 &&
      dir.exists(file.path(own_root, "out", "run_1", "report_parts")) &&
      !dir.exists(file.path(other_root, "out", "run_1")))
+
+# A copy without R/tabflux_config_helpers.R. The entry point loads that file
+# (the runner saves each step's output with its write_complete_file()), so
+# such a folder is not taken for the project: the entry point says it cannot
+# find the TabFlux folder, as for any incomplete copy, instead of stopping on
+# R's "cannot open file" error, and runs no step.
+no_config_root <- make_toy_project()
+unlink(file.path(no_config_root, "R", "tabflux_config_helpers.R"))
+no_config_run <- run_entry_point(no_config_root)
+ok("entry point: a folder without R/tabflux_config_helpers.R is not taken for the project, and no step runs",
+   no_config_run$status == 1 &&
+     any(grepl("Could not find the TabFlux folder", no_config_run$console, fixed = TRUE)) &&
+     !dir.exists(file.path(no_config_root, "out", "run_1")))
 
 # A run folder that is not the one the wrapper expects.
 mismatch_root <- make_toy_project()
