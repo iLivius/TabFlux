@@ -174,6 +174,10 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
 # A nested fold skipped on a rerun also repeats the warning about inner folds
 # without a class (report_inner_folds_without_class(),
 # R/tabflux_training_helpers.R), from its saved tunings.
+# With preprocessing.smote: smote or adasyn, a note says where the class
+# balancing lowers K because a training part keeps too few samples of the
+# smaller class: for a nested fold in the note on its tuning, otherwise once
+# per learner and fold (outer_fold_k_note_text(), training helpers).
 #
 # Input:  task            – the FULL task (all candidate taxa), the one the
 #                           outer resampling was instantiated on
@@ -260,6 +264,21 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       ), call. = FALSE)
     }
 
+    # With evaluation.nested false, each learner is refitted below on the
+    # fold's training part with the settings chosen on the whole training
+    # data. With preprocessing.smote: smote or adasyn, the chosen K can need
+    # more samples of the smaller class than this training part keeps; the
+    # class balancing then lowers K for that fit (PipeOpSmoteCapped,
+    # R/tabflux_training_helpers.R), and a note says so. Given here, before
+    # the check for saved predictions, so that a rerun that skips the fold
+    # gives it again. (A nested fold gets the note of its own tuning.)
+    if (!nested) {
+      for (m in names(methods)) {
+        k_note <- outer_fold_k_note_text(i, m, learners_best[[m]], fold_train)
+        if (!is.null(k_note)) report_note(k_note)
+      }
+    }
+
     # Resume: if every learner's prediction for this fold is on disk, reuse it,
     # but only if it predicts the samples this fold holds out now. The split
     # into folds is seeded (seed + 300, notebook), so a re-render with the
@@ -331,7 +350,8 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
             task = saved_tuning$objective$task,
             resampling = saved_tuning$objective$resampling,
             dir = fold_dir,
-            learner = saved_tuning$objective$learner
+            learner = saved_tuning$objective$learner,
+            search_space = saved_tuning$search_space
           )
         }
       }

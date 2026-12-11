@@ -15,7 +15,10 @@
 # about an outer fold whose training part lacks a class, which names the
 # learners that stop there (outer_fold_class_warning_text()), that every class
 # balancing setting step 10 tunes exists on its pipeop and that step 10 stops a run in
-# which preprocessing.smote: blsmote would balance, that a package a run loads
+# which preprocessing.smote: blsmote would balance, the class balancing of
+# smote and adasyn that lowers K where a training part keeps too few samples
+# of the smaller class (PipeOpSmoteCapped, PipeOpADASCapped), also in a
+# worker process, and its notes, that a package a run loads
 # (mlr3fselect) does not make the stand-in answer, that the stand-in's answers
 # in the worker processes of permutation importance and of SHAP reach the
 # main R process (build_predict_probabilities(), collect_stand_in_rows(),
@@ -1196,6 +1199,167 @@ stopifnot(is.environment(blsmote_three_classes), identical(blsmote_three_classes
           is.environment(blsmote_even), identical(blsmote_even$smote, "none"),
           is.environment(smote_uneven), identical(smote_uneven$smote, "smote"))
 cat("PASS: blsmote on three classes still becomes balance and on even classes none, and smote still runs\n")
+
+# ── class balancing that lowers K where a training part keeps few samples ───
+# SMOTE and ADASYN (smotefamily, inside po("smote") and po("adas")) make each
+# new sample between a sample of the smaller class and one of its K nearest
+# neighbours in that class, so they need K + 1 such samples. With K or fewer
+# they can make rows of missing values, on which glmnet, kknn, svm and mlp
+# stop and ranger and xgboost are fitted without a word. Up to 1.7.0 step 10
+# tuned K from 2 up to 5 with po("smote") and po("adas"), although the
+# training part of a fold can keep fewer samples. Step 10 now uses
+# PipeOpSmoteCapped and PipeOpADASCapped (R/tabflux_training_helpers.R),
+# which lower K to the samples minus one in such a fit, or leave the part
+# unbalanced when there are too few even for the smallest K (SMOTE 1,
+# ADASYN 2). The toy tasks: 40 samples "neg" and a few "pos".
+balancing_task <- function(n_pos) {
+  set.seed(21)
+  balancing_table <- data.frame(taxon01 = rnorm(40 + n_pos), taxon02 = rnorm(40 + n_pos),
+                                target = factor(c(rep("neg", 40), rep("pos", n_pos)), levels = c("neg", "pos")))
+  mlr3::as_task_classif(balancing_table, target = "target", id = "balancing")
+}
+# The rows a balancing pipeop makes from a task, under a fixed seed.
+balanced_rows <- function(pipeop, task) {
+  set.seed(8)
+  pipeop$train(list(task$clone(deep = TRUE)))[[1]]$data()
+}
+# With enough samples (10 "pos", K = 5) the rows are exactly those of
+# po("smote") and po("adas"): a run in which every fit had enough samples
+# keeps its numbers.
+task_pos10 <- balancing_task(10)
+stopifnot(identical(balanced_rows(PipeOpSmoteCapped$new(param_vals = list(K = 5, dup_size = 2)), task_pos10),
+                    balanced_rows(po("smote", K = 5, dup_size = 2), task_pos10)),
+          identical(balanced_rows(PipeOpADASCapped$new(param_vals = list(K = 5)), task_pos10),
+                    balanced_rows(po("adas", K = 5), task_pos10)))
+cat("PASS: with enough samples of the smaller class, the balancing gives exactly the rows of po('smote') and po('adas')\n")
+# 3 "pos" and K = 5: the rows of K = 2, without missing values; the value
+# tried (5) is set again afterwards, as the tuning archive shows it.
+task_pos3 <- balancing_task(3)
+smote_capped <- PipeOpSmoteCapped$new(param_vals = list(K = 5, dup_size = 2))
+smote_capped_rows <- balanced_rows(smote_capped, task_pos3)
+adas_capped_rows <- balanced_rows(PipeOpADASCapped$new(param_vals = list(K = 5)), task_pos3)
+stopifnot(identical(smote_capped_rows, balanced_rows(po("smote", K = 2, dup_size = 2), task_pos3)),
+          nrow(smote_capped_rows) > task_pos3$nrow, !anyNA(smote_capped_rows),
+          smote_capped$param_set$values$K == 5,
+          identical(adas_capped_rows, balanced_rows(po("adas", K = 2), task_pos3)),
+          nrow(adas_capped_rows) > task_pos3$nrow, !anyNA(adas_capped_rows))
+cat("PASS: with 3 samples of the smaller class and K = 5, both lower K to 2 for the fit, make no missing values, and keep K = 5 as set\n")
+# 2 "pos": SMOTE with K = 1, ADASYN (which needs K = 2) leaves the task as it
+# is; 1 "pos": both leave it as it is.
+task_pos2 <- balancing_task(2)
+task_pos1 <- balancing_task(1)
+stopifnot(identical(balanced_rows(PipeOpSmoteCapped$new(param_vals = list(K = 3)), task_pos2),
+                    balanced_rows(po("smote", K = 1), task_pos2)),
+          nrow(balanced_rows(PipeOpADASCapped$new(param_vals = list(K = 3)), task_pos2)) == task_pos2$nrow,
+          nrow(balanced_rows(PipeOpSmoteCapped$new(param_vals = list(K = 3)), task_pos1)) == task_pos1$nrow,
+          nrow(balanced_rows(PipeOpADASCapped$new(param_vals = list(K = 3)), task_pos1)) == task_pos1$nrow)
+cat("PASS: with 2 samples SMOTE uses K = 1 and ADASYN balances nothing; with 1 sample neither does\n")
+# Step 10 puts them in the graph, under the ids the search space and step 14
+# use.
+adasyn_uneven <- run_step10("adasyn", c(rep("neg", 40), rep("pos", 10)))
+stopifnot(inherits(smote_uneven$training_preprocessing_pipe$pipeops[["smote"]], "PipeOpSmoteCapped"),
+          inherits(adasyn_uneven$training_preprocessing_pipe$pipeops[["adas"]], "PipeOpADASCapped"))
+cat("PASS: step 10 builds the graph with PipeOpSmoteCapped and PipeOpADASCapped, ids smote and adas\n")
+# The fits of a tuning run in worker processes, where these helpers are not
+# sourced: the pipeop must work there from what the learner carries.
+capped_learner <- function(k) {
+  graph_learner <- mlr3::as_learner(PipeOpSmoteCapped$new() %>>% mlr3::lrn("classif.kknn", predict_type = "prob"))
+  graph_learner$param_set$values$smote.K <- k
+  graph_learner
+}
+future::plan(future::multisession, workers = 2)
+worker_result <- mlr3::resample(task_pos3, capped_learner(5L), mlr3::rsmp("holdout", ratio = 1))
+future::plan(future::sequential)
+stopifnot(nrow(worker_result$errors) == 0)
+cat("PASS: a learner holding PipeOpSmoteCapped is fitted in a worker process with K lowered there\n")
+
+# The notes. The fits run in worker processes, so the notes come from the
+# main R process: report_inner_folds_without_class() gives one per tuning
+# when some inner folds keep too few samples for the largest K tried
+# (inner_folds_k_note_text()), and run_outer_evaluation() one per learner and
+# outer fold whose refit lowers the chosen K (outer_fold_k_note_text()). On
+# the grouped binary toy above (pos: 4 samples, all in field 6, 6 fields),
+# the 5 leave-one-group-out folds that keep pos keep 4 samples of it, too
+# few for K = 5; the fold without pos is the missing-class warning's case.
+# The notes an expression gives (report_note() outside a report is an R
+# message, whose text ends with a newline, dropped here); its warnings are
+# muffled.
+catch_notes <- function(expr) {
+  texts <- character()
+  value <- withCallingHandlers(suppressWarnings(expr), message = function(m) {
+    texts <<- c(texts, sub("\n$", "", conditionMessage(m)))
+    invokeRestart("muffleMessage")
+  })
+  texts
+}
+k_search_space <- function(largest_k) paradox::ps(smote.K = paradox::p_int(2L, largest_k))
+binary_k_notes <- catch_notes(report_inner_folds_without_class("kknn", rare_binary_task, binary_folds, rare_dir,
+                                                                learner = capped_learner(2L), search_space = k_search_space(5L)))
+binary_k_text <- "kknn, tuning: in 5 of 6 inner folds the training part keeps only 4 samples of its smaller class, too few for the class balancing of preprocessing.smote: smote with K up to 5, which needs K + 1 of them. In those folds a larger K is lowered to the number of samples minus one."
+uncapped_learner <- mlr3::as_learner(po("smote") %>>% mlr3::lrn("classif.kknn", predict_type = "prob"))
+stopifnot(identical(binary_k_notes, binary_k_text),
+          length(catch_notes(report_inner_folds_without_class("kknn", rare_binary_task, binary_folds, rare_dir,
+                                                              learner = capped_learner(2L)))) == 0,
+          length(catch_notes(report_inner_folds_without_class("kknn", rare_binary_task, binary_folds, rare_dir,
+                                                              learner = capped_learner(2L), search_space = k_search_space(3L)))) == 0,
+          length(catch_notes(report_inner_folds_without_class("kknn", rare_binary_task, binary_folds, rare_dir,
+                                                              learner = uncapped_learner, search_space = k_search_space(5L)))) == 0)
+cat("PASS: the note on K counts the inner folds with too few samples for the largest K tried; no search space, a K that fits or po('smote') give none\n")
+# pos with 1 sample in field 5 and 2 in field 6: the fold that holds out
+# field 6 keeps a single sample, so the note adds that such a part is left
+# unbalanced (ADASYN: two samples or fewer).
+few_pos <- rare_binary
+few_pos$target <- factor(rep("neg", nrow(few_pos)), levels = c("neg", "pos"))
+few_pos$target[few_pos$group == "field5"][1] <- "pos"
+few_pos$target[few_pos$group == "field6"][1:2] <- "pos"
+few_pos_task <- mlr3::as_task_classif(few_pos, target = "target", id = "few_pos")
+few_pos_task$set_col_roles("group", "group")
+few_pos_folds <- mlr3::rsmp("loo")$instantiate(few_pos_task)
+adas_learner <- mlr3::as_learner(PipeOpADASCapped$new() %>>% mlr3::lrn("classif.kknn", predict_type = "prob"))
+few_pos_smote_note <- catch_notes(report_inner_folds_without_class("kknn", few_pos_task, few_pos_folds, rare_dir,
+                                                                    learner = capped_learner(2L), search_space = k_search_space(5L)))
+few_pos_adas_note <- catch_notes(report_inner_folds_without_class("kknn", few_pos_task, few_pos_folds, rare_dir,
+                                                                   learner = adas_learner,
+                                                                   search_space = paradox::ps(adas.K = paradox::p_int(2L, 5L))))
+stopifnot(startsWith(few_pos_smote_note, "kknn, tuning: in 6 of 6 inner folds the training part keeps only 1 to 3 samples of its smaller class"),
+          endsWith(few_pos_smote_note, "and a training part with a single sample of that class is left unbalanced."),
+          grepl("preprocessing.smote: adasyn with K up to 5", few_pos_adas_note, fixed = TRUE),
+          endsWith(few_pos_adas_note, "and a training part with two samples or fewer of that class is left unbalanced."))
+cat("PASS: where a fold keeps too few samples even for the smallest K, the note says that part is left unbalanced\n")
+# The outer-fold note, for the refit of the chosen settings in a run with
+# evaluation.nested false: chosen K = 4 on a training part with 3 samples of
+# pos lowers K to 2; with 1 sample the fit is left unbalanced; K = 2 fits.
+stopifnot(identical(outer_fold_k_note_text(2L, "kknn", capped_learner(4L), task_pos3),
+                    "kknn, outer fold 2: the training part keeps only 3 samples of its smaller class, too few for the class balancing of preprocessing.smote: smote with the chosen K of 4, which needs K + 1 of them; for this fit K is lowered to 2."),
+          endsWith(outer_fold_k_note_text(2L, "kknn", capped_learner(4L), task_pos1), "; this fit is left unbalanced."),
+          grepl("keeps only 1 sample of its smaller class", outer_fold_k_note_text(2L, "kknn", capped_learner(4L), task_pos1),
+                fixed = TRUE),
+          is.null(outer_fold_k_note_text(2L, "kknn", capped_learner(2L), task_pos3)),
+          is.null(outer_fold_k_note_text(2L, "kknn", mlr3::lrn("classif.kknn"), task_pos3)))
+cat("PASS: the outer-fold note names the fold, the chosen K and the K used, and is left out where K fits\n")
+# In a tuning: train_methods() hands the search space to the check before a
+# new tuning and for a tuning read back from disk. Tuned with K from 2 to 5
+# on the grouped binary toy, kknn is fitted on every fold; with po("smote")
+# instead, rows of missing values could stop it. dup_size (new samples per
+# real one) is fixed at 1, the lowest value step 10 tunes: with its default,
+# 0 ("enough to balance the classes"), SMOTE stops with "invalid arguments"
+# on the fold left with a single class (the missing-class warning's case),
+# with po("smote") as before.
+capped_smote_pipe <- function() {
+  po("colroles", new_role = list(group = character(0))) %>>% PipeOpSmoteCapped$new(param_vals = list(dup_size = 1L))
+}
+tune_rare_capped <- function(dir) {
+  tune_rare("kknn", rare_binary_task, rare_binary, dir,
+            preprocessing_pipe = capped_smote_pipe(), preproc_params = list(smote.K = p_int(2L, 5L)),
+            learner_fallback = FALSE, target_type = "binary", prior_correction = FALSE)
+}
+capped_dir <- file.path(rare_dir, "smote_capped")
+capped_first_run <- tune_rare_capped(capped_dir)
+capped_rerun <- tune_rare_capped(capped_dir)
+stopifnot(is.null(capped_first_run$error),
+          sum(sub("\n$", "", capped_first_run$notes) == binary_k_text) == 1,
+          sum(sub("\n$", "", capped_rerun$notes) == binary_k_text) == 1)
+cat("PASS: a tuning with K up to 5 on folds with 4 samples runs through, with the note before the tuning and again when read back\n")
 
 # ── with learner_fallback, the packages of a run do not trip the stand-in ────
 # A run loads mlr3fselect (step 02), which adds a column role

@@ -19,7 +19,9 @@
 #      other samples than the fold uses now. A temporary file left in a fold
 #      folder by a run killed while saving is not read. An outer fold whose
 #      training part lacks a class is recorded, and its warning names the
-#      learner that stops there (glmnet).
+#      learner that stops there (glmnet). An outer fold whose refit needs a
+#      smaller K for the class balancing (SMOTE) is fitted with it, with a
+#      note, given again by a rerun that skips it.
 #   4. With preprocessing.learner_fallback, the folds the majority-class
 #      stand-in answered for are flagged, recorded next to their predictions
 #      (the others recorded as "none"), and still flagged, and warned about
@@ -30,7 +32,9 @@
 #      lacks a class is given again when a rerun skips the saved folds, also
 #      with preprocessing.smote: adasyn (its text needs the learner kept in
 #      the saved tuning); a skipped fold whose saved tuning is missing gets a
-#      note instead.
+#      note instead. With preprocessing.smote: smote, the note on the K of
+#      the class balancing is given again too (it needs the search space kept
+#      in the saved tuning).
 suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3tuning); library(mlr3pipelines)
   library(mlr3hyperband)   # train_methods() tunes ranger with tnr("hyperband")
@@ -348,6 +352,67 @@ ok("an outer fold without a class: the warning names glmnet, its error and prepr
      grepl("or set preprocessing.learner_fallback: true", outer_u_warning, fixed = TRUE) &&
      is.character(glmnet_u_error) && grepl("1 or 0 observations", glmnet_u_error, fixed = TRUE))
 
+# ── an outer fold whose refit lowers the chosen K of the class balancing ─────
+# With evaluation.nested false, each outer fold refits the settings chosen on
+# the whole training data. SMOTE needs K + 1 samples of the smaller class;
+# where the fold's training part keeps fewer, PipeOpSmoteCapped
+# (R/tabflux_training_helpers.R) lowers K for that fit, and
+# run_outer_evaluation() gives a note per learner and fold
+# (outer_fold_k_note_text()). Here pos has 4 samples in g1 and 2 in g2, and
+# the chosen K is 4: the fold that holds out g1 keeps 2 (K lowered to 1), the
+# one that holds out g2 keeps 4 (K lowered to 3), the other two keep all 6.
+# With po("smote") these refits could make rows of missing values, on which
+# kknn stops.
+set.seed(12)
+dt_k <- data.table::data.table(
+  target = factor(c(rep("neg", 40), rep("pos", 6)), levels = c("neg", "pos")),
+  group  = c(rep(c("g1", "g2", "g3", "g4"), each = 10), rep("g1", 4), rep("g2", 2)))
+for (j in 1:3) dt_k[[paste0("f", j)]] <- rnorm(46)
+tsk_k <- mlr3::as_task_classif(dt_k, target = "target"); tsk_k$set_col_roles("group", "group")
+rs_k <- mlr3::rsmp("loo"); rs_k$instantiate(tsk_k)
+kknn_capped <- mlr3::as_learner(mlr3pipelines::po("colroles", new_role = list(group = character(0))) %>>%
+                                  PipeOpSmoteCapped$new() %>>% mlr3::lrn("classif.kknn", predict_type = "prob"))
+kknn_capped$param_set$values$smote.K <- 4L
+k_notes <- character()
+k_result <- withCallingHandlers(
+  {
+    k_run <- NULL
+    invisible(capture.output(k_run <- run_outer_evaluation(task = tsk_k, outer_resampling = rs_k, methods = c(kknn = "k-nearest neighbours"),
+      nested = FALSE, selecting = FALSE, learners_best = list(kknn = kknn_capped),
+      selected_feats = NULL, train_args = list(), fs_args = list(seed = 1, num_threads = 1),
+      save_dir = file.path(tempdir(), "lowered_k"))))
+    k_run
+  },
+  message = function(m) {
+    k_notes <<- c(k_notes, sub("\n$", "", conditionMessage(m)))   # message() ends the text with a newline
+    invokeRestart("muffleMessage")
+  })
+k_note_lines <- grep("^kknn, outer fold [0-9]+: the training part keeps only", k_notes, value = TRUE)
+ok("an outer fold whose refit needs more samples than it keeps: K is lowered, the fold is predicted, and a note says so",
+   length(k_note_lines) == 2 &&
+     sum(grepl("keeps only 2 samples of its smaller class, too few for the class balancing of preprocessing.smote: smote with the chosen K of 4, which needs K + 1 of them; for this fit K is lowered to 1.",
+               k_note_lines, fixed = TRUE)) == 1 &&
+     sum(grepl("keeps only 4 samples of its smaller class", k_note_lines, fixed = TRUE) &
+           endsWith(k_note_lines, "K is lowered to 3.")) == 1 &&
+     nrow(k_result$results) == 4)
+# A rerun into the same folder skips the four folds, as their predictions are
+# saved. The two notes must come again, so that the report of a resumed run
+# says what the first run said: run_outer_evaluation() gives them before it
+# looks for saved predictions.
+k_rerun_notes <- character()
+withCallingHandlers(
+  invisible(capture.output(run_outer_evaluation(task = tsk_k, outer_resampling = rs_k, methods = c(kknn = "k-nearest neighbours"),
+    nested = FALSE, selecting = FALSE, learners_best = list(kknn = kknn_capped),
+    selected_feats = NULL, train_args = list(), fs_args = list(seed = 1, num_threads = 1),
+    save_dir = file.path(tempdir(), "lowered_k")))),
+  message = function(m) {
+    k_rerun_notes <<- c(k_rerun_notes, sub("\n$", "", conditionMessage(m)))
+    invokeRestart("muffleMessage")
+  })
+ok("a rerun that skips those folds gives the same notes again",
+   identical(sort(grep("^kknn, outer fold [0-9]+: the training part keeps only", k_rerun_notes, value = TRUE)),
+             sort(k_note_lines)))
+
 # ── outer folds: the correction uses each fold's OWN training frequencies ─────
 set.seed(11)
 dt_p <- data.table::data.table(target = factor(c(rep("a", 60), rep("b", 20), rep("c", 10))),
@@ -624,5 +689,42 @@ ok("nested, adasyn: a rerun that skips the saved folds repeats the warnings, wit
    length(pos_inner_first) == 3 &&
      all(grepl(adasyn_text, pos_inner_resumed, fixed = TRUE)) &&
      identical(sort(pos_inner_resumed), sort(pos_inner_first)))
+
+# The same nested runs with preprocessing.smote: smote on a binary target, for
+# the note on the K of the class balancing (inner_folds_k_note_text(),
+# R/tabflux_training_helpers.R). pos has 3 samples in site 1 and 2 in site 2,
+# against neg. The inner folds of each outer fold hold out one of its three
+# sites, and in every outer fold two of them keep 2 or 3 samples of pos, too
+# few for K up to 4: PipeOpSmoteCapped lowers K there, and the tuning of each
+# outer fold gets a note. A rerun skips every fold, as their predictions are
+# saved: the notes must come again, from the search space kept in each saved
+# tuning, which run_outer_evaluation() hands to the check.
+dt_k4 <- copy(dt_rare)
+dt_k4$target <- factor(rep("neg", nrow(dt_k4)), levels = c("neg", "pos"))
+dt_k4$target[dt_k4$group == "site1"][1:3] <- "pos"
+dt_k4$target[dt_k4$group == "site2"][1:2] <- "pos"
+task_k4 <- as_task_classif(as_data_backend(dt_k4, primary_key = seq_len(nrow(dt_k4))),
+                           target = "target", id = "rare_k4")
+task_k4$set_col_roles("group", "group")
+task_k4$col_roles$feature <- setdiff(task_k4$col_roles$feature, "group")
+k4_args <- rare_args
+k4_args$learners <- build_classification_learners(rare_methods, seed = 1, num_jobs = 1)$learners
+# dup_size (new samples per real one) fixed at 1: with its default, 0, SMOTE
+# stops on the inner fold left without pos (as po("smote") does).
+k4_args$preprocessing_pipe <- po("colroles", new_role = list(group = character(0))) %>>%
+  PipeOpSmoteCapped$new(param_vals = list(dup_size = 1L))
+k4_args$preproc_params <- list(smote.K = p_int(2L, 4L))
+k4_args$tab <- as.data.frame(dt_k4)
+k4_args$eval_metrics <- get_eval_metrics("binary")
+k4_outer <- build_outer_resampling("lodo", 10, 3, min(table(dt_k4$target)), task_k4)
+k4_nested_dir <- file.path(tempdir(), "rare_nested_smote_k")
+unlink(k4_nested_dir, recursive = TRUE)
+k4_first <- run_rare_nested(task_k4, k4_outer, k4_args, k4_nested_dir)
+k4_resumed <- run_rare_nested(task_k4, k4_outer, k4_args, k4_nested_dir)
+k_note_start <- "^kknn, outer fold [0-9], tuning: in 2 of 3 inner folds the training part keeps only .* with K up to 4"
+k4_notes_first <- sub("\n$", "", grep(k_note_start, k4_first$notes, value = TRUE))
+k4_notes_resumed <- sub("\n$", "", grep(k_note_start, k4_resumed$notes, value = TRUE))
+ok("nested, smote: the tuning of each outer fold gets the note on K, and a rerun that skips the saved folds gives it again",
+   length(k4_notes_first) == 4 && identical(sort(k4_notes_resumed), sort(k4_notes_first)))
 
 cat("\nAll evaluation-helper tests passed.\n")

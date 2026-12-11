@@ -10,7 +10,12 @@
 # search ranges, unused while that stop is in place, now name dupSize (the
 # notebook's dup_size does not exist, and the tuning ignored it) and start C at
 # 2 (C = 1 always fails); the comments above the stop and on those ranges say
-# why.
+# why. preprocessing.smote: smote and adasyn now use PipeOpSmoteCapped and
+# PipeOpADASCapped (R/tabflux_training_helpers.R) instead of po("smote") and
+# po("adas"): where a fold's training part keeps K or fewer samples of the
+# smaller class, they lower K for that fit, or leave the part unbalanced,
+# instead of making rows of missing values; the comments above them and on the K
+# range, which assumed folds stratified by class, say so.
 #
 # What it is for
 #   Defines the preprocessing in front of every learner: drop constant and redundant
@@ -50,9 +55,10 @@
 #      correlation filters, infogain = information-gain filter, minimal or TRUE =
 #      no filter; minimal is forced when selecting is on), scaling to mean 0 and
 #      SD 1, then balancing, after dropping the group role on a grouped task (a
-#      synthetic sample belongs to no study). With filtering FALSE the table
-#      passes through unchanged (no robustify, filter or scaling); only
-#      balancing, if on, is added.
+#      synthetic sample belongs to no study). smote and adasyn lower K in a fit
+#      whose training part has too few samples of the smaller class (see the
+#      header above). With filtering FALSE the table passes through unchanged
+#      (no robustify, filter or scaling); only balancing, if on, is added.
 #   4. Strips mlr3torch's "lazy_tensor" type from each step (matters only when the
 #      MLP is picked) and prints the graph.
 #   5. Sets the search ranges of the preprocessing settings tuned together with
@@ -270,9 +276,17 @@ if (filtering != FALSE) {
 smote_pipe <- NULL
 if (apply_smote && smote %in% c("smote", "blsmote", "adasyn", "balance")) {
   smote_pipe <- switch(smote,
-    smote   = po("smote"),
+    # po("smote") and po("adas") with K lowered, in each fit, to one less
+    # than the samples of the smaller class where K is larger (or no new
+    # samples where they are too few even for the smallest K): the training
+    # part of a fold can keep fewer of them than the search range below
+    # assumes, and with K samples or fewer smotefamily can make rows of
+    # missing values. Where K fits, they run exactly as po("smote") and po("adas").
+    # The ids stay "smote" and "adas". See PipeOpSmoteCapped in
+    # R/tabflux_training_helpers.R.
+    smote   = PipeOpSmoteCapped$new(),
     blsmote = po("blsmote"),
-    adasyn  = po("adas"),
+    adasyn  = PipeOpADASCapped$new(),
     # classbalancing resamples rows so every class reaches the size of the
     # largest one: it copies existing samples rather than interpolating new
     # ones, so it works for any number of classes and cannot invent a
@@ -348,8 +362,11 @@ if (!is.null(smote_pipe)) {
   # training fold can supply. With folds = min_count each fold has min_count-1
   # minority samples and SMOTE needs K+1, so K <= min_count-2. The max(2L, ...)
   # floors K at 2: harmless at the default min_samples_per_class = 5, but lower
-  # that and a rarest class of 3 gives K = 2 > min_count-2 = 1, so SMOTE can
-  # fail inside a fold.
+  # that and a rarest class of 3 gives K = 2 > min_count-2 = 1. That reasoning
+  # holds for folds stratified by class only: folds that hold out whole groups
+  # (dataset.group), and the outer folds, can keep fewer minority samples. In
+  # such a fit PipeOpSmoteCapped and PipeOpADASCapped (above) lower K to what
+  # the training part can supply, and a note says so.
   # Also tuned: dup_size = synthetic samples per real minority sample (1-5;
   # po("blsmote") calls it dupSize); blsmote.C = neighbours from BOTH classes
   # used to decide whether a minority sample sits on the class border (only

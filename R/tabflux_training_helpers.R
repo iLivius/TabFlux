@@ -308,9 +308,9 @@ choose_tuning_resampling <- function(tab, min_count, inner_folds, inner_repeats,
 #     (outer_fold_class_warning_text(), below);
 #   - a fold whose training part keeps a single sample of a class. glmnet
 #     stops there ("1 or 0 observations") unless preprocessing.smote: balance
-#     runs before it; smote leaves missing values there, which glmnet, kknn,
-#     svm and mlp do not accept; adasyn stops whatever the learner. The check
-#     counts only classes with no sample at all.
+#     runs before it: smote and adasyn leave such a training part unbalanced
+#     (PipeOpSmoteCapped, below). The check counts only classes with no
+#     sample at all.
 # Draws no random numbers and changes nothing: it only reads the folds.
 #
 # Input:  method     - the learner's short name ("glmnet"); starts the warning
@@ -326,19 +326,27 @@ choose_tuning_resampling <- function(tab, min_count, inner_folds, inner_repeats,
 #                      (stand_in_label(), below);
 #         learner    - the learner being tuned, with its preprocessing (a
 #                      GraphLearner), or NULL. It is only looked at for
-#                      po("adas"), the class balancing of
-#                      preprocessing.smote: adasyn, which changes the warning
-#                      (see above).
+#                      its class balancing: po("adas") (preprocessing.smote:
+#                      adasyn) changes the warning (see above), and
+#                      PipeOpSmoteCapped or PipeOpADASCapped (smote, adasyn)
+#                      can give the note on K (below);
+#         search_space - the settings the tuning tries (a paradox ParamSet),
+#                      or NULL: train_methods() hands in the one it builds,
+#                      or that of the saved tuning. Only the largest K of
+#                      the class balancing (smote.K, adas.K) is read from it.
 # Output: invisibly, the number of inner folds whose training part lacks a
 #         class: 0 when there is none, NA when the check could not run. A
-#         warning (report_warning()) when the number is above 0. When the
-#         check fails (for example on folds not drawn yet), a note
-#         (report_note()) says so and why, rather than the check staying
-#         silent; the run goes on either way. Called by train_methods(),
-#         before a new tuning and for a tuning read back from disk, and by
-#         run_outer_evaluation() (R/tabflux_evaluation_helpers.R) for an
-#         outer fold it skips because its predictions are saved.
-report_inner_folds_without_class <- function(method, task, resampling, dir, learner = NULL) {
+#         warning (report_warning()) when the number is above 0. A note
+#         (report_note()) when the class balancing lowers K in some folds
+#         (inner_folds_k_note_text(), below). When the check fails (for
+#         example on folds not drawn yet), a note says so and why, rather
+#         than the check staying silent; the run goes on either way. Called
+#         by train_methods(), before a new tuning and for a tuning read back
+#         from disk, and by run_outer_evaluation()
+#         (R/tabflux_evaluation_helpers.R) for an outer fold it skips because
+#         its predictions are saved.
+report_inner_folds_without_class <- function(method, task, resampling, dir, learner = NULL,
+                                             search_space = NULL) {
   label <- stand_in_label(dir, "tuning")
 
   # Go through the folds one by one and collect the classes missing from each
@@ -352,14 +360,23 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
     # The smallest number of classes any fold's training part keeps: svm
     # cannot be fitted on a training part with a single class.
     fewest_classes_left <- length(task_classes)
+    # The samples of the smaller class in each fold's training part (NA for
+    # a part left with a single class), for the note about the K of the
+    # class balancing (inner_folds_k_note_text(), below).
+    smaller_class_sizes <- rep(NA_integer_, n_folds)
     for (k in seq_len(n_folds)) {
       fold_train_rows <- resampling$train_set(k)
-      fold_train_classes <- unique(as.character(task$truth(rows = fold_train_rows)))
+      fold_train_truth <- as.character(task$truth(rows = fold_train_rows))
+      fold_train_classes <- unique(fold_train_truth)
       classes_not_in_fold <- setdiff(task_classes, fold_train_classes)
       if (length(classes_not_in_fold) > 0) {
         folds_without_class <- folds_without_class + 1L
         missing_classes <- union(missing_classes, classes_not_in_fold)
         fewest_classes_left <- min(fewest_classes_left, length(fold_train_classes))
+      }
+      samples_per_class <- table(fold_train_truth)
+      if (length(samples_per_class) >= 2) {
+        smaller_class_sizes[k] <- as.integer(min(samples_per_class))
       }
     }
     list(
@@ -367,6 +384,7 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
       folds_without_class = folds_without_class,
       missing_classes = sort(missing_classes),   # in a fixed order, whatever fold found them first
       fewest_classes_left = fewest_classes_left,
+      smaller_class_sizes = smaller_class_sizes,
       has_groups = length(task$col_roles$group) > 0
     )
   }, error = function(e) {
@@ -376,6 +394,14 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
   })
 
   if (is.null(counts)) return(invisible(NA_integer_))
+
+  # With preprocessing.smote: smote or adasyn, a note when some folds keep
+  # too few samples of the smaller class for the largest K tried, so that K
+  # is lowered there (inner_folds_k_note_text(), below). Given whether or not
+  # a class is missing, so before the return below.
+  k_note <- inner_folds_k_note_text(method, label, counts, learner, search_space)
+  if (!is.null(k_note)) report_note(k_note)
+
   if (counts$folds_without_class == 0) return(invisible(0L))
 
   # The warning, in four parts: what was found, why (grouped tasks only), what
@@ -528,6 +554,204 @@ outer_fold_class_warning_text <- function(fold_index, missing_classes, classes_l
     advice_text <- paste("Add groups that carry them, raise preprocessing.min_samples_per_class,", fallback_advice)
   }
   paste(found_text, effect_text, advice_text)
+}
+
+# ── class balancing that fits K to each training part ───────────────────────
+# The class balancing of preprocessing.smote: smote and adasyn (step 10), as
+# pipeops (steps of an mlr3pipelines graph) that lower K where a training
+# part keeps too few samples of its smaller class.
+#
+# Why: SMOTE (smotefamily's SMOTE(), inside po("smote")) makes each new
+# sample on the line between a sample of the smaller class and one of its K
+# nearest neighbours in that class, so it needs K + 1 samples of that class;
+# so does ADASYN (smotefamily's ADAS(), inside po("adas")). Step 10 tunes K
+# from 2 up to at most 5, capped by the smallest class of the whole training
+# data. The training part of an inner or outer fold can keep fewer: with
+# dataset.group set, folds hold out whole groups, and a class found in a few
+# groups can lose most of its samples there. With K samples or fewer,
+# smotefamily can make new rows of missing values (after the warning "k
+# should be less than sample size!"): glmnet, kknn, svm and mlp then stop
+# the run, while ranger and xgboost are fitted on those rows without a word.
+#
+# What it does, in each fit, before balancing: it counts the samples of the
+# smaller class in the training part it gets (m).
+#   - K is at most m - 1: balancing runs exactly as in po("smote") and
+#     po("adas"), with the same random draws, so a run in which every fit
+#     had enough samples gives the same numbers;
+#   - K is larger: K is lowered to m - 1 for this fit only. The value tried
+#     is put back afterwards, so the tuning archive and the saved model show
+#     it. Such a fit gave the warning above with po("smote") and po("adas");
+#     where it made no row of missing values (by chance, as the neighbours
+#     are drawn at random), it now makes other new samples. ADASYN weighs
+#     each sample of the smaller class by how many of its K nearest
+#     neighbours are of the other class and divides by their sum, so with
+#     any K it stops the run ("missing value where TRUE/FALSE needed")
+#     when none of them is, as when the few samples lie close together.
+#     A tuning stopped there before as well, as it always tries K = 2. The
+#     refit of an outer fold with evaluation.nested false can now stop
+#     there too: with the larger K, at least one neighbour was of the
+#     other class, and po("adas") made rows of missing values instead;
+#   - m - 1 is below the smallest K the method can use (balancing_smallest_k,
+#     below): the training part is passed on unbalanced;
+#   - a training part with a single class is left to po("smote") and
+#     po("adas") as before: the warnings about folds without a class cover
+#     it (report_inner_folds_without_class(), outer_fold_class_warning_text()).
+# The user is told by notes from the main R process (inner_folds_k_note_text()
+# and outer_fold_k_note_text(), below), not from here: these fits run in
+# worker processes, many times per tuning.
+# The method is self-contained (base R and the pipeop's own fields, self,
+# private and super), because learners travel to worker processes and into
+# saved files (RDS), where these helpers are not sourced; see
+# MeasureClassifBaccPrior.
+# Input:  the task of the training part (handed in by the graph in each fit).
+# Output: the task with the new samples added, or as it came.
+
+# The smallest K each balancing method can use: SMOTE handles K = 1 (one
+# neighbour); ADASYN does not (smotefamily then stops with "object 'knc' not
+# found"), so it needs K = 2, that is three samples of the smaller class.
+# Read when the classes below are defined, and by the notes below.
+balancing_smallest_k <- c(smote = 1L, adas = 2L)
+
+# The training method both pipeops share (see above).
+train_task_with_k_lowered <- function(task) {
+  class_sizes <- table(droplevels(task$truth()))
+  # A single class: nothing to compare against; as before (see above).
+  if (length(class_sizes) < 2) {
+    return(super$.train_task(task))
+  }
+  smaller_class_size <- min(class_sizes)
+  k_asked <- self$param_set$values$K
+  if (is.null(k_asked)) k_asked <- 5L   # the default of po("smote") and po("adas")
+  # Enough samples for the K asked: the parent pipeop, unchanged.
+  if (k_asked <= smaller_class_size - 1) {
+    return(super$.train_task(task))
+  }
+  # Too few samples even for the smallest K: no new samples in this fit.
+  if (smaller_class_size - 1 < private$.smallest_k) {
+    return(task)
+  }
+  # K lowered for this fit; on.exit() puts the value tried back when the
+  # function ends, also after an error.
+  values_tried <- self$param_set$values
+  on.exit(self$param_set$values <- values_tried, add = TRUE)
+  self$param_set$values$K <- as.integer(smaller_class_size - 1)
+  super$.train_task(task)
+}
+
+# po("smote") with K lowered where needed. Used by step 10 for
+# preprocessing.smote: smote (PipeOpSmoteCapped$new()); the id stays
+# "smote", so the search space (smote.K, smote.dup_size) and step 14, which
+# looks the pipeop up by id, are as before.
+PipeOpSmoteCapped <- R6::R6Class("PipeOpSmoteCapped",
+  inherit = mlr3pipelines::PipeOpSmote,
+  private = list(
+    .smallest_k = balancing_smallest_k[["smote"]],
+    .train_task = train_task_with_k_lowered
+  )
+)
+
+# po("adas") with K lowered where needed. Used by step 10 for
+# preprocessing.smote: adasyn (PipeOpADASCapped$new()); the id stays "adas".
+PipeOpADASCapped <- R6::R6Class("PipeOpADASCapped",
+  inherit = mlr3pipelines::PipeOpADAS,
+  private = list(
+    .smallest_k = balancing_smallest_k[["adas"]],
+    .train_task = train_task_with_k_lowered
+  )
+)
+
+# Which of the two pipeops above a learner's graph holds.
+# Input:  a learner (a GraphLearner from train_methods() or step 13, or any
+#         other learner, or NULL).
+# Output: "smote" or "adas" (the pipeop's id, which starts its settings:
+#         smote.K, adas.K), or NULL when the graph holds neither, for example
+#         a learner saved by a TabFlux version that used po("smote"), which
+#         does not lower K. Used by the two notes below.
+capped_balancing_in_graph <- function(learner) {
+  if (!inherits(learner, "GraphLearner")) return(NULL)
+  if (inherits(learner$graph$pipeops[["smote"]], "PipeOpSmoteCapped")) return("smote")
+  if (inherits(learner$graph$pipeops[["adas"]], "PipeOpADASCapped")) return("adas")
+  NULL
+}
+
+# The config value that puts each pipeop in the graph, for the notes.
+balancing_setting_name <- c(smote = "smote", adas = "adasyn")
+
+# The note for a tuning in which the class balancing lowers K in some inner
+# folds (see PipeOpSmoteCapped, above). Without it, a K shown in the tuning
+# archive or as the chosen setting would not say that some folds used less.
+# Input:  method, label - the learner's short name and "tuning" or "outer
+#                         fold 2, tuning" (stand_in_label());
+#         counts        - the fold counts of report_inner_folds_without_class()
+#                         (n_folds, smaller_class_sizes);
+#         learner       - the learner being tuned (capped_balancing_in_graph());
+#         search_space  - the settings the tuning tries, or NULL.
+# Output: the text of the note, or NULL when there is nothing to say: no
+#         such pipeop, no search space, no K in it, or every fold keeps at
+#         least K + 1 samples of the smaller class for the largest K tried.
+#         Given by report_inner_folds_without_class() once per tuning.
+inner_folds_k_note_text <- function(method, label, counts, learner, search_space) {
+  balancing_id <- capped_balancing_in_graph(learner)
+  if (is.null(balancing_id) || is.null(search_space)) return(NULL)
+  k_id <- paste0(balancing_id, ".K")
+  if (!(k_id %in% search_space$ids())) return(NULL)
+  largest_k <- as.integer(search_space$upper[[k_id]])
+  # Folds left with a single class (NA) are the missing-class case, warned
+  # about separately.
+  sizes <- counts$smaller_class_sizes[!is.na(counts$smaller_class_sizes)]
+  sizes_too_small <- sizes[sizes - 1 < largest_k]
+  if (length(sizes_too_small) == 0) return(NULL)
+
+  fewest <- min(sizes_too_small)
+  most <- max(sizes_too_small)
+  size_text <- if (fewest == most) as.character(fewest) else paste(fewest, "to", most)
+  sample_word <- if (most == 1) "sample" else "samples"
+  found_text <- sprintf("%s, %s: in %d of %d inner folds the training part keeps only %s %s of its smaller class, too few for the class balancing of preprocessing.smote: %s with K up to %d, which needs K + 1 of them.",
+                        method, label, length(sizes_too_small), counts$n_folds, size_text, sample_word,
+                        balancing_setting_name[[balancing_id]], largest_k)
+  effect_text <- "In those folds a larger K is lowered to the number of samples minus one"
+  if (fewest - 1 < balancing_smallest_k[[balancing_id]]) {
+    too_few_text <- if (balancing_id == "smote") "a single sample" else "two samples or fewer"
+    effect_text <- paste0(effect_text, ", and a training part with ", too_few_text, " of that class is left unbalanced")
+  }
+  paste0(found_text, " ", effect_text, ".")
+}
+
+# The note for an outer fold of a run with evaluation.nested false, where the
+# class balancing lowers the chosen K in the refit on the fold's training
+# part (see PipeOpSmoteCapped, above). That refit uses the settings chosen on
+# the whole training data (step 13), whose smaller class can have many more
+# samples than the fold's training part. (In a nested run each fold tunes
+# its own settings, and the note on its inner folds covers the refit too:
+# they keep fewer samples than the fold's whole training part.)
+# Input:  fold_index - the outer fold's number;
+#         method     - the learner's short name;
+#         learner    - the learner refitted in the fold (learners_best[[method]]
+#                      in run_outer_evaluation()), with its chosen settings;
+#         task       - the fold's training part.
+# Output: the text of the note, or NULL when K is not lowered there. Given by
+#         run_outer_evaluation() (R/tabflux_evaluation_helpers.R) once per
+#         learner and fold, also for a fold it skips because its
+#         predictions are saved.
+outer_fold_k_note_text <- function(fold_index, method, learner, task) {
+  balancing_id <- capped_balancing_in_graph(learner)
+  if (is.null(balancing_id)) return(NULL)
+  class_sizes <- table(droplevels(task$truth()))
+  if (length(class_sizes) < 2) return(NULL)   # the missing-class warning covers it
+  smaller_class_size <- as.integer(min(class_sizes))
+  k_chosen <- learner$param_set$values[[paste0(balancing_id, ".K")]]
+  if (is.null(k_chosen)) k_chosen <- 5L   # the default of po("smote") and po("adas")
+  if (k_chosen <= smaller_class_size - 1) return(NULL)
+
+  if (smaller_class_size - 1 < balancing_smallest_k[[balancing_id]]) {
+    effect_text <- "this fit is left unbalanced"
+  } else {
+    effect_text <- sprintf("for this fit K is lowered to %d", smaller_class_size - 1L)
+  }
+  sample_word <- if (smaller_class_size == 1) "sample" else "samples"
+  sprintf("%s, outer fold %d: the training part keeps only %d %s of its smaller class, too few for the class balancing of preprocessing.smote: %s with the chosen K of %d, which needs K + 1 of them; %s.",
+          method, fold_index, smaller_class_size, sample_word, balancing_setting_name[[balancing_id]],
+          as.integer(k_chosen), effect_text)
 }
 
 # The fallback model for TabPFN itself: a model that never answers in
@@ -1995,7 +2219,8 @@ train_methods <- function(methods,
           task = instance$objective$task,
           resampling = instance$objective$resampling,
           dir = save_dir,
-          learner = instance$objective$learner
+          learner = instance$objective$learner,
+          search_space = instance$search_space
         )
       }
       # Answers of the majority-class stand-in during that tuning (with
@@ -2049,7 +2274,8 @@ train_methods <- function(methods,
           task = task_train,
           resampling = tuning_resampling,
           dir = save_dir,
-          learner = final_learner
+          learner = final_learner,
+          search_space = search_space
         )
       }
       instance <- ti(

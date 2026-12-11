@@ -126,6 +126,18 @@ with `prior_correction: false`.
 
 The report prints the method actually used, as `Final SMOTE decision`.
 
+`smote` and `adasyn` make each new sample between a minority sample and one of its K
+nearest minority neighbours, so they need K + 1 minority samples in the training part
+they balance. The tuning tries K from 2 to at most 5, capped by the smallest class of the
+whole training data, but the training part of a fold can keep fewer, most often with
+`dataset.group` set. In such a fit K is lowered to one less than the minority samples
+there, and a training part with a single one (`adasyn`: two or fewer) is left
+unbalanced. A note in the report names the learner and the folds. `adasyn` still stops
+the run (`missing value where TRUE/FALSE needed`), with any K, where no minority sample
+has a majority one among its K nearest neighbours, as can happen when the few minority
+samples lie close together (for example, in one group); `preprocessing.learner_fallback:
+true` lets the majority-class stand-in answer for such a fit.
+
 !!! warning "SMOTE is binary only"
 
     The SMOTE family interpolates towards one minority class. On a multi-class target it

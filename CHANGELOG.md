@@ -337,8 +337,8 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   when it cannot be fitted, adasyn), to set `preprocessing.learner_fallback: true`; with
   adasyn and a learner that can be fitted on such a fold, it also offers
   `preprocessing.smote` none, smote or balance. A fold that keeps a single sample of a
-  class is not reported, although the run can stop there too: glmnet without
-  `preprocessing.smote: balance`, and most learners with smote or adasyn. When the check
+  class is not reported, although glmnet stops there too unless
+  `preprocessing.smote: balance` copies the sample. When the check
   cannot run (for example for a skipped fold whose saved tuning is missing), a note says
   why. No number changes: the folds, the settings tried and the scores are the same as
   before.
@@ -364,6 +364,24 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   before feature selection and tuning, also with `learner_fallback: true`, and names
   `smote`, `adasyn` and `balance`, which work. Where `blsmote` balances nothing (even
   classes) or is replaced by `balance` (more than two classes), runs do not change.
+- **Fixed: `preprocessing.smote: smote` and `adasyn` made rows of missing values in
+  folds with few samples of the smaller class.** SMOTE and ADASYN (smotefamily) make
+  each new sample between a sample of the smaller class and one of its K nearest
+  neighbours in that class, so they need K + 1 such samples. Step 10 tunes K from 2 to
+  at most 5, capped by the smallest class of the whole training data, but the training
+  part of an inner or outer fold can keep fewer, most often with `dataset.group` set.
+  There smotefamily warned "k should be less than sample size!" and could make rows of
+  missing values: glmnet, kknn, svm and mlp stopped the run, and ranger and xgboost were
+  fitted on those rows. Now K is lowered for that fit to one less than the samples of
+  the smaller class, and a training part with a single such sample (adasyn: two or
+  fewer) is left unbalanced; a note names the learner and the folds. Numbers change only
+  for fits that gave that warning: most of them stopped or used rows of missing values;
+  the others now make other new samples. ADASYN still stops the run, with any K, where
+  no sample of the smaller class has one of the other class among its K nearest
+  neighbours ("missing value where TRUE/FALSE needed"). A tuning stopped there before as
+  well, as it always tries K = 2; the outer-fold refit of a run with `evaluation.nested:
+  false`, where ranger and xgboost were fitted on rows of missing values before, can now
+  stop there too.
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the
