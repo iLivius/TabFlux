@@ -122,8 +122,8 @@ accuracy undefined.
 inner fold, or per group when `dataset.group` is set, capped by `num_threads`). TabPFN
 always runs in one process, on the GPU when one is visible; the R learners are still
 tuned with `num_jobs` workers when TabPFN is in the same run. In the feature importance,
-`num_threads` is also the number of worker R processes of permutation importance, and
-the most worker R processes SHAP starts for the R learners, each on one thread
+`num_threads` is also the most worker R processes permutation importance and SHAP start
+for the R learners, each on one thread and never more than the cores the run may use
 ([Explaining a model](importance.md#cost-and-how-to-bound-it)).
 
 `num_threads: auto` is the number of cores the run's R process may use, as the

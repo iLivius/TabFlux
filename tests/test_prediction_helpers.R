@@ -14,7 +14,8 @@
 # reuse of saved SHAP values, the functions handed to iml and to the worker
 # processes, and with_importance_workers(), which stops the importance's
 # worker processes however their work ends (error and interrupt included)
-# and starts each of them with one thread for data.table.
+# and starts each of them with one thread for data.table, and
+# importance_worker_count(), which keeps their number to the cores.
 suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3pipelines); library(data.table); library(dplyr); library(tidyr)
 })
@@ -576,5 +577,28 @@ stopifnot(in_worker$pid != Sys.getpid(),
           inherits(future::plan(), "sequential"))
 cat(sprintf("PASS: the workers start with OMP_NUM_THREADS and OPENBLAS_NUM_THREADS at 1 and run data.table on one thread; this R session keeps its %d\n",
             threads_here_before))
+
+# ── importance_worker_count(): no more worker processes than cores ──────────
+# Step 19 takes the number of worker processes for permutation importance and
+# for SHAP from importance_worker_count(): num_threads, but no more than the
+# cores this R process may use and, for SHAP, no more than the samples to
+# explain. Before, permutation importance started num_threads workers, and
+# parallelly refuses more than three times as many as the cores, which
+# stopped the run. The claims: 32 threads on 4 cores give 4 workers, fewer
+# threads than cores are kept, SHAP with 3 samples gets 3 workers; and on a
+# process allowed 2 cores (the R option mc.cores, one of the limits
+# parallelly reads), num_threads 8 (refused as it is: more than 3 x 2) gives
+# workers that start.
+stopifnot(importance_worker_count(32, available_cores = 4) == 4L,
+          importance_worker_count(2, available_cores = 4) == 2L,
+          importance_worker_count(32, tasks = 3, available_cores = 4) == 3L,
+          importance_worker_count(1, available_cores = 4) == 1L,
+          is.integer(importance_worker_count(32, available_cores = 4)))
+old_mc_cores <- options(mc.cores = 2)
+two_core_workers <- importance_worker_count(8)
+started_workers <- with_importance_workers(two_core_workers, future::nbrOfWorkers())
+options(old_mc_cores)
+stopifnot(two_core_workers == 2L, started_workers == 2, inherits(future::plan(), "sequential"))
+cat("PASS: importance_worker_count() keeps the workers to the cores (and to the samples for SHAP); 8 threads on 2 cores start 2 workers\n")
 
 cat("\nAll prediction-helper tests passed.\n")

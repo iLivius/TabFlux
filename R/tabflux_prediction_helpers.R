@@ -24,8 +24,10 @@
 # predictions iml repeats for every explained sample, with
 # build_explain_sample(), which makes the function that explains one sample
 # with SHAP, in the importance chunk's R session or in a worker process,
-# with_importance_workers(), which starts the importance's worker processes
-# (one thread each) for one piece of work and stops them however it ends, and
+# importance_worker_count(), which says how many worker processes the
+# importance starts, with_importance_workers(), which starts the
+# importance's worker processes (one thread each) for one piece of work and
+# stops them however it ends, and
 # shap_model_identity() and saved_shap_matches(), which decide when SHAP
 # values saved by an earlier render can be reused.
 #
@@ -908,6 +910,33 @@ build_explain_sample <- function(predictor, explained_data, task_row_ids, sample
 
 
 # ── Worker processes for the feature importance (step 19) ───────────────────
+
+# How many worker processes step 19 starts for the feature importance.
+#
+# execution.num_threads says how many, but never more than the cores this R
+# process may use (parallelly::availableCores(): every core of the machine,
+# unless a container CPU limit, a job scheduler or CPU pinning allows fewer;
+# the same count as num_threads "auto" in step 03), and, for SHAP, never more
+# than the samples to explain (more would sit idle).
+# Why: more workers than cores do not run faster, and parallelly (the package
+# future starts the workers with) refuses to start more than three times as
+# many workers as cores. Before, only SHAP was kept to the cores: permutation
+# importance started num_threads workers, so a config written for a larger
+# machine (num_threads: 32 in a container limited to 4 CPUs) stopped the run
+# in step 19, its last step. The values do not depend on the number of
+# workers (see the seeds in the perm and SHAP branches of step 19), so the
+# cap changes no number.
+# Input:  num_threads     - execution.num_threads, as step 03 set it (a number);
+#         tasks           - how many pieces of work can run side by side: the
+#                           number of samples SHAP explains; Inf (no limit)
+#                           for permutation importance;
+#         available_cores - the cores this R process may use (a test passes
+#                           its own number).
+# Output: a whole number. Used by step 19 for perm_workers and shap_workers.
+importance_worker_count <- function(num_threads, tasks = Inf,
+                                    available_cores = parallelly::availableCores()) {
+  as.integer(min(num_threads, available_cores, tasks))
+}
 
 # Run one piece of step 19's work in worker processes, then stop them, however
 # the work ends.

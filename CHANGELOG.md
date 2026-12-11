@@ -122,6 +122,14 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   workers keep their threads. On a 32-core machine (amplicon demo at order level,
   glmnet, 40 explained samples, `num_threads: auto`, so 32 workers), step 19 took 1.6
   min instead of 4.5, with the same SHAP values.
+- **Fixed: permutation importance stopped the run when `num_threads` was far above the
+  cores.** Step 19 started `execution.num_threads` worker processes for permutation
+  importance, however few cores the run may use; with more than three times as many
+  (e.g. a config with `num_threads: 32` in a container limited to 4 CPUs), parallelly
+  refused to start them and the run stopped in its last step. Permutation importance now
+  starts no more workers than those cores, as SHAP already did. The scores do not depend
+  on the number of workers (amplicon demo: the same `permutation_importance.csv` with
+  32, 12 and 4 workers).
 - **TabPFN's fixed setting is fitted once, not once per inner fold.** TabPFN has no
   real hyperparameters, so scoring its single setting on every inner fold chose nothing
   and cost about 20 s per fold (26 min of the amplicon demo). It is now fitted once on
@@ -240,20 +248,21 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   shipped with TabFlux sets `dataset.pta`.
 - **Fixed: permutation importance stopped with "object 'feature_cols' not found", and
   for `mlp` and `tabpfn` with a package conflict.** Step 19 has iml spread permutation
-  importance over worker R processes (`execution.num_threads` of them; `auto` = every
-  core the run may use) for every learner but `mlp` and `tabpfn`; iml sends them the
-  function that asks the model for probabilities, but none of the objects that function
-  read from step 19's workspace. So `importance.method: perm` stopped the run in step 19
-  whenever it used worker processes. The function is now made by a helper and carries
-  those objects with it; the scores do not depend on the number of worker processes.
-  With `execution.num_threads: 1` the future package did that work in the run's own R
-  process, where it stopped with "[conflicted] set_names found in 2 packages"; one
-  worker process now does it. `mlp` and `tabpfn` cannot use worker processes (their
-  fitted model lives outside R, in torch or Python), and in the run's own R process
-  permutation importance stopped with that same error. When one of them is the best
-  model, step 19 now explains it with SHAP instead, with the SHAP settings
-  (`importance.shap_*`, for TabPFN `importance.tabpfn_shap_*`), and a warning in the
-  report says to read `metrics/shap_importance.csv` and the other SHAP files; no
+  importance over worker R processes (`execution.num_threads` of them, never more than
+  the cores the run may use; `auto` = every core the run may use) for every learner but
+  `mlp` and `tabpfn`; iml sends them the function that asks the model for probabilities,
+  but none of the objects that function read from step 19's workspace. So
+  `importance.method: perm` stopped the run in step 19 whenever it used worker
+  processes. The function is now made by a helper and carries those objects with it; the
+  scores do not depend on the number of worker processes. With `execution.num_threads:
+  1` the future package did that work in the run's own R process, where it stopped with
+  "[conflicted] set_names found in 2 packages"; one worker process now does it. `mlp`
+  and `tabpfn` cannot use worker processes (their fitted model lives outside R, in torch
+  or Python), and in the run's own R process permutation importance stopped with that
+  same error. When one of them is the best model, step 19 now explains it with SHAP
+  instead, with the SHAP settings (`importance.shap_*`, for TabPFN
+  `importance.tabpfn_shap_*`), and a warning in the report says to read
+  `metrics/shap_importance.csv` and the other SHAP files; no
   `permutation_importance.csv` is written. With `perm` and either learner in
   `methods.pick`, step 03 says at the start of the run that this can happen. With
   `preprocessing.learner_fallback: true`, the function also reports the answers the

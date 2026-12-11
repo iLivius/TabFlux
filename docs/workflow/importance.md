@@ -135,10 +135,10 @@ one after another in the main R process. These settings bound the cost:
 `perm` shuffles one feature at a time and records how much a metric drops. For the R
 learners it is cheaper than SHAP, but it is unsigned: it says a taxon matters, not for
 which class. The shuffles are seeded from the run seed, so a rerun gives the same
-scores. The work is spread over `execution.num_threads` worker R processes (one with
-`num_threads: 1`), one thread each as for [SHAP](#cost-and-how-to-bound-it). Each taxon
-draws its shuffles from its own random stream, so the scores do not depend on the number
-of workers. With
+scores. The work is spread over `execution.num_threads` worker R processes, no more than
+the cores the run may use (one with `num_threads: 1`), one thread each as for
+[SHAP](#cost-and-how-to-bound-it). Each taxon draws its shuffles from its own random
+stream, so the scores do not depend on the number of workers. With
 `preprocessing.learner_fallback: true`, the answers the stand-in gives in the workers
 are counted too (see [above](#same-values-on-every-run)). Output:
 `metrics/permutation_importance.csv`.

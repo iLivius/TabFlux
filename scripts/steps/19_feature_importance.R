@@ -42,7 +42,10 @@
 # sets the plan back, says so. It also starts each worker with one thread for
 # data.table (OMP_NUM_THREADS = 1); before, every worker used half the machine's
 # cores for it, so many workers ran far more threads than there are cores (on a
-# 32-core machine, the step took about three times as long).
+# 32-core machine, the step took about three times as long). Permutation
+# importance now starts no more worker processes than the cores this R process
+# may use, as SHAP already did (importance_worker_count()); before, a
+# num_threads above three times the cores stopped the run here.
 #
 # What it is for
 #   Finds the taxa the best model relies on to tell the classes apart (on its
@@ -109,10 +112,11 @@
 #      processes, started through the future package; each holds a copy of
 #      the model and the training table) or in this R session. perm, R
 #      learners: iml's FeatureImp spreads its work over num_threads worker
-#      processes (one with one thread). SHAP, R learners with num_threads
-#      above 1: the explained samples are shared out to num_threads worker
-#      processes (at most one per sample, and no more than the cores this R
-#      process may use), started in 7 only when the values are computed.
+#      processes (no more than the cores this R process may use; one with
+#      one thread). SHAP, R learners with num_threads above 1: the explained
+#      samples are shared out to num_threads worker processes (at most one
+#      per sample, and no more than the cores this R process may use),
+#      started in 7 only when the values are computed.
 #      Otherwise SHAP explains the samples one after another in this R
 #      session, without future. mlp and TabPFN always stay in this R
 #      session: mlp's network, held by torch outside R, cannot be copied into
@@ -407,15 +411,11 @@ if (target %in% colnames(meta_df)) {
   # Where the work runs: in worker processes (background R processes that the
   # future package starts, its "multisession" plan) or in this R session.
   #   - perm, R learners: iml's FeatureImp below spreads the shuffled copies
-  #     of the table over num_threads worker processes (with one thread, one
-  #     such process, see below).
+  #     of the table over num_threads worker processes (with one thread or
+  #     one core, one such process, see below). That is perm_workers.
   #   - SHAP, R learners with num_threads above 1: the explained samples are
   #     shared out to num_threads worker processes, at most one per sample
-  #     (more would sit idle) and no more than the cores this R process may
-  #     use (parallelly::availableCores(), as for num_threads "auto" in step
-  #     03): more would not run faster, and parallelly refuses to start more
-  #     than three times as many, which would stop the run here, after all
-  #     the computing before it. That is shap_workers. The SHAP branch starts
+  #     (more would sit idle). That is shap_workers. The SHAP branch starts
   #     them just before it explains the samples, so a rerun that reads the
   #     saved values back starts none. With one thread, one core, or one
   #     sample to explain, SHAP runs in this R session, one sample after
@@ -428,12 +428,20 @@ if (target %in% colnames(meta_df)) {
   #         predictions stop with "external pointer is not valid";
   #       - tabpfn: it already runs on the GPU (or on several cores), and R
   #         workers on top would only compete for it.
-  # Why SHAP in this R session runs without future, and why one thread still
-  # means one worker process for perm: run in this R session (future's
-  # "sequential" plan), FeatureImp, or future_lapply() as the SHAP branch
-  # calls it, has future attach here every package loaded so far, and
-  # conflicted (step 02) then stops the run on a function name that two of
-  # them share ("[conflicted] set_names found in 2 packages"). This is also
+  # perm_workers and shap_workers come from importance_worker_count()
+  # (R/tabflux_prediction_helpers.R), which also keeps them to the cores this
+  # R process may use (parallelly::availableCores(), as for num_threads
+  # "auto" in step 03): more would not run faster, and parallelly refuses to
+  # start more than three times as many, which would stop the run here,
+  # after all the computing before it. Before, only shap_workers was kept to
+  # the cores, so a num_threads above three times the cores (a config
+  # written for a larger machine) stopped permutation importance.
+  # Why SHAP in this R session runs without future, and why perm with one
+  # thread (or one core) still gets one worker process: run in this R
+  # session (future's "sequential" plan), FeatureImp, or future_lapply() as
+  # the SHAP branch calls it, has future attach here every package loaded so
+  # far, and conflicted (step 02) then stops the run on a function name that
+  # two of them share ("[conflicted] set_names found in 2 packages"). This is also
   # why permutation importance cannot run for mlp and tabpfn. Asked for a
   # single worker, future would do the work in this R session, unless the 1
   # is wrapped in I() ("take it as it is"). Larger numbers stay as they are:
@@ -466,10 +474,10 @@ if (target %in% colnames(meta_df)) {
   future::plan(sequential)
   r_learner <- !method %in% c("mlp", "tabpfn")
   if (explain_model && importance_method_used == "perm" && r_learner) {
-    perm_workers <- num_threads
-    if (num_threads == 1) perm_workers <- I(1)
+    perm_workers <- importance_worker_count(num_threads)
+    if (perm_workers == 1) perm_workers <- I(1)
   }
-  shap_workers <- min(num_threads, as.integer(parallelly::availableCores()), length(shap_row_ids))
+  shap_workers <- importance_worker_count(num_threads, length(shap_row_ids))
   shap_in_workers <- importance_method_used == "shap" && r_learner && shap_workers > 1
 
   if (!explain_model) {

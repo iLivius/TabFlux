@@ -8,12 +8,13 @@
 # stand-in of every learner and its records; the line that turns
 # execution.num_threads "auto" into a number, with the comment above it: "auto"
 # now counts the cores this R process may use (parallelly::availableCores()),
-# no longer every core of the machine (parallel::detectCores()); and the two
+# no longer every core of the machine (parallel::detectCores()), and permutation
+# importance, like SHAP, starts no more worker processes than that; and the two
 # notes on the run folder ("Created new directory:", "Using existing
-# directory:"), with a comment above them: they name the folder by its name,
-# no longer by its full path. Added: a note, with a comment above it, when
-# importance.method is "perm" and mlp or tabpfn is among the learners: step
-# 19 explains such a best model with SHAP instead.
+# directory:"), with a comment above them: they name the folder by its name, no
+# longer by its full path. Added: a note, with a comment above it, when
+# importance.method is "perm" and mlp or tabpfn is among the learners: step 19
+# explains such a best model with SHAP instead.
 #
 # What it is for
 #   Turns the config into plain R variables for the later steps: which samples and
@@ -150,12 +151,12 @@ set.seed(seed)
 # LSF), the CPUs the process is pinned to (CPU affinity) and the R option
 # mc.cores. Without any limit it gives the same number as detectCores().
 # num_threads also decides how many worker R processes start (at most
-# num_threads for num_jobs "auto", step 09; exactly num_threads for
-# permutation importance, step 19), and the parallelly package, which the
-# future package uses to start them, warns when there are more of them than
-# availableCores() reports and refuses more than three times as many. (SHAP
-# with the R learners, step 19, starts up to num_threads worker processes too,
-# but never more than availableCores() or than there are samples to explain.)
+# num_threads for num_jobs "auto", step 09), and the parallelly package,
+# which the future package uses to start them, warns when there are more of
+# them than availableCores() reports and refuses more than three times as
+# many. (Permutation importance and SHAP with the R learners, step 19, start
+# up to num_threads worker processes too, but never more than
+# availableCores(), nor, for SHAP, more than there are samples to explain.)
 # as.integer() keeps the bare number: availableCores() names it after the
 # limit that set it (e.g. "cgroups2.cpu.max" for docker run --cpus).
 num_threads_cfg <- tabflux_config$execution$num_threads[[1]]
