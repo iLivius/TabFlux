@@ -9,6 +9,11 @@
 #   4. summarise_prediction_set() returns benchmark-shaped metrics, a ci table,
 #      per-group rows with n, and consistent sample counts;
 #   5. fold_metric_spread(), ROC and calibration points, and both plots.
+# Then the per-class recall table, and the helpers of the feature importance
+# (step 19): the stored reference predictions, the seeds per SHAP sample, the
+# reuse of saved SHAP values, the functions handed to iml and to the worker
+# processes, and with_importance_workers(), which stops the importance's
+# worker processes however their work ends (error and interrupt included).
 suppressMessages({
   library(mlr3); library(mlr3learners); library(mlr3pipelines); library(data.table); library(dplyr); library(tidyr)
 })
@@ -489,5 +494,63 @@ stopifnot(helper_in_session$model_calls == old_counter$model_calls,
           helper_in_session$counter_moved, !helper_in_workers$counter_moved)
 cat(sprintf("PASS: the model-call count is the same on both paths (%d calls, %d repeated requests for %d samples); with workers the samples counted elsewhere\n",
             helper_in_workers$model_calls, helper_in_workers$reused_calls, length(shap_rows)))
+
+# ── with_importance_workers(): step 19's workers stop however the work ends ──
+# Step 19 runs FeatureImp and the SHAP samples inside with_importance_workers(),
+# which starts the worker processes, runs the work and sets future's plan
+# back to sequential, which stops them. The claims: (1) the work runs in
+# worker processes and its value comes back; afterwards the plan is
+# sequential and those processes have ended; (2) the same when the work stops
+# with an error, as when a step run by hand stops (before, the plan stayed on
+# multisession and the workers kept running in the R session); (3) the same
+# when the user interrupts the work (an interrupt signal, as Ctrl-C or the
+# editor's stop button sends; future turns it into an error).
+# A worker's process id is taken inside the work. On Linux, an ended process
+# can linger as a "zombie" (an entry without a running program) until its
+# parent collects it; in the container image the test itself is that parent,
+# and it does not, so a zombie counts as ended.
+process_running <- function(pid) {
+  status_file <- file.path("/proc", pid, "status")
+  if (dir.exists("/proc")) {
+    if (!file.exists(status_file)) return(FALSE)
+    state <- grep("^State:", readLines(status_file, warn = FALSE), value = TRUE)
+    return(length(state) == 1 && !grepl("zombie", state))
+  }
+  tools::pskill(pid, 0L)   # signal 0 only asks whether the process exists (macOS)
+}
+worker_pids <- function() unlist(future.apply::future_lapply(1:2, function(i) Sys.getpid()))
+future::plan(future::sequential)
+seen <- new.env()
+value_back <- with_importance_workers(2L, {
+  seen$pids <- worker_pids()
+  "done"
+})
+Sys.sleep(2)   # stopped workers take a moment to exit
+stopifnot(identical(value_back, "done"), length(seen$pids) == 2, !any(seen$pids == Sys.getpid()),
+          inherits(future::plan(), "sequential"), !any(vapply(seen$pids, process_running, logical(1))))
+cat("PASS: with_importance_workers() runs the work in worker processes, returns its value, and stops them\n")
+seen$pids <- NULL
+stopped <- tryCatch(with_importance_workers(2L, {
+  seen$pids <- worker_pids()
+  stop("a forced error while the workers are up")
+}), error = function(e) conditionMessage(e))
+Sys.sleep(2)
+stopifnot(identical(stopped, "a forced error while the workers are up"), length(seen$pids) == 2,
+          inherits(future::plan(), "sequential"), !any(vapply(seen$pids, process_running, logical(1))))
+cat("PASS: when the work stops with an error, the error comes through, the plan is sequential and the workers have stopped\n")
+# The interrupt: a forked copy of this R process (parallel::mcparallel())
+# waits 5 s, while the workers sleep for a minute, then sends the interrupt.
+seen$pids <- NULL
+main_pid <- Sys.getpid()
+invisible(parallel::mcparallel({ Sys.sleep(5); tools::pskill(main_pid, tools::SIGINT); NULL }, detached = TRUE))
+interrupted <- suppressWarnings(tryCatch(with_importance_workers(2L, {
+  seen$pids <- worker_pids()
+  future.apply::future_lapply(1:2, function(i) Sys.sleep(60))
+  "not interrupted"
+}), interrupt = function(i) "interrupted", error = function(e) "interrupted"))   # suppressWarnings(): future.apply's "Caught FutureInterruptError"
+Sys.sleep(2)
+stopifnot(identical(interrupted, "interrupted"), inherits(future::plan(), "sequential"),
+          !any(vapply(seen$pids, process_running, logical(1))))
+cat("PASS: when the work is interrupted, the plan is sequential and the workers have stopped\n")
 
 cat("\nAll prediction-helper tests passed.\n")

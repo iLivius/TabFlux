@@ -80,7 +80,7 @@
 #
 # Produces (plain R variables that later steps read by name)
 #   - seed -> steps 09, 11, 13, 14, 15, 18, 19 base their own seeds on it
-#   - num_threads -> steps 09, 11, 13, 14, 19; num_jobs -> steps 09, 13, 14
+#   - num_threads -> steps 09, 11, 13, 14, 19; num_jobs -> steps 09, 13
 #   - min_samples_per_class, samples_to_keep, feat_to_keep -> step 06 Preprocess
 #     Data; smote, filtering, selecting, the SMOTE thresholds -> step 10 Prepare
 #     Modeling Inputs (selecting also 11, 12, 14; smote also 14); normalization,

@@ -34,7 +34,10 @@
 #   learners         - one untuned mlr3 learner per method, all predicting
 #                      class probabilities (needed for logloss/AUC).
 #   num_jobs         - forced to 1 for TabPFN, see below.
-#   force_sequential - TRUE tells the notebook to stay on future::plan(sequential).
+#   force_sequential - TRUE with TabPFN in the run.
+# No step reads num_jobs and force_sequential any more: steps 13 and 14 once
+# set their own future plan from them, and now start no worker processes of
+# their own (train_methods() starts the tuning workers).
 # The five R-only learners (glmnet, kknn, ranger, svm, xgboost) are always
 # built, which is cheap; mlp or tabpfn is added only when picked.
 # train_methods() only touches the ones listed in `methods`.
@@ -121,10 +124,10 @@ build_classification_learners <- function(methods, seed, num_jobs) {
   # unequal. TabFlux applies that correction to every learner's decision
   # instead (evaluation.prior_correction, see apply_prior_correction()).
   # It runs through reticulate and Python, which is less reliable under
-  # parallel tuning, so it stays single-process: num_jobs is forced to 1 for
-  # the notebook's own plan, overriding the config value.
-  # train_methods() still tunes the R learners with the requested workers
-  # (its tuning_workers argument).
+  # parallel tuning, so it stays single-process: train_methods() tunes it
+  # without worker processes, and the R learners with the requested workers
+  # (its tuning_workers argument). num_jobs = 1 and force_sequential = TRUE
+  # below once set the notebook's own plan; no step reads them any more.
   } else if ("tabpfn" %in% names(methods)) {
     force_sequential <- TRUE
     resolved_num_jobs <- 1L
@@ -2188,6 +2191,16 @@ train_methods <- function(methods,
   # "Parallel plan per method" block inside the loop. 1 = sequential.
   # selection_rule: which Pareto-front setting gets refit; see the block below.
   selection_rule <- match.arg(selection_rule)
+  # Whenever this function ends, R's parallel back end (future) goes back to
+  # the sequential plan (no worker processes): after the last method, and
+  # also when it stops with an error or the user interrupts it, because
+  # on.exit() runs its code in every case. Each method starts its own
+  # workers in the loop below ("Parallel plan per method"). The caller must
+  # not inherit them, and when the steps are run by hand, a stop must not
+  # leave them running in the R session (memory, cores) with that plan set
+  # for whatever runs next. Before, the plan was set back only after the
+  # last method, so an error left it on multisession.
+  on.exit(future::plan(future::sequential), add = TRUE)
   learners_best <- list()
   timing_rows <- list()   # one row per learner: how long tuning + the refit took
   fast_tuning_enabled <- isTRUE(fast_tuning)
@@ -2284,7 +2297,8 @@ train_methods <- function(methods,
     # each method sets its own plan: the R learners get `tuning_workers` R
     # processes (future multisession, one inner-fold fit each,
     # ceiling(num_threads / workers) ranger threads), TabPFN stays
-    # sequential. The plan goes back to sequential after the loop.
+    # sequential. The plan goes back to sequential when this function ends
+    # (on.exit() at its top), also after an error.
     method_workers <- if (method == "tabpfn") 1L else max(1L, as.integer(tuning_workers))
     if (method_workers > 1) {
       future::plan(future::multisession, workers = method_workers)
@@ -2660,9 +2674,7 @@ train_methods <- function(methods,
     write_complete_file(readr::write_csv, do.call(rbind, timing_rows), file.path(save_dir, "timings.csv"))
   }
 
-  # Back to one process: the caller's own plan (the notebook stays sequential
-  # while TabPFN is in the run) must not inherit the workers.
-  future::plan(future::sequential)
-
+  # The plan goes back to sequential as the function returns (on.exit() at
+  # its top).
   learners_best
 }

@@ -2,7 +2,7 @@
 # Step 14 of 19: Benchmark
 # =============================================================================
 # Report section "Benchmark". This code was the chunk "benchmarking" of the former
-# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from four
+# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from five
 # changes:
 #   - the loading of the final models (point 2 below): a model that cannot be
 #     read, set to one thread or refit now stops the run, and so does a method
@@ -24,6 +24,12 @@
 #     about a failed fit (a model whose fit failed is not passed in): it
 #     names the cause left, a graph without a scaling step
 #     (preprocessing.filtering false and no class balancing).
+#   - the future plan (point 1 below), with the comment above it: the step no
+#     longer starts num_jobs worker processes. Nothing ran on them (the folds
+#     run one after another, and the tuning of nested folds starts its own
+#     workers), and they kept running after the step (until step 19, with
+#     evaluation.nested false) or, with the steps run by hand, after it stopped
+#     with an error.
 #
 # What it is for
 #   Answers the main question of a run: how well does each method predict the
@@ -54,8 +60,7 @@
 #     with the same inner_resampling.
 #   - settings from step 03 (seed, save_dir, metrics_dir, the eval_* and tuning
 #     settings, learner_fallback, selecting, calibration, group_col), methods
-#     (step 02), selected_feats (step 11), smote (as resolved by step 10),
-#     num_jobs (as last set by step 13: 1 when TabPFN is in the run)
+#     (step 02), selected_feats (step 11), smote (as resolved by step 10)
 #   - files: the .rds models above; timings.csv in the run folder and in each
 #     outer_fold_NN/; stand_in.csv in the run folder (step 13's records of the
 #     majority-class stand-in) and in each outer_fold_NN/; on a rerun into the
@@ -68,10 +73,9 @@
 #
 # What it does
 #   1. Defines get_final_preproc_summary() (used in point 2) and sets the future
-#      plan (how many parallel R processes may be used) to num_jobs. Nothing in
-#      this step runs on it: the folds run one after another and the helpers set
-#      their own plan, so code comments saying the folds run in parallel are
-#      outdated.
+#      plan (how many parallel R processes may be used) to sequential: no worker
+#      processes. The folds run one after another and the helpers set their own
+#      plan, so code comments saying the folds run in parallel are outdated.
 #   2. Rebuilds learners_best: each tuned model is unpacked (only MLP models are
 #      stored packed; for the others this does nothing), set to one thread, given
 #      the majority-class stand-in of this run or none (learner_fallback) and
@@ -276,12 +280,13 @@ get_final_preproc_summary <- function(graph_learner, after = smote) {
   )
 }
 
-# Benchmarking setup: folds run in parallel via future when num_jobs > 1.
+# R's parallel back end (future) stays sequential (no worker processes): the
+# folds run one after another, and the tuning inside nested folds starts and
+# stops its own workers (train_methods(), R/tabflux_training_helpers.R).
+# Before, num_jobs worker processes were started here, which nothing used;
+# when the steps were run by hand they kept running after the step (until
+# step 19 with evaluation.nested false) or after it stopped with an error.
 future::plan(sequential)
-
-if (num_jobs > 1) {
-  future::plan(multisession, workers = num_jobs)
-}
 
 # The folds every learner is scored on (outer_resampling) were built and
 # instantiated in the Define Task chunk from config `evaluation`, so all

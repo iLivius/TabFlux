@@ -60,8 +60,9 @@
 #     and step 14 (tuning inside the nested outer folds).
 #   - sample_lookup, group_lookup, pta_lookup -> steps 14 and 15 (prediction tables,
 #     per-group and fairness scores); sample_lookup and row_ids -> step 19.
-#   - num_jobs (now a number) -> step 13, which may lower it to 1 for TabPFN
-#     before step 14 reads it; fast_tuning (maybe off) -> steps 13 and 14.
+#   - num_jobs (now a number) -> step 13, as the tuning workers of the R
+#     learners (also those of step 14's nested folds); fast_tuning (maybe
+#     off) -> steps 13 and 14.
 #   - the task name "backend": mlr3 names a task after the variable handed to
 #     as_task_classif(), and the copies keep it. Step 14 writes it into the
 #     task_id column of metrics/fold_metrics.csv and metrics/lodo_metrics.csv.

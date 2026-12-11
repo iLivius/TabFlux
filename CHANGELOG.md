@@ -57,6 +57,17 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   step file: a notebook that computes, passed to the wrapper as its report template,
   would run the whole analysis a second time. See *Run it step by step* in the
   documentation.
+- **Fixed: worker processes kept running after a step stopped, when the steps are run
+  by hand.** Steps 13, 14 and 19 started worker R processes (the future package's
+  multisession plan), and so does the tuning (`train_methods()`); the plan went back to
+  sequential, which stops them, only at the end of the tuning or of step 19. When a step
+  run by hand stopped with an error, or was interrupted, the plan stayed on multisession
+  and workers kept running in the R session (memory, cores); later code ran with that
+  plan. With `evaluation.nested: false`, step 14's workers also kept running until
+  step 19. The tuning and step 19 now stop their workers however their work ends, and
+  steps 13 and 14 no longer start workers of their own, which nothing used. In a run of
+  the wrapper or the step runner, the R process ends after a failed step, and its
+  workers with it. No result changes.
 - **Report and console wording follows the step files.** A few sentences of the report
   that still described the notebook now describe the steps, and the report section
   "Visualize Model Results" is now "Inspect Selected Taxa", which is what it shows (PCA

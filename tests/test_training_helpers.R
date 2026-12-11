@@ -1,5 +1,6 @@
 # Tests for R/tabflux_training_helpers.R: the MLP tuning setup, the
-# class-prior correction, the stop when tuning produced no usable setting, the
+# class-prior correction, the stop when tuning produced no usable setting
+# (after which train_methods() has stopped its worker processes), the
 # test for a search space with a single setting (TabPFN is then fitted once),
 # the stop when a TabPFN fit fails, and with preprocessing.learner_fallback the
 # majority-class stand-in that answers instead and is counted, the check that
@@ -165,6 +166,33 @@ cat("PASS: the error names the method and says every tuning evaluation failed\n"
 stopifnot(!exists("glmnet_tuned_learner", envir = published, inherits = FALSE),
           !file.exists(file.path(failed_dir, "glmnet_tuned_learner.rds")))
 cat("PASS: no untuned learner is published or saved\n")
+# The same stop with two tuning workers: train_methods() has started them for
+# glmnet (future's multisession plan; it prints "Parallel workers for glmnet
+# : 2") when it stops. However it ends, it must set the plan back to
+# sequential, which stops them (on.exit()). Before, it did so only after the
+# last method, so when the steps are run by hand, a stop left the workers
+# running in the R session and the plan set for whatever ran next.
+future::plan(future::sequential)
+printed <- capture.output(parallel_stop <- tryCatch(train_methods(
+  methods = c(glmnet = "glmnet"),
+  learners = build_classification_learners(methods = c(glmnet = "glmnet"), seed = 1L, num_jobs = 1L)$learners,
+  preprocessing_pipe = mlr3pipelines::po("nop"),
+  task_train = iris_task,
+  tab = data.frame(target = iris_task$truth()),
+  preproc_params = list(),
+  save_dir = failed_dir,
+  train_measures = c("classif.bacc", "classif.logloss"),
+  fast_tuning = FALSE, learner_fallback = FALSE,
+  num_threads = 2L, tuning_workers = 2L,
+  inner_folds = 3L, inner_repeats = 1L, term_min = 1L,
+  eval_metrics = get_eval_metrics("multi-class"),
+  min_count = iris_stats$min_count, num_feat = iris_stats$num_feat, num_obs = iris_stats$num_obs,
+  assign_env = published
+), error = function(e) e))
+stopifnot(inherits(parallel_stop, "error"), startsWith(conditionMessage(parallel_stop), "glmnet:"),
+          any(grepl("Parallel workers for glmnet : 2", printed, fixed = TRUE)),
+          inherits(future::plan(), "sequential"))
+cat("PASS: when train_methods() stops with an error, the plan is back to sequential, which stops its workers\n")
 
 # ── one-setting search spaces (TabPFN is fitted once instead of per fold) ─────
 # train_methods() scores TabPFN's setting once, on the training rows, when the

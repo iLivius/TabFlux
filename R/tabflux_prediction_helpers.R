@@ -23,7 +23,9 @@
 # cache_reference_predictions(), which spares the importance chunk the
 # predictions iml repeats for every explained sample, with
 # build_explain_sample(), which makes the function that explains one sample
-# with SHAP, in the importance chunk's R session or in a worker process, and
+# with SHAP, in the importance chunk's R session or in a worker process,
+# with_importance_workers(), which starts the importance's worker processes
+# for one piece of work and stops them however it ends, and
 # shap_model_identity() and saved_shap_matches(), which decide when SHAP
 # values saved by an earlier render can be reused.
 #
@@ -902,6 +904,44 @@ build_explain_sample <- function(predictor, explained_data, task_row_ids, sample
       reused_calls = counter$reused_calls - reused_calls_before
     )
   }
+}
+
+
+# ── Worker processes for the feature importance (step 19) ───────────────────
+
+# Run one piece of step 19's work in worker processes, then stop them, however
+# the work ends.
+#
+# Step 19 has two kinds of work done in worker processes (background R
+# processes that the future package starts, its "multisession" plan): iml's
+# permutation importance (FeatureImp), and the SHAP samples of the R learners
+# (future.apply::future_lapply() over build_explain_sample()'s function).
+# This function starts the workers, runs the work, and sets the plan back to
+# "sequential" (no worker processes), which stops them. on.exit() runs that
+# last part whenever the function ends: when the work is done, when it stops
+# with an error, and when the user interrupts it (Esc or Ctrl-C; future turns
+# an interrupt into an error). It is set up before the workers start, so a
+# stop while they start is covered too.
+# Before, step 19 started the workers in its own code and stopped them only
+# at its end. When the steps are run by hand
+# (docs/getting-started/interactive.md), a step that stopped with an error,
+# or was interrupted, left the plan on multisession and workers running in
+# the R session (memory, cores); later code then ran with that plan. (In a
+# run of the step runner, the R process ends after a failed step, and its
+# workers with it.)
+#
+# Input:  workers - how many worker processes: a number, or I(1) for a single
+#                   one (future would do the work of a plain 1 in this R
+#                   session, see the comment above future::plan() in step
+#                   19);
+#         code    - the work, e.g. collect_stand_in_rows(FeatureImp$new(...)).
+#                   R evaluates an argument only when it is first used: here
+#                   on the last line, after the workers have started.
+# Output: what code returns. Used by step 19, in its perm and SHAP branches.
+with_importance_workers <- function(workers, code) {
+  on.exit(future::plan(future::sequential), add = TRUE)
+  future::plan(future::multisession, workers = workers)
+  code
 }
 
 

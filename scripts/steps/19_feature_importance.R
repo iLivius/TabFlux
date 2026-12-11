@@ -33,7 +33,13 @@
 # warning; before, it stopped the run. Last, the SHAP values are saved under
 # a temporary name and renamed once complete (write_complete_file(),
 # R/tabflux_config_helpers.R), so a run stopped during the save leaves no
-# <method>_shap_values.rds cut short.
+# <method>_shap_values.rds cut short. The worker processes now run only while
+# they work: with_importance_workers() (R/tabflux_prediction_helpers.R)
+# starts them for FeatureImp or for the SHAP samples and stops them when that
+# work ends, also with an error or an interrupt; before, the step stopped them
+# only at its end, so that, with the steps run by hand, a stop in between left
+# them running in the R session; the comment above the step's last line, which
+# sets the plan back, says so.
 #
 # What it is for
 #   Finds the taxa the best model relies on to tell the classes apart (on its
@@ -108,7 +114,8 @@
 #      session, without future. mlp and TabPFN always stay in this R
 #      session: mlp's network, held by torch outside R, cannot be copied into
 #      another R process, and TabPFN already uses the GPU or several cores.
-#      Set back to sequential (no workers) at the end.
+#      The workers run only while they work (with_importance_workers()): they
+#      stop when the work ends, also with an error or an interrupt.
 #   6. perm: iml FeatureImp shuffles each taxon 100 times; bar chart and CSV of the
 #      median rise in classification error, with 5th-95th percentile bars.
 #      Stand-in answers among its predictions, in this R session or in a
@@ -441,12 +448,18 @@ if (target %in% colnames(meta_df)) {
   # the majority-class stand-in gives in a worker are reported back (perm
   # and SHAP branches below). The results are the same with any number of
   # worker processes (see the seeds in the perm and SHAP branches).
+  # The workers run only while they work: with_importance_workers()
+  # (R/tabflux_prediction_helpers.R) starts them right before FeatureImp in
+  # the perm branch, or before the SHAP samples are explained, and stops
+  # them right after, also when the work stops with an error or is
+  # interrupted. Before, this block started the perm workers here and
+  # stopped them only at the end of the step, so that, with the steps run
+  # by hand, a stop in between left them running in the R session.
   future::plan(sequential)
   r_learner <- !method %in% c("mlp", "tabpfn")
   if (explain_model && importance_method_used == "perm" && r_learner) {
     perm_workers <- num_threads
     if (num_threads == 1) perm_workers <- I(1)
-    future::plan(future::multisession, workers = perm_workers)
   }
   shap_workers <- min(num_threads, as.integer(parallelly::availableCores()), length(shap_row_ids))
   shap_in_workers <- importance_method_used == "shap" && r_learner && shap_workers > 1
@@ -475,13 +488,17 @@ if (target %in% colnames(meta_df)) {
     # those reports while FeatureImp runs; it draws no random number. Then a
     # warning and a record "importance" (report_importance_stand_in(),
     # R/tabflux_training_helpers.R).
+    # FeatureImp runs inside with_importance_workers(), which starts the
+    # perm_workers worker processes first and stops them when FeatureImp
+    # ends (see the comment above future::plan(sequential)). Starting them
+    # draws no random number, so they may start after the seed is set.
     set.seed(seed + 400L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
-    permutation_run <- collect_stand_in_rows(FeatureImp$new(
+    permutation_run <- with_importance_workers(perm_workers, collect_stand_in_rows(FeatureImp$new(
       temp_pred,
       loss = "ce",
       n.repetitions = 100,
       compare = "difference"
-    ))
+    )))
     feat_imp <- permutation_run$value
     report_importance_stand_in(permutation_run$log, 0L, method, save_dir, "permutation importance")
     
@@ -606,8 +623,10 @@ if (target %in% colnames(meta_df)) {
       # repeated requests the sample cost. The function carries what it needs
       # with it, so it gives the same values in this R session and in a
       # worker process.
-      #  * In worker processes (shap_in_workers, set above): the plan set here
-      #    starts shap_workers worker processes. future.apply's
+      #  * In worker processes (shap_in_workers, set above):
+      #    with_importance_workers() starts shap_workers worker processes and
+      #    stops them once the samples are explained, or the work stops with
+      #    an error or is interrupted. future.apply's
       #    future_lapply() cuts shap_row_ids into one block per worker, sends
       #    each block to its worker together with explain_sample (and so with
       #    the model and the table), and returns the results in the order of
@@ -644,14 +663,13 @@ if (target %in% colnames(meta_df)) {
       model_calls_before <- shap_counter$model_calls
       reused_calls_before <- shap_counter$reused_calls
       if (shap_in_workers) {
-        future::plan(future::multisession, workers = shap_workers)
-        shap_run <- collect_stand_in_rows(future.apply::future_lapply(
+        shap_run <- with_importance_workers(shap_workers, collect_stand_in_rows(future.apply::future_lapply(
           shap_row_ids,
           explain_sample,
           future.seed = TRUE,
           future.globals = FALSE,
           future.packages = loadedNamespaces()
-        ))
+        )))
       } else {
         shap_run <- collect_stand_in_rows(lapply(shap_row_ids, explain_sample))
       }
@@ -809,9 +827,11 @@ if (target %in% colnames(meta_df)) {
   }
 }
 
-# Shut down the worker processes started for the importance calculation, so
-# they do not linger after the render (or keep running in an interactive
-# session and slow down whatever comes next).
+# Back to the sequential plan (no worker processes) at the end of the step.
+# The importance's own workers have stopped already, when their work ended
+# (with_importance_workers(), R/tabflux_prediction_helpers.R); this line
+# leaves no plan behind for whatever runs after the step, also when it was
+# set by other code run by hand in this R session.
 future::plan(sequential)
 
 }  # end of the if-block skipped when importance.method = "none"

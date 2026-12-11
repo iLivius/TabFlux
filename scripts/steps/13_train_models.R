@@ -10,7 +10,15 @@
 # (start_stand_in_record()); and one argument of the train_methods() call,
 # inner_resampling, with the comments on the inner resampling: an explicit
 # evaluation.inner (step 09's inner_resampling) now tunes the final models
-# too, as it already tuned the nested outer folds of step 14.
+# too, as it already tuned the nested outer folds of step 14. Also, the step
+# no longer starts num_jobs worker processes of its own (it started none with
+# TabPFN in the run), and the line that set num_jobs to 1 for TabPFN, which only
+# served them, is gone; the comments above future::plan(sequential) and
+# tuning_workers <- num_jobs now say so, and the comment on the helper's TabPFN
+# setting is gone. Nothing ran on those workers: train_methods() starts the
+# workers each method tunes with (and now stops them however it ends). When the
+# steps were run by hand, a stop before train_methods() replaced them left them
+# running in the R session.
 #
 # What it is for
 #   Tunes and fits the final model of every picked method on all training samples.
@@ -50,11 +58,12 @@
 #     the majority-class stand-in, as after a new search.
 #
 # What it does
-#   1. Builds the untuned learners, all predicting class probabilities. With TabPFN
-#      in the run, num_jobs becomes 1, while tuning_workers keeps the value asked for
-#      (the R processes that tune each R learner in parallel).
-#   2. Sets R's parallel back end (future), picks xgboost's early-stopping metrics
-#      and counts the training data (smallest class, taxa, samples).
+#   1. Builds the untuned learners, all predicting class probabilities;
+#      tuning_workers = num_jobs, the R processes that tune each R learner in
+#      parallel (train_methods() keeps TabPFN in one process).
+#   2. Sets R's parallel back end (future) to sequential (no worker processes),
+#      picks xgboost's early-stopping metrics and counts the training data
+#      (smallest class, taxa, samples).
 #   3. Starts the run folder's record of the majority-class stand-in afresh
 #      (stand_in.csv, header only).
 #   4. train_methods(), method by method: joins graph and learner, builds one search
@@ -78,8 +87,7 @@
 #   - <method>_tuned_learner, for each method fitted in this run -> step 14 (looked
 #     for before the .rds file) and step 19 (a fallback).
 #   - learners_best (the learners fitted now) -> none: step 14 builds its own.
-#   - learners, tuning_workers, eval_metrics -> step 14 (nested folds); num_jobs
-#     (1 with TabPFN) -> step 14's parallel back end.
+#   - learners, tuning_workers, eval_metrics -> step 14 (nested folds).
 #   - files in the run folder: <method>_tuned_instance.rds (every setting tried, with
 #     scores) -> this step on a later run; <method>_tuned_learner.rds (the refit
 #     model) -> steps 14, 15, 19 when not in memory; timings.csv (time per learner
@@ -138,13 +146,15 @@
 #         object in the global environment, and the list learners_best, which
 #         the benchmark chunk reloads so a rerun skips finished methods.
 
-# future = R's parallel backend. Reset to sequential first; below we switch
-# to multisession (separate R processes) only when num_jobs > 1.
+# future = R's parallel backend. Set to sequential (no worker processes):
+# train_methods() below starts the worker processes each method tunes with,
+# and stops them when it ends, also when it stops with an error or is
+# interrupted. Before, this step also started num_jobs worker processes of
+# its own here (none with TabPFN in the run), which nothing used:
+# train_methods() replaced them before its first fit.
 future::plan(sequential)
 
 # Base learner objects for every method (untuned, predict_type = "prob").
-# The helper also decides whether parallel tuning is allowed: TabPFN runs
-# through Python (reticulate) and is forced to a single process.
 learner_setup <- build_classification_learners(
   methods = methods,
   seed = seed,
@@ -152,16 +162,10 @@ learner_setup <- build_classification_learners(
 )
 learners <- learner_setup$learners
 # Workers for tuning the R learners inside train_methods(): the value asked
-# for in the config, kept BEFORE the TabPFN override on the next line, which
-# only concerns this notebook's own plan and TabPFN itself.
+# for in the config (train_methods() keeps TabPFN in one process). The
+# helper's own num_jobs, 1 with TabPFN in the run, set the plan of this step
+# and of step 14, which no longer start workers of their own.
 tuning_workers <- num_jobs
-num_jobs <- learner_setup$num_jobs
-
-if (learner_setup$force_sequential || num_jobs <= 1) {
-  future::plan(sequential)
-} else {
-  future::plan(multisession, workers = num_jobs)
-}
 
 # Metrics xgboost watches for early stopping: error/logloss for binary,
 # merror/mlogloss for multi-class.
