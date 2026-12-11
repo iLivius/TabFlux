@@ -13,7 +13,10 @@
 #      lowers grouped inner folds to the groups of the training part they
 #      are drawn on, with a note (end to end in a nested lodo run, and again
 #      when a rerun skips the folds), and stops on a training part with a
-#      single group.
+#      single group. inner_resampling_text() and check_saved_inner_folds():
+#      a rerun whose saved tuning used other inner folds (scheme, fold count,
+#      grouping) stops, for the final models, a nested fold it would skip
+#      and one cut off after its tuning; the same inner folds are reused.
 #   2. The outer loop scores EXACTLY what mlr3's own nested resampling
 #      (AutoTuner inside resample()) scores, on a case both can express:
 #      one measure, grid search, a deterministic learner, identical folds.
@@ -398,6 +401,93 @@ cap_again <- run_cap()
 stopifnot(sum(grepl("fold skipped", cap_again$value)) == 4,
           identical(grep("inner folds reduced from 4 to 3", cap_again$notes, value = TRUE), cap_notes))
 cat("PASS: a rerun that skips the saved folds gives the notes on the lowered inner folds again\n")
+
+# ── a rerun whose saved tuning used other inner folds stops ────────────────
+# A rerun reuses each learner's saved tuning (<method>_tuned_instance.rds).
+# One saved before evaluation.inner, inner_folds or inner_repeats changed was
+# reused without a word; now the run stops and says what to delete.
+stopifnot(identical(inner_resampling_text(rsmp("cv", folds = 8), TRUE), "cv over groups, 8 folds"),
+          identical(inner_resampling_text(rsmp("repeated_cv", folds = 5, repeats = 3), FALSE),
+                    "repeated_cv, 5 folds x 3 repeats"),
+          identical(inner_resampling_text(rsmp("loo"), TRUE), "loo over groups, one group per fold"),
+          identical(inner_resampling_text(rsmp("loo"), FALSE), "loo, one sample per fold"),
+          identical(inner_resampling_text(rsmp("insample"), FALSE), "a single fit on the training rows"))
+cat("PASS: inner_resampling_text() names the scheme, the grouping, the folds and the repeats\n")
+# check_saved_inner_folds() reads only the saved tuning's resampling and task
+saved_like <- function(resampling, task) list(objective = list(resampling = resampling, task = task))
+saved_file <- file.path(tempdir(), "outer_fold_03", "kknn_tuned_instance.rds")
+check_message <- function(saved, now, task_now) tryCatch({
+  check_saved_inner_folds(saved, now, task_now, "kknn", saved_file); "no stop"
+}, error = function(e) conditionMessage(e))
+drawn_cv3 <- rsmp("cv", folds = 3); drawn_cv3$instantiate(three_sites)   # saved tunings keep drawn folds
+stopifnot(identical(check_message(saved_like(drawn_cv3, three_sites), rsmp("cv", folds = 3), three_sites), "no stop"),
+          identical(check_message(list(objective = list()), rsmp("cv", folds = 3), three_sites), "no stop"))
+changed_folds <- check_message(saved_like(drawn_cv3, three_sites), rsmp("cv", folds = 2), three_sites)
+stopifnot(grepl("kknn, outer fold 3, tuning: the saved tuning (outer_fold_03/kknn_tuned_instance.rds) scored its settings on other inner folds (cv over groups, 3 folds) than this run would use (cv over groups, 2 folds).",
+                changed_folds, fixed = TRUE),
+          grepl("evaluation.inner, evaluation.inner_folds", changed_folds, fixed = TRUE),
+          grepl("change dataset.version", changed_folds, fixed = TRUE),
+          grepl("outer_fold_*/ folders", changed_folds, fixed = TRUE))
+changed_grouping <- check_message(saved_like(drawn_cv3, three_sites), rsmp("cv", folds = 3), task_p)
+changed_scheme <- check_message(saved_like(drawn_cv3, three_sites), rsmp("loo"), three_sites)
+stopifnot(grepl("(cv over groups, 3 folds) than this run would use (cv, 3 folds)", changed_grouping, fixed = TRUE),
+          grepl("than this run would use (loo over groups, one group per fold)", changed_scheme, fixed = TRUE))
+cat("PASS: check_saved_inner_folds() passes the same inner folds and stops on other folds, grouping or scheme\n")
+# End to end, on the nested run folder of the test above (inner cv lowered to
+# 3 folds in every fold). A rerun with evaluation.inner: cv and 2 folds, or
+# auto (leave-one-group-out on 3 groups), must stop on the skipped folds, not
+# report the old estimate.
+cap_rerun <- function(inner_resampling, save_dir = cap_dir) {
+  args <- cap_args; args$inner_resampling <- inner_resampling
+  tryCatch({
+    capture.output(suppressMessages(run_outer_evaluation(
+      task = task_g, outer_resampling = lodo_toy, methods = kknn_methods, nested = TRUE, selecting = FALSE,
+      train_args = args, fs_args = list(seed = 1, num_threads = 1), save_dir = save_dir)))
+    "no stop"
+  }, error = function(e) conditionMessage(e))
+}
+skipped_cv2 <- cap_rerun(rsmp("cv", folds = 2))
+skipped_auto <- cap_rerun(NULL)   # drops the list element: evaluation.inner auto
+stopifnot(grepl("kknn, outer fold 1, tuning: the saved tuning (outer_fold_01/kknn_tuned_instance.rds)", skipped_cv2, fixed = TRUE),
+          grepl("(cv over groups, 3 folds) than this run would use (cv over groups, 2 folds)", skipped_cv2, fixed = TRUE),
+          grepl("than this run would use (loo over groups, one group per fold)", skipped_auto, fixed = TRUE))
+cat("PASS: a rerun with other inner folds stops on a nested fold it would skip\n")
+# A fold cut off after its tuning was saved (no predictions): train_methods()
+# would reuse the tuning, and stops instead.
+cut_dir <- file.path(tempdir(), "inner_changed_cut"); unlink(cut_dir, recursive = TRUE); dir.create(cut_dir)
+file.copy(file.path(cap_dir, sprintf("outer_fold_%02d", 1:4)), cut_dir, recursive = TRUE)
+unlink(file.path(cut_dir, "outer_fold_01", "predictions_kknn.rds"))
+cut_cv2 <- cap_rerun(rsmp("cv", folds = 2), save_dir = cut_dir)
+stopifnot(grepl("kknn, outer fold 1, tuning: the saved tuning (outer_fold_01/kknn_tuned_instance.rds)", cut_cv2, fixed = TRUE))
+cat("PASS: a rerun with other inner folds stops on a nested fold cut off after its tuning\n")
+# A skipped fold whose saved tuning keeps no inner folds (a stand-in archive,
+# as in tests/test_training_helpers.R): nothing to compare, so the rerun goes
+# on (the check for inner folds without a class notes that it could not run).
+bare_dir <- file.path(tempdir(), "inner_bare_tuning"); unlink(bare_dir, recursive = TRUE); dir.create(bare_dir)
+file.copy(file.path(cap_dir, sprintf("outer_fold_%02d", 1:4)), bare_dir, recursive = TRUE)
+saveRDS(list(result = NULL), file.path(bare_dir, "outer_fold_01", "kknn_tuned_instance.rds"))
+stopifnot(identical(cap_rerun(inner_four, save_dir = bare_dir), "no stop"))
+cat("PASS: a skipped fold whose saved tuning keeps no inner folds does not stop the rerun\n")
+# The final models: train_methods() into a run folder, then again with
+# evaluation.inner changed (stops), and with it unchanged (skips the
+# learner, whose tuning and model are saved).
+final_dir <- file.path(tempdir(), "inner_changed_final"); unlink(final_dir, recursive = TRUE); dir.create(final_dir)
+train_final <- function(inner_resampling) {
+  args <- cap_args; args$inner_resampling <- inner_resampling
+  tryCatch(suppressMessages(call_by_name(train_methods, c(
+    list(task_train = task_g, save_dir = final_dir, assign_env = new.env(), min_count = min_count,
+         num_feat = 3L, num_obs = task_g$nrow, seed = 242L), args))),
+    error = function(e) conditionMessage(e))
+}
+invisible(capture.output(first_final <- train_final(rsmp("cv", folds = 4))))
+invisible(capture.output(final_changed <- train_final(rsmp("cv", folds = 3))))
+invisible(capture.output(final_same <- train_final(rsmp("cv", folds = 4))))
+stopifnot(is.list(first_final), names(first_final) == "kknn",
+          is.character(final_changed),
+          grepl("kknn, tuning: the saved tuning (kknn_tuned_instance.rds) scored its settings on other inner folds (cv over groups, 4 folds) than this run would use (cv over groups, 3 folds).",
+                final_changed, fixed = TRUE),
+          is.list(final_same), length(final_same) == 0)
+cat("PASS: the final models' saved tuning is reused with the same inner folds and stops the rerun with others\n")
 
 # ── nested selection must search the FULL feature space in every fold ────────
 # Handed a task that feature selection had already reduced, each fold would

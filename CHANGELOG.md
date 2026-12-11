@@ -279,11 +279,11 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   without inner folds. Results change only for runs that set `evaluation.inner` to `cv`,
   `repeated_cv` or `loo`; the default and every config shipped with TabFlux use `auto`.
   With `loo` and no grouping column, the final models now also take one refit per
-  training sample for every candidate setting. A rerun into an existing run folder keeps
-  the final models saved there: delete `<method>_tuned_instance.rds` and
-  `<method>_tuned_learner.rds` to tune them again, and the `outer_fold_*/` folders,
-  whose saved predictions a rerun reuses as well (see *The inner loop* on the
-  documentation page *Evaluation design*).
+  training sample for every candidate setting. A rerun into an existing run folder whose
+  final models were tuned by the `auto` rules stops where their inner folds differ (see
+  below): delete `<method>_tuned_instance.rds` and `<method>_tuned_learner.rds` to tune
+  them again, and the `outer_fold_*/` folders, whose saved predictions a rerun reuses as
+  well (see *The inner loop* on the documentation page *Evaluation design*).
 - **Fixed: a nested run with as many inner folds as groups stopped in its first outer
   fold.** With `dataset.group` set, `evaluation.inner: cv` or `repeated_cv` took its
   fold count from the groups of all the training data (at most
@@ -297,6 +297,16 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   the number of groups in the training part they split, with a note. A training part
   with a single group (a nested run under `lodo` over two groups) stops the run with a
   message that says what to change. Runs that finished before give the same results.
+- **Fixed: a rerun did not notice a changed `evaluation.inner`.** A rerun into an
+  existing run folder reused each learner's saved tuning, also one made with another
+  `evaluation.inner`, `inner_folds` or `inner_repeats`: the final models and, in a
+  nested run, the outer folds' estimate then came from the old inner resampling, without
+  a word. The saved tuning keeps the resampling it used. A rerun now compares how it
+  drew its inner folds (scheme, fold count, repeats, grouping) with what the settings
+  give now, and stops on a difference: in step 13 (Train models) for a final model, in
+  step 14 (Benchmark) for a nested outer fold. The message names the learner and the
+  file, and says to use a new run folder (`dataset.version`) or which files to delete. A
+  rerun with unchanged settings reuses the saved tuning as before.
 - **Fixed: a run stopped while saving a file left the file cut short, and the rerun
   stopped on it.** A rerun into an existing run folder reads back the tuning archives
   and models (`<method>_tuned_instance.rds`, `<method>_tuned_learner.rds`), each outer

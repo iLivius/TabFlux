@@ -141,7 +141,9 @@ A rerun into the same run folder reuses the saved tuning archive and model. To r
 from scratch, bump `dataset.version`, or delete `<method>_tuned_instance.rds` and
 `<method>_tuned_learner.rds` together with the `outer_fold_*/` folders: a rerun skips
 every outer fold whose predictions are saved in its folder. Deleting only the learner
-file refits the best setting from the saved archive without a new search. Give every
+file refits the best setting from the saved archive without a new search. A saved tuning
+made with other inner folds than the run would now draw is not reused: the run stops
+and says so ([The inner loop](evaluation.md#4-the-inner-loop)). Give every
 test run its own version, or a later full run will silently reuse the cheap models. The
 saved SHAP values (`<method>_shap_values.rds`) need no deleting: they are computed again
 when the model changes.

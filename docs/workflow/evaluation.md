@@ -106,9 +106,12 @@ know before choosing one:
   the classes are no longer weighted equally.
 - A rerun into an existing run folder keeps what is saved there: the final models
   (`<method>_tuned_instance.rds`, `<method>_tuned_learner.rds`) and the outer folds'
-  predictions. After changing `inner`, delete these two files of each method to tune the
-  final models again, and the `outer_fold_*/` folders to compute the folds again, or
-  start a new run folder by changing `dataset.version` (see
+  predictions. A saved tuning keeps the inner resampling it used. When `inner`,
+  `inner_folds`, `inner_repeats` or `dataset.group` would now give other inner folds
+  (another scheme, fold count, number of repeats or grouping), the rerun stops in step 13
+  or, for a nested outer fold, in step 14, rather than reuse that tuning. Start a new run
+  folder by changing `dataset.version`, or delete these two files of each method to tune
+  the final models again, and the `outer_fold_*/` folders to compute the folds again (see
   [What is cached, and how to retune](learners.md#what-is-cached-and-how-to-retune)).
 
 With a grouping column, k-fold over the groups (`auto` above `max(inner_folds, 10)`

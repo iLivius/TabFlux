@@ -2143,7 +2143,10 @@ gather_stand_in_log <- function(save_dir, metrics_dir, method_names) {
 # rebuilds its own list from memory + disk.
 # Resume matters because scripts/run_multi_tax_levels.R renders the notebook
 # once per taxonomic level; a crash halfway through must not force redoing
-# finished methods - hence the file checks below.
+# finished methods - hence the file checks below. A saved tuning made with
+# other inner folds than this run would draw (evaluation.inner changed since)
+# stops the run instead of being reused (check_saved_inner_folds(),
+# R/tabflux_evaluation_helpers.R).
 # Random numbers: with `seed` given, each method's tuning and its refit start
 # from that method's own seed (set_learner_seed(), above), so its results do
 # not depend on the other methods in `methods`, on their order, or on whether
@@ -2332,6 +2335,13 @@ train_methods <- function(methods,
     #     archive, store_models = FALSE keeps the .rds file small.
     if (file.exists(instance_file)) {
       instance <- readRDS(instance_file)
+      # Reuse it only if it scored its settings on the inner folds this run
+      # would draw: same scheme, fold count, repeats and grouping as
+      # tuning_resampling (set above). One saved before a change of
+      # evaluation.inner, inner_folds or inner_repeats would otherwise be
+      # reused without a word; the run stops instead and says what to delete
+      # (check_saved_inner_folds(), R/tabflux_evaluation_helpers.R).
+      check_saved_inner_folds(instance, tuning_resampling, task_train, method, instance_file)
       # The check for inner folds whose training part lacks a class, as
       # before a new tuning (below), on the task, the folds and the learner
       # of the saved tuning: the saved instance keeps all three

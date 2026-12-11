@@ -179,7 +179,9 @@ build_inner_resampling <- function(inner, inner_folds, inner_repeats, min_count,
 #         single group. Called by train_methods() for every learner, before
 #         it reads a saved tuning or draws the folds of a new one, and by
 #         run_outer_evaluation() for a nested fold it skips because its
-#         predictions are saved, so that the report gives the note again.
+#         predictions are saved, so that the report gives the note again;
+#         both then compare a saved tuning with the result
+#         (check_saved_inner_folds(), below).
 fit_inner_folds_to_groups <- function(resampling, task, method, dir) {
   # Nothing to fit: no grouping column, folds already drawn, or no folds at
   # all ("insample", TabPFN's single fit on the training rows).
@@ -262,7 +264,10 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
 # saved models, not tuned again. It stops with a
 # message if a fold's saved predictions or tuning were made for other samples
 # than the fold uses now (a run folder from an earlier version, or rendered
-# before a change that moves samples between the folds).
+# before a change that moves samples between the folds), and if a nested
+# fold's saved tuning used other inner folds than this run would draw
+# (check_saved_inner_folds(), below; train_methods() checks a tuning it
+# reuses the same way).
 # With preprocessing.learner_fallback, the majority-class stand-in can answer
 # for a learner whose fit or prediction failed (see "The majority-class
 # stand-in", R/tabflux_training_helpers.R). After each fold's predictions, every
@@ -451,7 +456,10 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       # this run gives each learner on that training part
       # (inner_resampling_for_method(), training helpers), with the counts
       # of the training part (get_training_task_stats()) that
-      # evaluation.inner: auto chooses by.
+      # evaluation.inner: auto chooses by. That resampling is also compared
+      # with the one the saved tuning used: one made with other inner folds
+      # (evaluation.inner changed since) stops the run, as in
+      # train_methods() (check_saved_inner_folds(), below).
       if (nested) {
         fold_stats <- get_training_task_stats(fold_train)
         for (m in names(methods)) {
@@ -468,9 +476,12 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
             next
           }
           # TabPFN's single fit on the training rows ("insample") has no
-          # inner folds, and so no note.
-          if (saved_tuning$objective$resampling$id != "insample") {
-            fit_inner_folds_to_groups(
+          # inner folds: no note, and nothing in the config to compare it
+          # with (it does not depend on evaluation.inner). identical() and
+          # not "!=": a saved tuning without a resampling (NULL) must not
+          # stop the run with an R error here.
+          if (!identical(saved_tuning$objective$resampling$id, "insample")) {
+            fold_resampling <- fit_inner_folds_to_groups(
               resampling = inner_resampling_for_method(
                 method = m, inner_resampling = train_args$inner_resampling, tab = train_args$tab,
                 min_count = fold_stats$min_count, inner_folds = train_args$inner_folds,
@@ -478,6 +489,11 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
               ),
               task = fold_train, method = m, dir = fold_dir
             )
+            # The saved predictions of this fold come from that tuning: stop
+            # if it used other inner folds than this run would draw, as
+            # train_methods() does before it reuses a saved tuning
+            # (check_saved_inner_folds(), below).
+            check_saved_inner_folds(saved_tuning, fold_resampling, fold_train, m, saved_tuning_file)
           }
           report_inner_folds_without_class(
             method = m,
@@ -767,4 +783,77 @@ check_saved_fold_tuning <- function(fold_dir, train_rows, fold_index) {
     }
   }
   invisible(NULL)
+}
+
+# How the message below describes an inner resampling: its scheme (the
+# evaluation.inner value it comes from), whether its folds hold out whole
+# groups (dataset.group), and its fold count and repeats. Two resamplings
+# with the same text draw their folds the same way. Examples: "cv over
+# groups, 8 folds", "repeated_cv, 5 folds x 3 repeats", "loo over groups,
+# one group per fold", "loo, one sample per fold", and "a single fit on the
+# training rows" for TabPFN's one fixed setting ("insample").
+# Input:  resampling - an mlr3 Resampling, folds drawn or not;
+#         grouped    - TRUE when the task it splits has a group role.
+# Output: one string.
+inner_resampling_text <- function(resampling, grouped) {
+  values <- resampling$param_set$values
+  over_groups <- if (grouped) " over groups" else ""
+  switch(
+    resampling$id,
+    cv = sprintf("cv%s, %d folds", over_groups, as.integer(values$folds)),
+    repeated_cv = sprintf("repeated_cv%s, %d folds x %d repeats", over_groups,
+                          as.integer(values$folds), as.integer(values$repeats)),
+    loo = if (grouped) "loo over groups, one group per fold" else "loo, one sample per fold",
+    insample = "a single fit on the training rows",
+    resampling$id   # any other scheme: its name
+  )
+}
+
+# Stop when a saved tuning scored its settings on other inner folds than
+# this run would draw.
+#
+# Why: a rerun into an existing run folder reuses each learner's saved tuning
+# (<method>_tuned_instance.rds): train_methods() refits its chosen setting,
+# or keeps the saved model, and a nested outer fold whose predictions are
+# saved is skipped as a whole. A tuning saved before a change of
+# evaluation.inner, evaluation.inner_folds or evaluation.inner_repeats was
+# reused without a word, so the final models and the outer folds' estimate
+# came from another inner resampling than the config names. The saved tuning
+# keeps the resampling it used and the task it tuned on (with the group role
+# of dataset.group), so the two can be compared before anything is reused.
+# The comparison is on how the folds are drawn (inner_resampling_text(),
+# above), not on which samples each fold holds: other folds from another
+# execution.seed or other samples are the business of the check on the outer
+# folds (moved_fold_message(), above), which stops such a rerun in step 14.
+# Input:  saved_instance - the tuning read back from <method>_tuned_instance.rds;
+#         resampling     - the inner resampling this run gives the learner on
+#                          this training part (inner_resampling_for_method(),
+#                          training helpers, then fit_inner_folds_to_groups(),
+#                          above), or "insample" for TabPFN's single fit;
+#         task           - the training part this run tunes on;
+#         method         - the learner's short name;
+#         instance_file  - the path of the saved tuning, for the message.
+# Output: nothing; stops with a message that names the learner, the file,
+#         both resamplings and what to do. A saved tuning that does not keep
+#         its resampling is left alone. Called by train_methods() before it
+#         reuses a saved tuning, and by run_outer_evaluation() for each saved
+#         tuning of a nested fold it skips.
+check_saved_inner_folds <- function(saved_instance, resampling, task, method, instance_file) {
+  saved_resampling <- saved_instance$objective$resampling
+  if (is.null(saved_resampling)) return(invisible(NULL))
+  saved_grouped <- length(saved_instance$objective$task$col_roles$group) > 0
+  saved_text <- inner_resampling_text(saved_resampling, saved_grouped)
+  text_now <- inner_resampling_text(resampling, length(task$col_roles$group) > 0)
+  if (identical(saved_text, text_now)) return(invisible(NULL))
+
+  stop(sprintf(paste(
+    "%s, %s: the saved tuning (%s) scored its settings on other inner folds (%s) than this run",
+    "would use (%s). This happens when evaluation.inner, evaluation.inner_folds,",
+    "evaluation.inner_repeats or dataset.group changed since it was saved, or the samples did",
+    "(evaluation.inner: auto chooses by the number of samples and groups), or when the run folder",
+    "was written by an earlier TabFlux version. Use a new run folder: change dataset.version and run",
+    "again. To tune again in this run folder instead, delete the <method>_tuned_instance.rds and",
+    "<method>_tuned_learner.rds files of every method and the outer_fold_*/ folders."
+  ), method, stand_in_label(dirname(instance_file), "tuning"), run_folder_file_label(instance_file),
+  saved_text, text_now), call. = FALSE)
 }

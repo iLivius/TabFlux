@@ -217,6 +217,17 @@ samples between the folds (`execution.seed`, `evaluation.outer`, `evaluation.out
 folder: change `dataset.version` and run again. When a fold stopped before its
 predictions were saved, the message names the fold's tuning files instead.
 
+**`<method>, … tuning: the saved tuning (…) scored its settings on other inner folds (…) than this run would use (…).`** —
+the run folder holds a tuning made with another inner resampling: `evaluation.inner`,
+`evaluation.inner_folds`, `evaluation.inner_repeats` or `dataset.group` changed since it
+was saved, or the samples did (`auto` chooses by the numbers of samples and groups), or
+the run folder was written by an earlier TabFlux version. Step 13 (Train models) stops on
+a final model's tuning, step 14 (Benchmark) on a nested outer fold's, rather than reuse
+it. Use a new run folder: change `dataset.version` and run again. To tune again in the
+same folder, delete the `<method>_tuned_instance.rds` and `<method>_tuned_learner.rds`
+files of every method and the `outer_fold_*/` folders
+([The inner loop](workflow/evaluation.md#4-the-inner-loop)).
+
 **`<method>: the saved model … cannot be read`** — step 14 (Benchmark) could not read
 the final model that step 13 (Train models) saved for that method: the file is damaged,
 for example by a power cut while it was saved (see the next entry). Delete the file
