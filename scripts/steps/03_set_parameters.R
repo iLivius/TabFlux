@@ -9,8 +9,10 @@
 # execution.num_threads "auto" into a number, with the comment above it: "auto"
 # now counts the cores this R process may use (parallelly::availableCores()),
 # no longer every core of the machine (parallel::detectCores()), and permutation
-# importance, like SHAP, starts no more worker processes than that; and the two
-# notes on the run folder ("Created new directory:", "Using existing
+# importance, like SHAP, starts no more worker processes than that; the comment
+# on num_jobs "auto", which now says that with dataset.group set it counts the
+# groups, and no longer points to step 13's TabPFN setting, which is gone; and
+# the two notes on the run folder ("Created new directory:", "Using existing
 # directory:"), with a comment above them: they name the folder by its name, no
 # longer by its full path. Added: a note, with a comment above it, when
 # importance.method is "perm" and mlp or tabpfn is among the learners: step 19
@@ -169,10 +171,11 @@ if (is.character(num_threads_cfg) && identical(num_threads_cfg, "auto")) {
 # num_jobs: parallel R worker processes inside one tuning, i.e. how many inner
 # folds / model fits run at the same time. The methods themselves are not
 # parallel: train_methods() (R/tabflux_training_helpers.R) tunes them in a loop.
-# "auto" = one worker per inner fold, capped by num_threads, resolved in the
-# Define Task chunk once the fold count is known; an integer pins it. With
-# TabPFN in the run the notebook stays single-process (see the training chunk),
-# but train_methods() still tunes the R learners with this many workers.
+# "auto" = one worker per group when dataset.group is set, else one per inner
+# fold (evaluation.inner_folds), capped by num_threads; step 09 (Define Task)
+# resolves it once the groups are known. An integer pins it. With TabPFN in
+# the run, train_methods() tunes TabPFN without workers and the R learners
+# with this many.
 num_jobs_cfg <- tabflux_config$execution$num_jobs[[1]]
 num_jobs <- if (is.character(num_jobs_cfg) && tolower(num_jobs_cfg) %in% c("auto", "kfold")) {
   "auto"

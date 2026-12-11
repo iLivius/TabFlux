@@ -2,7 +2,10 @@
 # Step 09 of 19: Define Task
 # =============================================================================
 # Report section "Define Task". This code was the chunk "task" of the former
-# notebook analysis/tabflux.qmd; it is copied below unchanged.
+# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from
+# seven comment lines added under the comment on num_jobs "auto": with a
+# grouping column it counts the groups also when evaluation.inner names a
+# scheme with fewer folds, and why that stays so.
 #
 # What it is for
 #   Turns the normalized samples x taxa table into an mlr3 task (the table plus the
@@ -272,6 +275,13 @@ inner_resampling <- if (eval_inner == "auto") NULL else build_inner_resampling(
 # (choose_tuning_resampling()). Above that it is k-fold over the groups
 # (evaluation.inner_folds folds), so the group count overstates the folds and
 # the worker count can exceed them. Without groups it is evaluation.inner_folds.
+# With a grouping column the count is the number of groups also when
+# evaluation.inner names a scheme (cv, repeated_cv, loo) with fewer folds.
+# The count is a speed setting, not a fold count: each batch of settings is
+# scored on every inner fold, so more workers than folds can still be kept
+# busy (random search, 9 workers on 5 folds: all 9 busy). num_jobs also sizes
+# those batches (get_tuner_for_method(), R/tabflux_training_helpers.R), so
+# counting the folds instead would change the tuned settings of such runs.
 if (identical(num_jobs, "auto")) {
   inner_iterations <- if ("group" %in% names(tab)) length(unique(as.character(tab$group))) else eval_inner_folds
   num_jobs <- max(1L, min(as.integer(num_threads), as.integer(inner_iterations)))

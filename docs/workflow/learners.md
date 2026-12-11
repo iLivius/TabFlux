@@ -119,7 +119,11 @@ accuracy undefined.
 
 `execution.num_threads` is what one learner may use internally;
 `execution.num_jobs` is how many R processes tune in parallel (`auto` = one worker per
-inner fold, or per group when `dataset.group` is set, capped by `num_threads`). TabPFN
+inner fold, or per group when `dataset.group` is set, capped by `num_threads`). With
+`dataset.group` set, `auto` counts the groups also when the inner resampling has fewer
+folds (k-fold over the groups): random search, Hyperband and successive halving score
+several settings at a time, each on every inner fold, so more workers than folds can
+still be busy. TabPFN
 always runs in one process, on the GPU when one is visible; the R learners are still
 tuned with `num_jobs` workers when TabPFN is in the same run. In the feature importance,
 `num_threads` is also the most worker R processes permutation importance and SHAP start
