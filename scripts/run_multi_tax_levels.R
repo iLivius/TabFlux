@@ -25,7 +25,8 @@
 #          performance_metrics_all_tax_levels.csv/.rds  (all levels stacked)
 #          fold_metrics_all_tax_levels.csv, lodo_metrics_all_tax_levels.csv/.png
 #          lodo_metrics_all_tax_levels_wide.csv  (groups x ranks, one block per method and metric)
-#          multi_tax_run_manifest.csv  (where each level wrote its outputs)
+#          multi_tax_run_manifest.csv  (where each level wrote its outputs, as
+#                                       paths from this folder: ../<run folder>/...)
 # The stacked tables are the cross-level comparison; the per-level folders keep
 # the full detail (models, SHAP, ...).
 #
@@ -392,8 +393,9 @@ message("Taxonomic levels: ", paste(vapply(tax_levels, format_tax_level_label, c
 # - combined_metrics: each level's performance_metrics_long.csv (one row per
 #   method x data split x metric), stacked after the loop;
 # - run_manifest: one row per level with its metrics file, save folder and HTML,
-#   so a summary number can be traced back to that level's full outputs
-#   (read_level_metrics() below reuses these paths).
+#   so a summary number can be traced back to that level's full outputs. The
+#   paths start from combined_dir, the folder the manifest is saved in
+#   (read_level_metrics() below reads them from there).
 combined_metrics <- vector("list", length(tax_levels))
 run_manifest <- vector("list", length(tax_levels))
 names(combined_metrics) <- vapply(tax_levels, make_tax_level_slug, character(1))
@@ -646,12 +648,22 @@ for (i in seq_along(tax_levels)) {
 
   # One manifest row per level: label, slug and the three paths a reader
   # needs to get from a summary number back to the full per-level outputs.
+  # The paths start from the folder the manifest is saved in (combined_dir,
+  # <date>_<id>_<version>_multi_tax_results/). The level's run folder and its
+  # report sit next to that folder, in output.dir, so each path starts with
+  # "../": ../<run folder>, ../<run folder>/metrics/performance_metrics_long.csv
+  # and ../<report>.html. Before, the manifest held full paths: they showed
+  # where output.dir sat on the machine of the run (/work/out in the
+  # container), and led nowhere once output.dir was moved or copied, or read
+  # outside the container. Paths from the manifest's folder still lead to the
+  # files, wherever output.dir is.
+  level_run_folder <- file.path("..", basename(child_save_dir))
   run_manifest[[i]] <- data.frame(
     tax_level = tax_level_i_label,
     tax_level_key = tax_level_i_slug,
-    metrics_path = child_metrics_path,
-    save_dir = child_save_dir,
-    output_file = child_output_final,
+    metrics_path = file.path(level_run_folder, "metrics", basename(child_metrics_path)),
+    save_dir = level_run_folder,
+    output_file = file.path("..", basename(child_output_final)),
     stringsAsFactors = FALSE
   )
 }
@@ -686,10 +698,12 @@ utils::write.csv(run_manifest_df, manifest_path, row.names = FALSE)
 # Input: a file name inside each level's metrics/ folder (paths from
 # run_manifest_df). Output: one data frame with tax_level and tax_level_key as the
 # first two columns, or NULL when no level produced that file.
+# The manifest names each run folder from combined_dir ("../<run folder>",
+# see the loop above), so the path is read from there.
 read_level_metrics <- function(file_name) {
   tables <- list()
   for (i in seq_len(nrow(run_manifest_df))) {
-    path <- file.path(run_manifest_df$save_dir[i], "metrics", file_name)
+    path <- file.path(combined_dir, run_manifest_df$save_dir[i], "metrics", file_name)
     if (!file.exists(path)) next   # e.g. lodo_metrics.csv in an ungrouped run
     table_i <- utils::read.csv(path, stringsAsFactors = FALSE, check.names = FALSE)
     table_i$tax_level <- run_manifest_df$tax_level[i]

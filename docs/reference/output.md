@@ -70,7 +70,7 @@ The wrapper adds `<date>_<id>_<version>_multi_tax_results/`:
 | `fold_metrics_all_tax_levels.csv` | every level's fold rows stacked, the `stand_in` column included |
 | `lodo_metrics_all_tax_levels.csv` / `.png` / `.svg` | the per-group rows stacked, and the per-group figure (its subtitle states whether the estimates are nested) |
 | `lodo_metrics_all_tax_levels_wide.csv` | the same scores as a group × level table, one block per method for balanced accuracy and AUC, with a mean row |
-| `multi_tax_run_manifest.csv` | where each level's metrics, run folder and report are |
+| `multi_tax_run_manifest.csv` | where each level's metrics, run folder and report are, as paths from this folder: `../<run folder>/metrics/performance_metrics_long.csv`, `../<run folder>`, `../tabflux_<version>_<level>.html` |
 
 ## Metrics
 

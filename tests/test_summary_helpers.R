@@ -5,8 +5,9 @@
 # mean row is the plain average over sites, that a site missing at one rank
 # gives NA rather than a shifted value, that the figure's subtitle follows the
 # nested flag, and that the wrapper creates a missing output.dir, runs the step
-# files before the report, says which of the two failed, and names each
-# level's temporary config after its own config file and the level.
+# files before the report, says which of the two failed, names each level's
+# temporary config after its own config file and the level, and writes a run
+# manifest whose paths start from its own folder.
 source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
 source(file.path("R", "tabflux_summary_helpers.R"))
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
@@ -115,6 +116,13 @@ cat("PASS: a missing plot is a no-op, not an error\n")
 #   after the config file and the level, and dummy step 02 prints that name
 #   as the real step 02 does ("Config source: <file name>"); it must be a
 #   short, valid file name. Case 1 checks the plain name (config.yaml).
+# Case 4: a whole run: every dummy step runs, dummy step 17 writes two metric
+#   tables as the real step 17 does, and the valid template is rendered. The
+#   run manifest (multi_tax_run_manifest.csv) must name the level's metrics
+#   file, run folder and report by their paths from the manifest's own
+#   folder (../<run folder>/...), not by full paths, and those paths must
+#   lead to the files; the wrapper's own stacking of fold_metrics.csv reads
+#   them too.
 # Needs the Quarto CLI and the yaml, evaluate and knitr packages (the step
 # runner needs the last two), all in the container; skipped without them,
 # except in CI, where a missing one is an error (see the end of this block).
@@ -135,7 +143,8 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   # name of the config given to the wrapper (case 3).
   run_wrapper_with_output_dir <- function(output_dir_value, fail_step = "",
                                           report_template = "broken.qmd",
-                                          config_name = "config.yaml") {
+                                          config_name = "config.yaml",
+                                          write_metrics = FALSE) {
     root <- tempfile("wrapper_root_")
     for (d in c("R", "input", "analysis", file.path("scripts", "steps"))) {
       dir.create(file.path(root, d), recursive = TRUE)
@@ -161,6 +170,16 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
         code <- c(code,
                   'save_dir <- Sys.getenv("TABFLUX_RUN_DIR")',
                   'dir.create(save_dir, recursive = TRUE, showWarnings = FALSE)')
+      }
+      # write_metrics (case 4): dummy step 17 writes the two tables of
+      # metrics/ the wrapper reads, as the real step 17 does: the long table
+      # it stacks (it stops without it) and fold_metrics.csv, which
+      # read_level_metrics() finds through the run manifest's paths.
+      if (step == "17_save_metrics" && write_metrics) {
+        code <- c(code,
+                  'dir.create(file.path(save_dir, "metrics"), showWarnings = FALSE)',
+                  'write.csv(data.frame(tax_level = "ASV", tax_level_key = "asv", metric = "balanced accuracy", value = 0.5), file.path(save_dir, "metrics", "performance_metrics_long.csv"), row.names = FALSE)',
+                  'write.csv(data.frame(method = "ranger", iteration = 1:2, value = c(0.4, 0.6)), file.path(save_dir, "metrics", "fold_metrics.csv"), row.names = FALSE)')
       }
       if (step == fail_step) {
         code <- c(code, sprintf('stop("dummy failure in %s")', step))
@@ -261,6 +280,35 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
                               "_asv[.]yaml$")
   ok("a config name with spaces, brackets, '&' and over 50 characters gives a short, valid temporary name",
      length(odd_config_line) == 1 && grepl(expected_odd_name, odd_config_line))
+
+  # Case 4: a whole run, then the run manifest. Its paths start from the
+  # manifest's folder: the run folder and the report sit next to that folder,
+  # in output.dir. Before, they were full paths (in the container
+  # /work/out/...), which showed where output.dir sat and led nowhere once it
+  # was moved or read outside the container.
+  whole <- run_wrapper_with_output_dir("results", report_template = "report.qmd",
+                                       write_metrics = TRUE)
+  whole_combined <- file.path(whole$root, "results", combined_name)
+  manifest_file <- file.path(whole_combined, "multi_tax_run_manifest.csv")
+  if (!file.exists(manifest_file)) cat(whole$console, sep = "\n")
+  ok("a whole run ends with status 0 and writes the run manifest",
+     is.null(whole$status) && file.exists(manifest_file))
+  manifest <- utils::read.csv(manifest_file, stringsAsFactors = FALSE)
+  manifest_paths <- c(manifest$metrics_path, manifest$save_dir, manifest$output_file)
+  ok("the manifest names the metrics file, run folder and report from its own folder (../<run folder>/...)",
+     identical(manifest$save_dir, file.path("..", run_folder_name)) &&
+       identical(manifest$metrics_path,
+                 file.path("..", run_folder_name, "metrics", "performance_metrics_long.csv")) &&
+       identical(manifest$output_file, file.path("..", "report_v1_asv.html")))   # <template>_<version>_<level>.html
+  ok("no manifest path is a full path or holds the project's folder",
+     !any(startsWith(manifest_paths, "/")) &&
+       !any(grepl(basename(whole$root), manifest_paths, fixed = TRUE)))
+  ok("each manifest path, read from the manifest's folder, leads to the file or folder",
+     all(file.exists(file.path(whole_combined, manifest_paths))))
+  whole_folds <- file.path(whole_combined, "fold_metrics_all_tax_levels.csv")
+  ok("the wrapper stacked fold_metrics.csv through the manifest's paths",
+     file.exists(whole_folds) &&
+       identical(utils::read.csv(whole_folds)$value, c(0.4, 0.6)))
 } else {
   # In CI a skip would switch this test off without anyone noticing: CI only
   # looks at whether each test passed, and the image has everything the test

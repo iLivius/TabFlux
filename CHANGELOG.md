@@ -513,6 +513,13 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   tell the person running TabFlux which file to delete or fix, and the wrapper renders
   no report after an error. So do the console lines of the step runner and the wrapper
   (`Run folder: …`, `Wrapper config: …`), which do not reach the report.
+- **The run manifest names files from its own folder.** `multi_tax_run_manifest.csv`, in
+  `<date>_<id>_<version>_multi_tax_results/`, gave each level's metrics file, run folder
+  and report by their full paths. These showed where `output.dir` sat (`/work/out/…` in
+  the container) and led nowhere once the folder was moved or copied, or read outside
+  the container. The manifest now gives the paths from its own folder:
+  `../<run folder>/metrics/performance_metrics_long.csv`, `../<run folder>` and
+  `../tabflux_<version>_<level>.html`. The stacked tables do not change.
 - **Reads kept at the rank, per sample and per class.** The import step prints the
   spread and the median share per class; the depth line is labelled as reads at the
   modelled level, which after aggregation can be far below the sequencing depth.
