@@ -11,11 +11,13 @@
 # seeds (one random stream per learner), the warning when the training part
 # of an inner (tuning) fold has no sample of a class (also for a tuning read
 # back from disk, and with preprocessing.smote: adasyn, whose text needs the
-# learner that train_methods() hands to the check), the text of the warning
-# about an outer fold whose training part lacks a class, which names the
-# learners that stop there (outer_fold_class_warning_text()), that every class
-# balancing setting step 10 tunes exists on its pipeop and that step 10 stops a run in
-# which preprocessing.smote: blsmote would balance, the class balancing of
+# learner that train_methods() hands to the check), the warning for glmnet
+# about an inner or outer fold whose training part keeps a single sample of
+# a class, the text of the warning about an outer fold whose training part
+# lacks a class, which names the learners that stop there
+# (outer_fold_class_warning_text()), that every class balancing setting
+# step 10 tunes exists on its pipeop and that step 10 stops a run in which
+# preprocessing.smote: blsmote would balance, the class balancing of
 # smote and adasyn that lowers K where a training part keeps too few samples
 # of the smaller class (PipeOpSmoteCapped, PipeOpADASCapped), also in a
 # worker process, and its notes, that a package a run loads
@@ -1101,6 +1103,38 @@ stopifnot(identical(two_class_check$value, 2L),
           startsWith(two_class_check$warnings, "kknn, tuning: in 2 of 2 inner folds the training part lacks at least one of the classes c, d."))
 cat("PASS: two missing classes: the warning counts the folds that lack at least one of them and lists them sorted\n")
 
+# A fold whose training part keeps a single sample of a class: glmnet needs
+# at least two samples of each class and stops there ("1 or 0
+# observations"); svm, kknn, ranger, xgboost and mlp are fitted. Up to 1.7.0
+# the check counted only classes with no sample, so glmnet stopped without
+# a warning. Here class c has its 4 samples in field 6 and one more in
+# field 5: the leave-one-group-out fold that holds out field 6 keeps that
+# one sample, and no fold lacks c (the returned number stays 0). With
+# po("classbalancing") (preprocessing.smote: balance) in front, the sample
+# is copied and glmnet is fitted, so there is no warning.
+one_left <- rare
+one_left$target[one_left$group == "field5"][1] <- "c"
+one_left_task <- mlr3::as_task_classif(one_left, target = "target", id = "one_left")
+one_left_task$set_col_roles("group", "group")
+one_left_folds <- mlr3::rsmp("loo")$instantiate(one_left_task)
+one_left_text <- "glmnet, tuning: in 1 of 6 inner folds the training part keeps a single sample of class c. The inner folds hold out whole groups (dataset.group), so a class found in one or a few groups can be left with a single sample. glmnet needs at least two samples of each class and, with preprocessing.learner_fallback false, stops the run on such a fold with its own error (\"one multinomial or binomial class has 1 or 0 observations\"). Merge or drop classes found in only one or two groups, or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits."
+glmnet_one_left <- catch_warnings(report_inner_folds_without_class("glmnet", one_left_task, one_left_folds, rare_dir))
+kknn_one_left <- catch_warnings(report_inner_folds_without_class("kknn", one_left_task, one_left_folds, rare_dir))
+balanced_glmnet <- mlr3::as_learner(po("classbalancing", adjust = "all", reference = "major", shuffle = FALSE) %>>%
+                                      mlr3::lrn("classif.glmnet", predict_type = "prob"))
+balanced_one_left <- catch_warnings(report_inner_folds_without_class("glmnet", one_left_task, one_left_folds, rare_dir,
+                                                                     learner = balanced_glmnet))
+stopifnot(identical(glmnet_one_left$warnings, one_left_text), identical(glmnet_one_left$value, 0L),
+          length(kknn_one_left$warnings) == 0, identical(kknn_one_left$value, 0L),
+          length(balanced_one_left$warnings) == 0)
+cat("PASS: a fold that keeps a single sample of a class: glmnet is warned, with its error and advice; kknn, and glmnet behind classbalancing, are not\n")
+# In a tuning, the warning comes before glmnet stops with its own error.
+glmnet_one_left_run <- tune_rare("glmnet", one_left_task, one_left, file.path(rare_dir, "glmnet_one_left"))
+stopifnot(sum(glmnet_one_left_run$warnings == one_left_text) == 1,
+          is.character(glmnet_one_left_run$error),
+          grepl("1 or 0 observations", glmnet_one_left_run$error, fixed = TRUE))
+cat("PASS: in a tuning, glmnet is warned about the single sample before it stops with its own error\n")
+
 # ── the warning about an outer fold whose training part lacks a class ────────
 # run_outer_evaluation() (R/tabflux_evaluation_helpers.R) gives it with the
 # text of outer_fold_class_warning_text(). Up to 1.7.0 it said only that the
@@ -1132,6 +1166,18 @@ stopifnot(grepl("The class balancing of preprocessing.smote: adasyn cannot run o
           grepl("Without it, glmnet would stop there too.", outer_adasyn_glmnet, fixed = TRUE),
           !grepl("preprocessing.smote to", outer_adasyn_glmnet, fixed = TRUE))
 cat("PASS: with adasyn the outer-fold warning says the balancing stops the run, and offers another preprocessing.smote only when no learner stops anyway\n")
+# An outer fold whose training part keeps a single sample of a class gets a
+# warning of its own when the run has glmnet
+# (outer_fold_single_sample_warning_text()); not without glmnet, not behind
+# po("classbalancing"), and not with two samples.
+one_left_truth <- factor(c(rep("a", 10), rep("b", 10), "c"), levels = c("a", "b", "c"))
+balancing_graph <- po("nop") %>>% po("classbalancing", adjust = "all", reference = "major", shuffle = FALSE)
+stopifnot(identical(outer_fold_single_sample_warning_text(3L, one_left_truth, c("kknn", "glmnet")),
+                    "Outer fold 3: the training part keeps a single sample of class(es) c. glmnet needs at least two samples of each class and, with preprocessing.learner_fallback false, stops the run there with its own error (\"one multinomial or binomial class has 1 or 0 observations\"). Add groups that carry them, raise preprocessing.min_samples_per_class, or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits."),
+          is.null(outer_fold_single_sample_warning_text(3L, one_left_truth, c("kknn", "ranger"))),
+          is.null(outer_fold_single_sample_warning_text(3L, one_left_truth, "glmnet", balancing_graph)),
+          is.null(outer_fold_single_sample_warning_text(3L, factor(c(rep("a", 10), rep("c", 2))), "glmnet")))
+cat("PASS: the outer-fold warning about a single sample names glmnet; without glmnet, behind classbalancing, or with two samples there is none\n")
 
 # ── step 10: the balancing settings it tunes, and the stop for blsmote ───────
 # Step 10 (scripts/steps/10_prepare_modeling_inputs.R) builds the class

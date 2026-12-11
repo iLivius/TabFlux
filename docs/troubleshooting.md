@@ -169,6 +169,23 @@ those of the run. Add groups that carry the classes, raise
 `preprocessing.min_samples_per_class`, or set `preprocessing.learner_fallback: true` to let
 the majority-class stand-in answer for those fits.
 
+**`… keeps a single sample of class …` or `… keeps a single sample of at least one of the classes …`** —
+the training part of some inner folds of a tuning
+(`glmnet, tuning: in <n> of <m> inner folds …`) or of an outer fold (`Outer fold <n>: …`)
+keeps one sample of a class. glmnet needs at least two samples of each class and, with
+`preprocessing.learner_fallback: false`, stops the run there with
+`one multinomial or binomial class has 1 or 0 observations`; the other learners are
+fitted, except xgboost and mlp with `preprocessing.smote: adasyn` in a grouped run: in
+the tuning they hold back a fifth of the rows, whole groups, for early stopping, and
+when that takes the group with the sample (or with all samples of the class, when they
+come from one group), ADASYN stops on a single class (`missing value where TRUE/FALSE
+needed`), which over a tuning is likely. With fast tuning (`preprocessing.fast_tuning`),
+glmnet is first tuned on a tenth of each class's samples in a fold's training part, so a
+class with 10 or fewer samples there keeps one and glmnet stops with the same error,
+without this warning; set `preprocessing.fast_tuning: false`. Merge or drop classes
+found in only one or two groups, raise `preprocessing.min_samples_per_class`, or set
+`preprocessing.learner_fallback: true`.
+
 ## Caching and reruns
 
 **A rerun finishes suspiciously fast, or reports old numbers** — tuned models and

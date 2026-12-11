@@ -263,6 +263,20 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
         preprocessing_pipe = train_args$preprocessing_pipe
       ), call. = FALSE)
     }
+    # A class that keeps a single sample in the fold's training part: glmnet
+    # cannot be fitted there either and stops the run with an error that does
+    # not say why (outer_fold_single_sample_warning_text(), training
+    # helpers). Only when no class is missing: that warning already names
+    # glmnet.
+    if (length(untrainable) == 0) {
+      single_sample_text <- outer_fold_single_sample_warning_text(
+        fold_index = i,
+        train_truth = fold_train$truth(),
+        methods = names(methods),
+        preprocessing_pipe = train_args$preprocessing_pipe
+      )
+      if (!is.null(single_sample_text)) report_warning(single_sample_text, call. = FALSE)
+    }
 
     # With evaluation.nested false, each learner is refitted below on the
     # fold's training part with the settings chosen on the whole training

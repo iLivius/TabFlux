@@ -298,19 +298,25 @@ choose_tuning_resampling <- function(tab, min_count, inner_folds, inner_repeats,
 # every inner fold keeps the class ratio, and the fold count is capped by the
 # rarest class, so a training part normally keeps every class and nothing is
 # reported.
-# The classes compared are those found in the task's rows. Two cases are not
-# reported here, although the run can stop on them as well:
-#   - a class missing from the whole task, that is from the training part of
-#     an outer fold, which run_outer_evaluation() already warns about. On
-#     such an outer fold glmnet, svm when a single class is left, and every
-#     learner with preprocessing.smote: adasyn cannot be fitted on any inner
-#     fold (nor refitted on that fold), and that warning names them
-#     (outer_fold_class_warning_text(), below);
-#   - a fold whose training part keeps a single sample of a class. glmnet
-#     stops there ("1 or 0 observations") unless preprocessing.smote: balance
-#     runs before it: smote and adasyn leave such a training part unbalanced
-#     (PipeOpSmoteCapped, below). The check counts only classes with no
-#     sample at all.
+# The classes compared are those found in the task's rows. A class missing
+# from the whole task, that is from the training part of an outer fold, is
+# not reported here, although the run can stop on it as well:
+# run_outer_evaluation() already warns about it. On such an outer fold
+# glmnet, svm when a single class is left, and every learner with
+# preprocessing.smote: adasyn cannot be fitted on any inner fold (nor
+# refitted on that fold), and that warning names them
+# (outer_fold_class_warning_text(), below).
+# A fold whose training part keeps a single sample of a class gets a warning
+# of its own, for glmnet only: glmnet needs at least two samples of each
+# class and stops there ("1 or 0 observations"), unless preprocessing.smote:
+# balance (po("classbalancing"), step 10) runs before it and copies the
+# sample; smote and adasyn leave such a training part unbalanced
+# (PipeOpSmoteCapped, below). svm, kknn, ranger, xgboost and mlp are fitted on
+# it; only in the tuning, xgboost and mlp hold back a fifth of the rows (whole
+# groups) for early stopping, and with adasyn that part can take the group with
+# the sample, where ADASYN then stops on a single class. An outer fold in that
+# case gets its warning from run_outer_evaluation()
+# (outer_fold_single_sample_warning_text(), below).
 # Draws no random numbers and changes nothing: it only reads the folds.
 #
 # Input:  method     - the learner's short name ("glmnet"); starts the warning
@@ -336,8 +342,9 @@ choose_tuning_resampling <- function(tab, min_count, inner_folds, inner_repeats,
 #                      the class balancing (smote.K, adas.K) is read from it.
 # Output: invisibly, the number of inner folds whose training part lacks a
 #         class: 0 when there is none, NA when the check could not run. A
-#         warning (report_warning()) when the number is above 0. A note
-#         (report_note()) when the class balancing lowers K in some folds
+#         warning (report_warning()) when the number is above 0, and, for
+#         glmnet, another when some folds keep a single sample of a class. A
+#         note (report_note()) when the class balancing lowers K in some folds
 #         (inner_folds_k_note_text(), below). When the check fails (for
 #         example on folds not drawn yet), a note says so and why, rather
 #         than the check staying silent; the run goes on either way. Called
@@ -364,6 +371,10 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
     # a part left with a single class), for the note about the K of the
     # class balancing (inner_folds_k_note_text(), below).
     smaller_class_sizes <- rep(NA_integer_, n_folds)
+    # Folds whose training part keeps a single sample of some class, and
+    # those classes (glmnet stops there; see above).
+    folds_with_single_sample <- 0L
+    single_sample_classes <- character(0)
     for (k in seq_len(n_folds)) {
       fold_train_rows <- resampling$train_set(k)
       fold_train_truth <- as.character(task$truth(rows = fold_train_rows))
@@ -378,6 +389,11 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
       if (length(samples_per_class) >= 2) {
         smaller_class_sizes[k] <- as.integer(min(samples_per_class))
       }
+      classes_with_one_sample <- names(samples_per_class)[samples_per_class == 1]
+      if (length(classes_with_one_sample) > 0) {
+        folds_with_single_sample <- folds_with_single_sample + 1L
+        single_sample_classes <- union(single_sample_classes, classes_with_one_sample)
+      }
     }
     list(
       n_folds = n_folds,
@@ -385,6 +401,8 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
       missing_classes = sort(missing_classes),   # in a fixed order, whatever fold found them first
       fewest_classes_left = fewest_classes_left,
       smaller_class_sizes = smaller_class_sizes,
+      folds_with_single_sample = folds_with_single_sample,
+      single_sample_classes = sort(single_sample_classes),
       has_groups = length(task$col_roles$group) > 0
     )
   }, error = function(e) {
@@ -401,6 +419,34 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
   # a class is missing, so before the return below.
   k_note <- inner_folds_k_note_text(method, label, counts, learner, search_space)
   if (!is.null(k_note)) report_note(k_note)
+
+  # glmnet: a warning when some folds keep a single sample of a class (see
+  # above), unless po("classbalancing") (preprocessing.smote: balance) in its
+  # graph copies that sample first. Given before the warning about folds
+  # without a class (below), which can follow, and whether or not there is
+  # one, so before the return below. It leaves the returned number as it is.
+  balance_in_graph <- inherits(learner, "GraphLearner") && "classbalancing" %in% names(learner$graph$pipeops)
+  if (method == "glmnet" && !balance_in_graph && counts$folds_with_single_sample > 0) {
+    single_class_list <- paste(counts$single_sample_classes, collapse = ", ")
+    if (length(counts$single_sample_classes) == 1) {
+      single_found_text <- sprintf("%s, %s: in %d of %d inner folds the training part keeps a single sample of class %s.",
+                                   method, label, counts$folds_with_single_sample, counts$n_folds, single_class_list)
+    } else {
+      single_found_text <- sprintf("%s, %s: in %d of %d inner folds the training part keeps a single sample of at least one of the classes %s.",
+                                   method, label, counts$folds_with_single_sample, counts$n_folds, single_class_list)
+    }
+    if (counts$has_groups) {
+      single_why_text <- " The inner folds hold out whole groups (dataset.group), so a class found in one or a few groups can be left with a single sample."
+      single_change_text <- "Merge or drop classes found in only one or two groups"
+    } else {
+      single_why_text <- ""
+      single_change_text <- "Merge or drop classes with very few samples (preprocessing.min_samples_per_class)"
+    }
+    single_effect_text <- "glmnet needs at least two samples of each class and, with preprocessing.learner_fallback false, stops the run on such a fold with its own error (\"one multinomial or binomial class has 1 or 0 observations\")."
+    report_warning(single_found_text, single_why_text, " ", single_effect_text, " ", single_change_text,
+                   ", or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.",
+                   call. = FALSE)
+  }
 
   if (counts$folds_without_class == 0) return(invisible(0L))
 
@@ -554,6 +600,43 @@ outer_fold_class_warning_text <- function(fold_index, missing_classes, classes_l
     advice_text <- paste("Add groups that carry them, raise preprocessing.min_samples_per_class,", fallback_advice)
   }
   paste(found_text, effect_text, advice_text)
+}
+
+# The warning about an outer fold whose training part keeps a single sample
+# of a class, when the run has glmnet. run_outer_evaluation()
+# (R/tabflux_evaluation_helpers.R) gives it once per such fold.
+#
+# Why: glmnet needs at least two samples of each class; with one it stops
+# with "one multinomial or binomial class has 1 or 0 observations", which
+# does not say why. With dataset.group set, an outer fold that holds out
+# most of the groups carrying a class can leave one sample of it in the
+# training part. In a nested run glmnet stops in the fold's tuning, where
+# the check for inner folds warns too (report_inner_folds_without_class(),
+# above); otherwise when its chosen settings are refitted on the fold's
+# training part, and only this warning says why. po("classbalancing")
+# (preprocessing.smote: balance) copies the sample before glmnet is fitted,
+# so then there is no warning. The other learners are fitted on such a
+# training part (see the comment above report_inner_folds_without_class()).
+# Input:  fold_index         - the outer fold's number;
+#         train_truth        - the classes of the fold's training samples
+#                              (fold_train$truth() in run_outer_evaluation());
+#         methods            - the learners' short names (names of
+#                              methods.pick);
+#         preprocessing_pipe - step 10's graph (train_args$preprocessing_pipe),
+#                              or NULL.
+# Output: the text of the warning, or NULL when there is nothing to warn
+#         about: no glmnet, po("classbalancing") in the graph, or no class
+#         with a single sample. run_outer_evaluation() does not call it for
+#         a fold that lacks a class: that warning already names glmnet.
+outer_fold_single_sample_warning_text <- function(fold_index, train_truth, methods, preprocessing_pipe = NULL) {
+  if (!("glmnet" %in% methods)) return(NULL)
+  balance_in_graph <- !is.null(preprocessing_pipe) && "classbalancing" %in% names(preprocessing_pipe$pipeops)
+  if (balance_in_graph) return(NULL)
+  samples_per_class <- table(as.character(train_truth))
+  single_sample_classes <- sort(names(samples_per_class)[samples_per_class == 1])
+  if (length(single_sample_classes) == 0) return(NULL)
+  sprintf("Outer fold %d: the training part keeps a single sample of class(es) %s. glmnet needs at least two samples of each class and, with preprocessing.learner_fallback false, stops the run there with its own error (\"one multinomial or binomial class has 1 or 0 observations\"). Add groups that carry them, raise preprocessing.min_samples_per_class, or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.",
+          fold_index, paste(single_sample_classes, collapse = ", "))
 }
 
 # ── class balancing that fits K to each training part ───────────────────────

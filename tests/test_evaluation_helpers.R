@@ -19,9 +19,10 @@
 #      other samples than the fold uses now. A temporary file left in a fold
 #      folder by a run killed while saving is not read. An outer fold whose
 #      training part lacks a class is recorded, and its warning names the
-#      learner that stops there (glmnet). An outer fold whose refit needs a
-#      smaller K for the class balancing (SMOTE) is fitted with it, with a
-#      note, given again by a rerun that skips it.
+#      learner that stops there (glmnet); so does that of an outer fold
+#      whose training part keeps a single sample of a class. An outer fold
+#      whose refit needs a smaller K for the class balancing (SMOTE) is
+#      fitted with it, with a note, given again by a rerun that skips it.
 #   4. With preprocessing.learner_fallback, the folds the majority-class
 #      stand-in answered for are flagged, recorded next to their predictions
 #      (the others recorded as "none"), and still flagged, and warned about
@@ -351,6 +352,36 @@ ok("an outer fold without a class: the warning names glmnet, its error and prepr
      grepl("1 or 0 observations", outer_u_warning, fixed = TRUE) &&
      grepl("or set preprocessing.learner_fallback: true", outer_u_warning, fixed = TRUE) &&
      is.character(glmnet_u_error) && grepl("1 or 0 observations", glmnet_u_error, fixed = TRUE))
+
+# ── an outer fold whose training part keeps a single sample of a class ───────
+# glmnet needs at least two samples of each class. Here class c has one
+# sample in g3 and nine in g4: the leave-one-group-out fold that holds out g4
+# keeps one, and the refit of glmnet there stops the run with glmnet's own
+# error. The warning before it must say why
+# (outer_fold_single_sample_warning_text(), R/tabflux_training_helpers.R).
+dt_s <- data.table::data.table(
+  target = factor(c(rep("a", 20), rep("b", 20), rep("c", 10))),
+  group  = c(rep(c("g1", "g2", "g3"), length.out = 40), "g3", rep("g4", 9)))
+for (j in 1:5) dt_s[[paste0("f", j)]] <- rnorm(50)
+tsk_s <- mlr3::as_task_classif(dt_s, target = "target"); tsk_s$set_col_roles("group", "group")
+rs_s <- mlr3::rsmp("loo"); rs_s$instantiate(tsk_s)
+single_warnings <- character()
+single_error <- tryCatch(withCallingHandlers(
+  invisible(capture.output(run_outer_evaluation(task = tsk_s, outer_resampling = rs_s, methods = c(glmnet = "GLM elastic net"),
+    nested = FALSE, selecting = FALSE,
+    learners_best = list(glmnet = mlr3::lrn("classif.glmnet", predict_type = "prob")),
+    selected_feats = NULL, train_args = list(), fs_args = list(seed = 1, num_threads = 1),
+    save_dir = file.path(tempdir(), "single_sample_glmnet")))),
+  warning = function(w) {
+    single_warnings <<- c(single_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }),
+  error = function(e) conditionMessage(e))
+single_warning <- grep("^Outer fold [0-9]+: the training part keeps a single sample of class\\(es\\) c\\.", single_warnings, value = TRUE)
+ok("an outer fold that keeps a single sample of a class: the warning names glmnet and its error, before glmnet stops the run there",
+   length(single_warning) == 1 &&
+     grepl("glmnet needs at least two samples of each class", single_warning, fixed = TRUE) &&
+     is.character(single_error) && grepl("1 or 0 observations", single_error, fixed = TRUE))
 
 # ── an outer fold whose refit lowers the chosen K of the class balancing ─────
 # With evaluation.nested false, each outer fold refits the settings chosen on

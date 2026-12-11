@@ -336,12 +336,23 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   or drop classes found in only one or two groups, and, where the run stops (glmnet, svm
   when it cannot be fitted, adasyn), to set `preprocessing.learner_fallback: true`; with
   adasyn and a learner that can be fitted on such a fold, it also offers
-  `preprocessing.smote` none, smote or balance. A fold that keeps a single sample of a
-  class is not reported, although glmnet stops there too unless
-  `preprocessing.smote: balance` copies the sample. When the check
-  cannot run (for example for a skipped fold whose saved tuning is missing), a note says
-  why. No number changes: the folds, the settings tried and the scores are the same as
-  before.
+  `preprocessing.smote` none, smote or balance. When the check cannot run (for example
+  for a skipped fold whose saved tuning is missing), a note says why. No number changes:
+  the folds, the settings tried and the scores are the same as before.
+- **Fixed: glmnet stopped the run without a warning on a fold that keeps a single sample
+  of a class.** glmnet needs at least two samples of each class and otherwise stops with
+  "one multinomial or binomial class has 1 or 0 observations", which does not say why.
+  With `dataset.group` set, an inner or outer fold that holds out most of the groups
+  carrying a class can leave one sample of it in the training part, and the checks for
+  folds without a class counted only classes with no sample. Such folds now get a
+  warning that names glmnet and the class, with the advice of the matching warning about
+  folds without a class (inner or outer) and `preprocessing.learner_fallback: true`.
+  There is none where `preprocessing.smote: balance` copies the sample first, nor for
+  the other learners, which are fitted on such a fold (except xgboost and mlp with
+  `preprocessing.smote: adasyn` in a grouped run, which are likely to stop in the
+  tuning: the fifth of the rows they hold back for early stopping, drawn by whole
+  groups, takes the group with that sample in some fits, and ADASYN then stops on a
+  single class). No number changes.
 - **Fixed: the warning about an outer fold without a class did not say that the run
   stops there.** With `dataset.group` set, an outer fold that holds out every group
   carrying a class trains without that class. The warning about it said only that the
