@@ -342,6 +342,16 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   cannot run (for example for a skipped fold whose saved tuning is missing), a note says
   why. No number changes: the folds, the settings tried and the scores are the same as
   before.
+- **Fixed: the warning about an outer fold without a class did not say that the run
+  stops there.** With `dataset.group` set, an outer fold that holds out every group
+  carrying a class trains without that class. The warning about it said only that the
+  class's samples are scored wrong. On such a training part glmnet, svm left with a
+  single class (as always on a binary target) and every learner with
+  `preprocessing.smote: adasyn` then stopped the run with their own errors, which do not
+  say why. The warning now names those of the run and quotes their errors, and adds
+  `preprocessing.learner_fallback: true` to the advice; with adasyn and no learner that
+  stops anyway, it also offers `preprocessing.smote` none, smote or balance. With no
+  such learner the warning is as before. No number changes.
 - **Fixed: `preprocessing.smote: blsmote` stopped the run in the middle of the tuning.**
   Where its class balancing applied (a binary target with uneven enough classes, and
   `evaluation.prior_correction: false`), Borderline-SMOTE (smotefamily) stopped the

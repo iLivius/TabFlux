@@ -11,8 +11,10 @@
 # seeds (one random stream per learner), the warning when the training part
 # of an inner (tuning) fold has no sample of a class (also for a tuning read
 # back from disk, and with preprocessing.smote: adasyn, whose text needs the
-# learner that train_methods() hands to the check), that every class balancing
-# setting step 10 tunes exists on its pipeop and that step 10 stops a run in
+# learner that train_methods() hands to the check), the text of the warning
+# about an outer fold whose training part lacks a class, which names the
+# learners that stop there (outer_fold_class_warning_text()), that every class
+# balancing setting step 10 tunes exists on its pipeop and that step 10 stops a run in
 # which preprocessing.smote: blsmote would balance, that a package a run loads
 # (mlr3fselect) does not make the stand-in answer, that the stand-in's answers
 # in the worker processes of permutation importance and of SHAP reach the
@@ -1095,6 +1097,38 @@ two_class_check <- catch_warnings(report_inner_folds_without_class("kknn", rare_
 stopifnot(identical(two_class_check$value, 2L),
           startsWith(two_class_check$warnings, "kknn, tuning: in 2 of 2 inner folds the training part lacks at least one of the classes c, d."))
 cat("PASS: two missing classes: the warning counts the folds that lack at least one of them and lists them sorted\n")
+
+# ── the warning about an outer fold whose training part lacks a class ────────
+# run_outer_evaluation() (R/tabflux_evaluation_helpers.R) gives it with the
+# text of outer_fold_class_warning_text(). Up to 1.7.0 it said only that the
+# class's samples are scored wrong. On such a training part glmnet, svm left
+# with a single class and every learner with preprocessing.smote: adasyn stop
+# the run, and the check for inner folds says nothing there, so the warning
+# must name them, quote their errors and give the advice of the inner warning
+# (tested above). With no learner that stops, the text stays as it was.
+text_before_outer_advice <- "Outer fold 2: class(es) c occur in the held-out part but not in the training part; every such sample will be scored wrong. Add groups that carry them, or raise preprocessing.min_samples_per_class."
+outer_kknn_ranger <- outer_fold_class_warning_text(2L, "c", 2L, c("kknn", "ranger"))
+outer_three_classes <- outer_fold_class_warning_text(2L, "c", 2L, c("glmnet", "kknn", "svm"))
+outer_binary <- outer_fold_class_warning_text(3L, "pos", 1L, c("glmnet", "svm", "ranger"))
+outer_adasyn_graph <- po("colroles", new_role = list(group = character(0))) %>>% po("adas")
+outer_adasyn_kknn <- outer_fold_class_warning_text(1L, "pos", 1L, "kknn", outer_adasyn_graph)
+outer_adasyn_glmnet <- outer_fold_class_warning_text(1L, "pos", 1L, c("kknn", "glmnet"), outer_adasyn_graph)
+stopifnot(identical(outer_kknn_ranger, text_before_outer_advice),
+          grepl("glmnet cannot be fitted on this training part and, with preprocessing.learner_fallback false, stops the run with its own error (\"one multinomial or binomial class has 1 or 0 observations\").",
+                outer_three_classes, fixed = TRUE),
+          !grepl("svm", outer_three_classes, fixed = TRUE),   # two classes left: svm is fitted
+          grepl("or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.",
+                outer_three_classes, fixed = TRUE),
+          grepl("glmnet and svm cannot be fitted on this training part", outer_binary, fixed = TRUE),
+          grepl("svm: \"Model is empty!\"", outer_binary, fixed = TRUE),
+          !grepl("ranger", outer_binary, fixed = TRUE))
+cat("PASS: the outer-fold warning names glmnet, and svm left with a single class, with their errors and the learner_fallback advice; without them it is unchanged\n")
+stopifnot(grepl("The class balancing of preprocessing.smote: adasyn cannot run on this training part", outer_adasyn_kknn, fixed = TRUE),
+          grepl("set preprocessing.smote to none, smote or balance, or set preprocessing.learner_fallback: true",
+                outer_adasyn_kknn, fixed = TRUE),
+          grepl("Without it, glmnet would stop there too.", outer_adasyn_glmnet, fixed = TRUE),
+          !grepl("preprocessing.smote to", outer_adasyn_glmnet, fixed = TRUE))
+cat("PASS: with adasyn the outer-fold warning says the balancing stops the run, and offers another preprocessing.smote only when no learner stops anyway\n")
 
 # ── step 10: the balancing settings it tunes, and the stop for blsmote ───────
 # Step 10 (scripts/steps/10_prepare_modeling_inputs.R) builds the class

@@ -158,6 +158,17 @@ or restrict the run to groups that contain every class. The [grouping](workflow/
 without a grouping column, by the size of the rarest class. The report prints the fold
 table it used.
 
+**`Outer fold <n>: class(es) … occur in the held-out part but not in the training part`** —
+the fold holds out every group that carries those classes, so its model is trained
+without them and each of their samples is scored wrong. Some learners cannot be fitted
+on such a training part and, with `preprocessing.learner_fallback: false`, stop the run
+with their own error: glmnet (`one multinomial or binomial class has 1 or 0 observations`),
+svm when a single class is left (`Model is empty!`), and every learner with
+`preprocessing.smote: adasyn` (`missing value where TRUE/FALSE needed`). The warning names
+those of the run. Add groups that carry the classes, raise
+`preprocessing.min_samples_per_class`, or set `preprocessing.learner_fallback: true` to let
+the majority-class stand-in answer for those fits.
+
 ## Caching and reruns
 
 **A rerun finishes suspiciously fast, or reports old numbers** — tuned models and

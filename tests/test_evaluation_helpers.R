@@ -17,7 +17,9 @@
 #      nested = TRUE, with resume-from-disk (also of a fold cut off halfway),
 #      and a stop when a fold's saved predictions or tuning were made for
 #      other samples than the fold uses now. A temporary file left in a fold
-#      folder by a run killed while saving is not read.
+#      folder by a run killed while saving is not read. An outer fold whose
+#      training part lacks a class is recorded, and its warning names the
+#      learner that stops there (glmnet).
 #   4. With preprocessing.learner_fallback, the folds the majority-class
 #      stand-in answered for are flagged, recorded next to their predictions
 #      (the others recorded as "none"), and still flagged, and warned about
@@ -320,6 +322,31 @@ res_u <- withCallingHandlers(
 stopifnot(sum(res_u$fold_info$classes_untrainable == "c") == 1,
           sum(res_u$fold_info$classes_untrainable == "") == 3)
 cat("PASS: a test class absent from training is recorded per fold\n")
+
+# The same folds with glmnet, which cannot be fitted on a training part that
+# lacks a class: the refit in the fold that holds out g4 stops the run with
+# glmnet's own error. The warning before it must name glmnet, quote that
+# error and offer preprocessing.learner_fallback
+# (outer_fold_class_warning_text(), R/tabflux_training_helpers.R).
+glmnet_u_warnings <- character()
+glmnet_u_error <- tryCatch(withCallingHandlers(
+  run_outer_evaluation(task = tsk_u, outer_resampling = rs_u, methods = c(glmnet = "GLM elastic net"),
+    nested = FALSE, selecting = FALSE,
+    learners_best = list(glmnet = mlr3::lrn("classif.glmnet", predict_type = "prob")),
+    selected_feats = NULL, train_args = list(), fs_args = list(seed = 1, num_threads = 1),
+    save_dir = file.path(tempdir(), "untrainable_glmnet")),
+  warning = function(w) {
+    glmnet_u_warnings <<- c(glmnet_u_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }),
+  error = function(e) conditionMessage(e))
+outer_u_warning <- grep("^Outer fold [0-9]+: class\\(es\\) c occur", glmnet_u_warnings, value = TRUE)
+ok("an outer fold without a class: the warning names glmnet, its error and preprocessing.learner_fallback, before glmnet stops the run there",
+   length(outer_u_warning) == 1 &&
+     grepl("glmnet cannot be fitted on this training part", outer_u_warning, fixed = TRUE) &&
+     grepl("1 or 0 observations", outer_u_warning, fixed = TRUE) &&
+     grepl("or set preprocessing.learner_fallback: true", outer_u_warning, fixed = TRUE) &&
+     is.character(glmnet_u_error) && grepl("1 or 0 observations", glmnet_u_error, fixed = TRUE))
 
 # ── outer folds: the correction uses each fold's OWN training frequencies ─────
 set.seed(11)

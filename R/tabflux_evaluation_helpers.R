@@ -241,14 +241,23 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
     # near-zero probability blows up the log-loss. It happens when a class lives
     # in one or two groups and those groups are held out together. Say so
     # loudly and record it, so a collapsed fold is explained rather than
-    # puzzled over.
+    # puzzled over. Some learners cannot be fitted on such a training part at
+    # all (glmnet; svm left with a single class; every learner with
+    # preprocessing.smote: adasyn) and stop the run there with an error that
+    # does not say why: the warning names them and the setting that lets the
+    # run go on (outer_fold_class_warning_text(), R/tabflux_training_helpers.R).
     truth_col <- fold_train$target_names
     train_classes <- unique(as.character(fold_train$data(cols = truth_col)[[1]]))
     test_classes  <- unique(as.character(fold_test$data(cols = truth_col)[[1]]))
     untrainable <- setdiff(test_classes, train_classes)
     if (length(untrainable) > 0) {
-      report_warning(sprintf("Outer fold %d: class(es) %s occur in the held-out part but not in the training part; every such sample will be scored wrong. Add groups that carry them, or raise preprocessing.min_samples_per_class.",
-                      i, paste(untrainable, collapse = ", ")), call. = FALSE)
+      report_warning(outer_fold_class_warning_text(
+        fold_index = i,
+        missing_classes = untrainable,
+        classes_left = length(train_classes),
+        methods = names(methods),
+        preprocessing_pipe = train_args$preprocessing_pipe
+      ), call. = FALSE)
     }
 
     # Resume: if every learner's prediction for this fold is on disk, reuse it,

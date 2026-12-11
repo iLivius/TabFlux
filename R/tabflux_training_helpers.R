@@ -304,7 +304,8 @@ choose_tuning_resampling <- function(tab, min_count, inner_folds, inner_repeats,
 #     an outer fold, which run_outer_evaluation() already warns about. On
 #     such an outer fold glmnet, svm when a single class is left, and every
 #     learner with preprocessing.smote: adasyn cannot be fitted on any inner
-#     fold (nor refitted on that fold), and that warning does not say so;
+#     fold (nor refitted on that fold), and that warning names them
+#     (outer_fold_class_warning_text(), below);
 #   - a fold whose training part keeps a single sample of a class. glmnet
 #     stops there ("1 or 0 observations") unless preprocessing.smote: balance
 #     runs before it; smote leaves missing values there, which glmnet, kknn,
@@ -405,9 +406,10 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
   # without the missing class. inherits() is FALSE for a learner of NULL.
   adasyn_in_graph <- inherits(learner, "GraphLearner") && "adas" %in% names(learner$graph$pipeops)
   # Whether the learner itself stops on such a fold, whatever balancing runs
-  # before it. adasyn runs on binary targets only, where a fold without a
-  # class is left with a single class, so svm then always stops too.
-  learner_stops_too <- method == "glmnet" || (method == "svm" && counts$fewest_classes_left == 1)
+  # before it (learner_stops_without_class(), below). adasyn runs on binary
+  # targets only, where a fold without a class is left with a single class,
+  # so svm then always stops too.
+  learner_stops_too <- learner_stops_without_class(method, counts$fewest_classes_left)
   if (adasyn_in_graph) {
     effect_text <- "The class balancing of preprocessing.smote: adasyn cannot run on such a fold and, with preprocessing.learner_fallback false, stops the run with its own error (\"missing value where TRUE/FALSE needed\"), whatever the learner."
     if (learner_stops_too) {
@@ -432,6 +434,100 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
   }
   report_warning(found_text, why_text, " ", effect_text, " ", advice_text, call. = FALSE)
   invisible(counts$folds_without_class)
+}
+
+# Whether a learner stops on a training part that lacks a class, whatever
+# balancing runs before it: glmnet always ("one multinomial or binomial class
+# has 1 or 0 observations"), svm only when the training part is left with a
+# single class ("Model is empty!"). The other learners (ranger, xgboost,
+# kknn, mlp, and svm with two or more classes left) are fitted without the
+# missing class. See the comment above report_inner_folds_without_class().
+# Input:  method       - the learner's short name ("glmnet");
+#         classes_left - how many classes the training part keeps.
+# Output: TRUE or FALSE. Used by report_inner_folds_without_class() (above)
+#         and outer_fold_class_warning_text() (below), so that the inner and
+#         the outer warnings name the same learners.
+learner_stops_without_class <- function(method, classes_left) {
+  method == "glmnet" || (method == "svm" && classes_left == 1)
+}
+
+# The warning about an outer fold whose training part lacks a class, which
+# run_outer_evaluation() (R/tabflux_evaluation_helpers.R) gives once per such
+# fold.
+#
+# Why: with dataset.group set, the outer folds hold out whole groups, so the
+# only groups that carry a class can be held out together. Every held-out
+# sample of that class is then scored wrong. Some learners also cannot be
+# fitted on such a training part, the same as on an inner fold without a
+# class: glmnet; svm when a single class is left, as always on a binary
+# target; and every learner with preprocessing.smote: adasyn, whose class
+# balancing cannot run there. In a nested run they stop in the first fit of
+# the fold's tuning, otherwise when the chosen settings are refitted on the
+# fold's training part; with preprocessing.learner_fallback: true the
+# majority-class stand-in answers for them instead. The check for inner
+# folds without a class (report_inner_folds_without_class(), above) says
+# nothing on such a fold: the class is missing from the whole training part,
+# so it compares nothing. This warning is the only one the user gets, so it
+# names those learners, quotes their errors and gives the inner warning's
+# advice.
+# Input:  fold_index         - the outer fold's number;
+#         missing_classes    - the classes in the fold's test part that its
+#                              training part lacks;
+#         classes_left       - how many classes the training part keeps;
+#         methods            - the learners' short names (names of
+#                              methods.pick), in the order of the run;
+#         preprocessing_pipe - step 10's graph (train_args$preprocessing_pipe
+#                              in run_outer_evaluation()), or NULL;
+#                              po("adas") in it means preprocessing.smote:
+#                              adasyn.
+# Output: the text of the warning. With no learner that stops and no adasyn,
+#         it is the text given before 1.7.0: what was found and what to
+#         change.
+outer_fold_class_warning_text <- function(fold_index, missing_classes, classes_left, methods,
+                                          preprocessing_pipe = NULL) {
+  found_text <- sprintf("Outer fold %d: class(es) %s occur in the held-out part but not in the training part; every such sample will be scored wrong.",
+                        fold_index, paste(missing_classes, collapse = ", "))
+  adasyn_in_graph <- !is.null(preprocessing_pipe) && "adas" %in% names(preprocessing_pipe$pipeops)
+  # The run's learners that stop on this training part by themselves, and
+  # the error each stops with (quoted, so that a user who meets the error can
+  # find this warning).
+  stopping <- methods[vapply(methods, learner_stops_without_class, logical(1), classes_left = classes_left)]
+  learner_errors <- c(glmnet = "\"one multinomial or binomial class has 1 or 0 observations\"",
+                      svm = "\"Model is empty!\"")
+  stopping_names <- if (length(stopping) > 1) {
+    paste(paste(stopping[-length(stopping)], collapse = ", "), "and", stopping[length(stopping)])
+  } else {
+    stopping
+  }
+  fallback_advice <- "or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits."
+
+  if (!adasyn_in_graph && length(stopping) == 0) {
+    # Every learner is fitted without the missing class: only its samples
+    # are lost.
+    return(paste(found_text, "Add groups that carry them, or raise preprocessing.min_samples_per_class."))
+  }
+  if (adasyn_in_graph) {
+    effect_text <- "The class balancing of preprocessing.smote: adasyn cannot run on this training part and, with preprocessing.learner_fallback false, stops the run with its own error (\"missing value where TRUE/FALSE needed\"), whatever the learner."
+    if (length(stopping) > 0) {
+      # Another balancing method would not help those learners, so the
+      # advice leaves preprocessing.smote out, as the inner warning does.
+      effect_text <- paste0(effect_text, " Without it, ", stopping_names, " would stop there too.")
+      advice_text <- paste("Add groups that carry them, raise preprocessing.min_samples_per_class,", fallback_advice)
+    } else {
+      advice_text <- paste("Add groups that carry them, raise preprocessing.min_samples_per_class, set preprocessing.smote to none, smote or balance,",
+                           fallback_advice)
+    }
+  } else if (length(stopping) == 1) {
+    effect_text <- sprintf("%s cannot be fitted on this training part and, with preprocessing.learner_fallback false, stops the run with its own error (%s).",
+                           stopping, learner_errors[[stopping]])
+    advice_text <- paste("Add groups that carry them, raise preprocessing.min_samples_per_class,", fallback_advice)
+  } else {
+    error_list <- paste(sprintf("%s: %s", stopping, learner_errors[stopping]), collapse = "; ")
+    effect_text <- sprintf("%s cannot be fitted on this training part and, with preprocessing.learner_fallback false, stop the run with their own errors (%s).",
+                           stopping_names, error_list)
+    advice_text <- paste("Add groups that carry them, raise preprocessing.min_samples_per_class,", fallback_advice)
+  }
+  paste(found_text, effect_text, advice_text)
 }
 
 # The fallback model for TabPFN itself: a model that never answers in
