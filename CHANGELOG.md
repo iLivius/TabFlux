@@ -309,6 +309,16 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   Without a limit it gives the same number as before, so such runs do not change.
   parallelly, which future already installs, is now a direct dependency: step 02
   attaches it and `conda/install_r_packages.R` lists it.
+- **The cFMD results page says how to get its numbers on any machine.** It said to set
+  `num_threads` and `num_jobs` to 32, the threads of the machine that made them. Where
+  the run may use 10 cores or fewer, the run then stopped when the tuning began: the
+  future package refuses more than three worker processes per core. The page now gives
+  the `docker run` command with `-e R_PARALLELLY_MAXWORKERS_LOCALHOST=1,32`, which lets
+  the 32 workers start on a smaller machine, and says what each setting changes:
+  `num_jobs` sets how many XGBoost settings are tried at once, and `num_threads`
+  divided by `num_jobs` the threads of each XGBoost fit, which can change its
+  probabilities in the last digits. *Random numbers*, in the learners page, now says
+  the same, and how to start more workers than the limit allows.
 - **Fixed: an explicit `evaluation.inner` never reached the final models.** `cv`,
   `repeated_cv` or `loo` were used only for the tuning inside the outer folds of a nested
   run: step 13 tuned the final models by the `auto` rules whatever the setting, so with

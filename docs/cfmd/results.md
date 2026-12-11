@@ -199,13 +199,35 @@ docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 About 52 min on a 16-core Threadripper with one RTX 4090. Only TabPFN uses the card;
 the forest, XGBoost, the feature selection and most of the SHAP pass are CPU work (each
 SHAP call on TabPFN spends most of its time starting a fresh process), so the rows of
-the timing tables scale with different hardware. The number of cores also sets how many
-XGBoost settings are tried at once, which changes the tuned XGBoost: to get the same
-numbers on another machine, set `num_threads` and `num_jobs` to 32 (the threads of that
-Threadripper) in a copy of `config_cfmd_category.yaml`, and mount that copy into the
-container as in [Smaller and faster](../getting-started/quick-start.md#smaller-and-faster):
-the command above runs the image's own copy, where both are `auto`. TabPFN's
-probabilities can differ slightly on another GPU (see
+the timing tables scale with different hardware.
+
+The numbers depend on two settings that follow the machine. Both are `auto` in the
+shipped config and came to 32 on that machine. `execution.num_jobs`, the number of
+worker processes that tune the R learners (one per dataset, up to the machine's 32
+threads), also sets how many XGBoost settings are tried at once. `execution.num_threads`
+divided by `num_jobs` is the number of threads each XGBoost fit gets, and XGBoost's
+probabilities can differ in the last digits with another number of threads. To get the
+same numbers on another machine, copy `config_cfmd_category.yaml` to `my_config.yaml`,
+set `num_threads: 32` and `num_jobs: 32` there and mount it into the container as in
+[Smaller and faster](../getting-started/quick-start.md#smaller-and-faster) (the command
+above runs the image's own copy).
+
+On a machine with fewer cores, the future package, which starts the workers, can refuse
+to start 32 of them (it allows at most three per core the run may use), and the run then
+stops when the tuning begins. `-e R_PARALLELLY_MAXWORKERS_LOCALHOST=1,32` raises that
+limit to 32 per core; the run then warns about the extra workers, which share the cores
+and make the run slower:
+
+```bash
+mkdir -p out ~/.cache/tabpfn
+docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
+  -e R_PARALLELLY_MAXWORKERS_LOCALHOST=1,32 \
+  -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
+  -v "$PWD/my_config.yaml:/work/my_config.yaml:ro" \
+  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R my_config.yaml
+```
+
+TabPFN's probabilities can differ slightly on another GPU (see
 [Random numbers](../workflow/learners.md#random-numbers)).
 
 The figures on this page are written by the run itself, at print resolution, into

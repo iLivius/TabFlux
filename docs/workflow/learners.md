@@ -181,13 +181,19 @@ cannot fix:
 
 - **The number of cores.** Random search (mlp, xgboost) and grid search (glmnet, kknn
   and svm when `fast_tuning` is off) score their settings in batches sized by
-  `num_threads` and `num_jobs`, and the batch size changes the random draws. With
-  `auto`, both follow the cores the run may use, which change with the machine and
-  with a CPU limit (see [Parallelism](#parallelism)). Pin both to a number to repeat
-  such a run on another machine. Hyperband (ranger) and
-  successive halving (the fast-mode default for glmnet, kknn and svm) do not depend on
-  it. Fast tuning is switched off below 500 samples or 25 features, whatever the config
-  says.
+  `num_threads` and `num_jobs`, and the batch size changes the random draws: random
+  search's batch follows `num_jobs`, grid search's `num_threads` divided by `num_jobs`.
+  XGBoost's probabilities can also differ in the last digits with the number of threads
+  each fit gets, which is `num_threads` divided by `num_jobs` as well. With `auto`, both
+  follow the cores the run may use, which change with the machine and with a CPU limit
+  (see [Parallelism](#parallelism)). Pin both to a number to repeat such a run on
+  another machine. On a machine with fewer cores, a pinned `num_jobs` of more than three
+  workers per core stops the run when the tuning begins;
+  `docker run -e R_PARALLELLY_MAXWORKERS_LOCALHOST=1,32` raises that limit to 32 per
+  core (an example: [Reproducing it](../cfmd/results.md#reproducing-it)). Hyperband
+  (ranger) and successive halving (the fast-mode default for glmnet, kknn and svm) do
+  not depend on the batch size. Fast tuning is switched off below 500 samples or 25
+  features, whatever the config says.
 - **The SVM time limit.** `term_min` stops the SVM search after a number of minutes, so
   a faster or busier machine tries a different number of settings.
 - **Ties without the prior correction.** With `evaluation.prior_correction: false`, a
