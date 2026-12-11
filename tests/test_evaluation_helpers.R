@@ -17,6 +17,10 @@
 #      a rerun whose saved tuning used other inner folds (scheme, fold count,
 #      grouping) stops, for the final models, a nested fold it would skip
 #      and one cut off after its tuning; the same inner folds are reused.
+#      saved_fold_design(): a rerun with the other evaluation.nested stops on
+#      saved fold predictions, both ways (each fold's design.csv decides; a
+#      fold saved without it is judged by its saved tunings and reruns as
+#      before with the same design).
 #   2. The outer loop scores EXACTLY what mlr3's own nested resampling
 #      (AutoTuner inside resample()) scores, on a case both can express:
 #      one measure, grid search, a deterministic learner, identical folds.
@@ -488,6 +492,99 @@ stopifnot(is.list(first_final), names(first_final) == "kknn",
                 final_changed, fixed = TRUE),
           is.list(final_same), length(final_same) == 0)
 cat("PASS: the final models' saved tuning is reused with the same inner folds and stops the rerun with others\n")
+
+# ── a rerun into fold folders of the other design (evaluation.nested) stops ──
+# Saved fold predictions were reused by the fold's number alone, so a rerun
+# with evaluation.nested true into a folder filled by nested: false (or the
+# reverse) reported the other design's predictions as its own. Each fold now
+# records its design in design.csv; a fold saved before that record existed
+# is judged by its saved tunings, which only a nested run writes.
+design_dir <- file.path(tempdir(), "design_record"); unlink(design_dir, recursive = TRUE); dir.create(design_dir)
+write_design <- function(value) utils::write.csv(data.frame(setting = "evaluation.nested", value = value),
+                                                 file.path(design_dir, "design.csv"), row.names = FALSE)
+write_design("true");  from_true <- saved_fold_design(design_dir, "kknn")
+write_design("false"); from_false <- saved_fold_design(design_dir, "kknn")
+writeLines("not a record", file.path(design_dir, "design.csv")); from_garbage <- saved_fold_design(design_dir, "kknn")
+unlink(file.path(design_dir, "design.csv")); from_nothing <- saved_fold_design(design_dir, "kknn")
+saveRDS("a tuning", file.path(design_dir, "kknn_tuned_instance.rds")); from_tuning <- saved_fold_design(design_dir, "kknn")
+stopifnot(isTRUE(from_true$nested), identical(from_true$evidence, "its design.csv says so"),
+          identical(from_false$nested, FALSE),
+          identical(from_garbage$nested, FALSE), identical(from_nothing$nested, FALSE),
+          identical(from_nothing$evidence, "the fold's folder holds no saved tuning"),
+          isTRUE(from_tuning$nested),
+          identical(from_tuning$evidence, "the fold's folder holds a saved tuning of every learner, which only a nested run writes"))
+cat("PASS: saved_fold_design() reads design.csv, else judges by the saved tunings\n")
+# Tunings of some learners only (a nested run cut off inside the fold, then
+# refit by a rerun with evaluation.nested false): neither setting can be
+# told, so the rerun stops with either.
+from_some <- saved_fold_design(design_dir, c("kknn", "glmnet"))
+some_message_nested <- other_design_message(2, file.path(design_dir, "outer_fold_02"), from_some, TRUE)
+stopifnot(is.na(from_some$nested),
+          identical(from_some$evidence, "the fold's folder holds the saved tuning of kknn but not of glmnet"),
+          !identical(from_some$nested, TRUE), !identical(from_some$nested, FALSE),
+          grepl("Outer fold 2: which evaluation.nested setting made the predictions saved in outer_fold_02/ cannot be told (the fold's folder holds the saved tuning of kknn but not of glmnet).",
+                some_message_nested, fixed = TRUE),
+          grepl("change dataset.version", some_message_nested, fixed = TRUE),
+          identical(other_design_message(2, file.path(design_dir, "outer_fold_02"), from_some, FALSE),
+                    some_message_nested))
+cat("PASS: a fold with the saved tunings of only some learners cannot be told, and stops a rerun with either setting\n")
+# Runs on the 4-site toy task with kknn: nested (the folder of the inner-fold
+# tests above) and not nested (a fitted kknn refit per fold).
+fixed_kknn <- as_learner(po("scale", center = TRUE) %>>% kknn_setup$learners$kknn$clone(deep = TRUE))
+fixed_kknn$id <- "kknn"; fixed_kknn$train(task_g)
+design_run <- function(save_dir, nested) tryCatch({
+  output <- capture.output(result <- suppressMessages(run_outer_evaluation(
+    task = task_g, outer_resampling = lodo_toy, methods = kknn_methods, nested = nested, selecting = FALSE,
+    learners_best = list(kknn = fixed_kknn), train_args = cap_args, fs_args = list(seed = 1, num_threads = 1),
+    save_dir = save_dir)))
+  list(result = result, skipped = sum(grepl("fold skipped", output)))
+}, error = function(e) conditionMessage(e))
+record_of <- function(save_dir, fold = 1) {
+  utils::read.csv(file.path(save_dir, sprintf("outer_fold_%02d", fold), "design.csv"), colClasses = "character")$value
+}
+nn_dir <- file.path(tempdir(), "design_not_nested"); unlink(nn_dir, recursive = TRUE)
+nn_first <- design_run(nn_dir, nested = FALSE)
+stopifnot(is.list(nn_first), all(sapply(1:4, function(i) record_of(nn_dir, i)) == "false"),
+          identical(record_of(cap_dir), "true"))
+cat("PASS: each fold records the design its predictions were made with\n")
+nested_into_nn <- design_run(nn_dir, nested = TRUE)
+nn_into_nested <- design_run(cap_dir, nested = FALSE)
+stopifnot(grepl("Outer fold 1: the predictions saved in outer_fold_01/ were made by a run with evaluation.nested: false (its design.csv says so), and this run has evaluation.nested: true.",
+                nested_into_nn, fixed = TRUE),
+          grepl("change dataset.version", nested_into_nn, fixed = TRUE),
+          grepl("delete its outer_fold_*/ folders", nested_into_nn, fixed = TRUE),
+          grepl("Outer fold 1: the predictions saved in outer_fold_01/ were made by a run with evaluation.nested: true (its design.csv says so), and this run has evaluation.nested: false.",
+                nn_into_nested, fixed = TRUE))
+cat("PASS: a rerun with the other evaluation.nested stops on saved fold predictions, both ways\n")
+# Fold folders saved before design.csv existed: the same design is reused as
+# before (and gets its record), the other design stops.
+copy_without_records <- function(from, to) {
+  unlink(to, recursive = TRUE); dir.create(to)
+  file.copy(file.path(from, sprintf("outer_fold_%02d", 1:4)), to, recursive = TRUE)
+  unlink(file.path(to, sprintf("outer_fold_%02d", 1:4), "design.csv"))
+  to
+}
+old_nn <- copy_without_records(nn_dir, file.path(tempdir(), "design_old_not_nested"))
+old_nested <- copy_without_records(cap_dir, file.path(tempdir(), "design_old_nested"))
+old_nn_nested <- design_run(old_nn, nested = TRUE)
+old_nn_same <- design_run(old_nn, nested = FALSE)
+old_nested_same <- design_run(old_nested, nested = TRUE)
+stopifnot(grepl("evaluation.nested: false (the fold's folder holds no saved tuning), and this run has evaluation.nested: true",
+                old_nn_nested, fixed = TRUE),
+          is.list(old_nn_same), old_nn_same$skipped == 4, identical(record_of(old_nn), "false"),
+          isTRUE(all.equal(old_nn_same$result$results$prediction[[1]]$prob, nn_first$result$results$prediction[[1]]$prob)),
+          is.list(old_nested_same), old_nested_same$skipped == 4, identical(record_of(old_nested), "true"))
+cat("PASS: fold folders saved without design.csv rerun as before with the same design, and stop with the other\n")
+# The record decides when the folder holds both: predictions refit by a run
+# with nested: false next to the tunings of an earlier nested run. Judged by
+# the tunings alone, a nested rerun would take those predictions as its own.
+both_dir <- copy_without_records(cap_dir, file.path(tempdir(), "design_both"))
+unlink(file.path(both_dir, sprintf("outer_fold_%02d", 1:4), "predictions_kknn.rds"))
+both_refit <- design_run(both_dir, nested = FALSE)
+both_nested <- design_run(both_dir, nested = TRUE)
+stopifnot(is.list(both_refit), file.exists(file.path(both_dir, "outer_fold_01", "kknn_tuned_instance.rds")),
+          grepl("evaluation.nested: false (its design.csv says so)", both_nested, fixed = TRUE))
+cat("PASS: design.csv, not the leftover tunings, decides the design of refit predictions\n")
 
 # ── nested selection must search the FULL feature space in every fold ────────
 # Handed a task that feature selection had already reduced, each fold would

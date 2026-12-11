@@ -307,6 +307,18 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   step 14 (Benchmark) for a nested outer fold. The message names the learner and the
   file, and says to use a new run folder (`dataset.version`) or which files to delete. A
   rerun with unchanged settings reuses the saved tuning as before.
+- **Fixed: a rerun with the other `evaluation.nested` setting reused the saved fold
+  predictions.** A rerun skips each outer fold whose predictions are saved, and knew the
+  fold only by its number. So a nested rerun into a run folder filled with
+  `nested: false` (or the reverse) reported the other design's predictions as its own;
+  a nested rerun only noted that the folds had no saved tuning. Each fold now records
+  its design in `outer_fold_NN/design.csv`, and a rerun with the other setting stops in
+  step 14 (Benchmark) with a message: use a new run folder (`dataset.version`), or
+  delete the `outer_fold_*/` folders. A fold saved before this record existed is judged
+  by its saved tunings, which only a nested run writes; with the same design it is
+  reused as before and gets its record. A fold that holds the saved tunings of only some
+  learners (a nested run cut off inside it, then refit by a rerun with `nested: false`)
+  stops a rerun with either setting. No result changes.
 - **Fixed: a run stopped while saving a file left the file cut short, and the rerun
   stopped on it.** A rerun into an existing run folder reads back the tuning archives
   and models (`<method>_tuned_instance.rds`, `<method>_tuned_learner.rds`), each outer

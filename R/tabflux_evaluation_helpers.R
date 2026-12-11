@@ -258,16 +258,18 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
 #                   than left to mlr3's benchmark(), so both modes share one
 #                   code path.
 # Each fold writes its tuning files and predictions to
-# <save_dir>/outer_fold_<i>/. A rerun skips folds whose predictions are on
-# disk, so a crashed overnight run resumes where it stopped; in a nested fold
-# cut off halfway, the learners that had finished are fitted again from their
-# saved models, not tuned again. It stops with a
+# <save_dir>/outer_fold_<i>/, with design.csv, the record of the design
+# (evaluation.nested) the predictions were made with. A rerun skips folds
+# whose predictions are on disk, so a crashed overnight run resumes where it
+# stopped; in a nested fold cut off halfway, the learners that had finished
+# are fitted again from their saved models, not tuned again. It stops with a
 # message if a fold's saved predictions or tuning were made for other samples
 # than the fold uses now (a run folder from an earlier version, or rendered
-# before a change that moves samples between the folds), and if a nested
-# fold's saved tuning used other inner folds than this run would draw
-# (check_saved_inner_folds(), below; train_methods() checks a tuning it
-# reuses the same way).
+# before a change that moves samples between the folds), if the saved
+# predictions were made by the other design (saved_fold_design(), below),
+# and if a nested fold's saved tuning used other inner folds than this run
+# would draw (check_saved_inner_folds(), below; train_methods() checks a
+# tuning it reuses the same way).
 # With preprocessing.learner_fallback, the majority-class stand-in can answer
 # for a learner whose fit or prediction failed (see "The majority-class
 # stand-in", R/tabflux_training_helpers.R). After each fold's predictions, every
@@ -421,6 +423,20 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
           stop(moved_fold_message(i, "predictions", fold_dir), call. = FALSE)
         }
       }
+      # Reuse them only if they were made by this run's design: a nested run
+      # selects and tunes inside the fold, a run with evaluation.nested false
+      # refits the final models there. Their predictions differ, and the
+      # fold's number alone does not tell them apart, so a rerun with the
+      # other setting would report the other design's estimate as its own.
+      # The fold's design.csv says which design saved them (written with
+      # them, below); a fold saved before that record existed is judged by
+      # its saved tunings, which only a nested run writes, and stops the run
+      # with either setting when only some learners have one
+      # (saved_fold_design(), below).
+      saved_design <- saved_fold_design(fold_dir, names(methods))
+      if (!identical(saved_design$nested, isTRUE(nested))) {
+        stop(other_design_message(i, fold_dir, saved_design, isTRUE(nested)), call. = FALSE)
+      }
       n_features_used <- NA_integer_
       # Did the stand-in answer for these saved predictions? Their record was
       # written with them (below), one row per learner; predictions saved
@@ -448,8 +464,8 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       # tunes inside the folds. A tuning file that is missing or cannot be
       # read gets a note instead of the check: the saved predictions above do
       # not need it. A nested run always saves it, so a missing file means it
-      # was deleted, or that the predictions came from a run with
-      # evaluation.nested false into the same run folder.
+      # was deleted (predictions made by a run with evaluation.nested false
+      # stop the run above).
       # The note on inner folds lowered to the groups of the fold's training
       # part (fit_inner_folds_to_groups(), above) is given again too, before
       # that check, as train_methods() gives it: from the inner resampling
@@ -617,6 +633,14 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
         resampling = list(outer_resampling)
       )
     }
+    # Record the design these predictions were made with, for the check of
+    # a later rerun above: design.csv, one row "evaluation.nested" with
+    # "true" or "false". Written after the predictions, also for a fold
+    # read back (the check above has just confirmed its design), so a fold
+    # folder saved before these records existed gets one too.
+    write_complete_file(utils::write.csv,
+                        data.frame(setting = "evaluation.nested", value = tolower(isTRUE(nested))),
+                        file.path(fold_dir, "design.csv"), row.names = FALSE)
     fold_info[[i]] <- data.frame(
       iteration = i, n_train = fold_train$nrow, n_test = fold_test$nrow,
       n_features = n_features_used,
@@ -856,4 +880,83 @@ check_saved_inner_folds <- function(saved_instance, resampling, task, method, in
     "<method>_tuned_learner.rds files of every method and the outer_fold_*/ folders."
   ), method, stand_in_label(dirname(instance_file), "tuning"), run_folder_file_label(instance_file),
   saved_text, text_now), call. = FALSE)
+}
+
+# The evaluation design an outer fold's saved predictions were made with:
+# by a nested run (selection and tuning inside the fold) or by a run with
+# evaluation.nested false (the final models refit on the fold's training
+# part).
+# Why: a rerun reuses a fold's saved predictions by the fold's number alone.
+# A rerun with the other setting into the same run folder took the other
+# design's predictions without a word (run_outer_evaluation() now checks).
+# Where it is read from:
+#   - the fold's design.csv, which run_outer_evaluation() writes with the
+#     predictions (setting "evaluation.nested", value "true" or "false");
+#   - without a readable record (a fold folder saved before these records
+#     existed), from what the fold folder holds: a nested run saves a tuning
+#     of every learner (<method>_tuned_instance.rds) next to its
+#     predictions, a run with evaluation.nested false saves none. Tunings
+#     of only some learners tell nothing: a nested run cut off inside the
+#     fold leaves those of the learners it finished, and a rerun with
+#     evaluation.nested false then refit the fold next to them (it keeps
+#     the tunings). Such a fold stops a rerun with either setting (NA).
+#     Two cases stay out of reach: a nested fold whose tuning files were
+#     all deleted is taken for one made with evaluation.nested false, and
+#     a fold refit with evaluation.nested false next to tunings of every
+#     learner, left by a nested run cut off just before its predictions,
+#     for a nested one. The message says what the judgement is based on.
+# Input:  fold_dir     - the fold's folder (outer_fold_NN);
+#         method_names - the learners of this run.
+# Output: list(nested = TRUE, FALSE or NA (cannot be told), evidence =
+#         what that is based on, in words for other_design_message(),
+#         below).
+saved_fold_design <- function(fold_dir, method_names) {
+  record_file <- file.path(fold_dir, "design.csv")
+  if (file.exists(record_file)) {
+    record <- tryCatch(utils::read.csv(record_file, colClasses = "character"),
+                       error = function(e) NULL)
+    value <- record$value[record$setting == "evaluation.nested"]
+    if (length(value) == 1 && value %in% c("true", "false")) {
+      return(list(nested = identical(value, "true"), evidence = "its design.csv says so"))
+    }
+  }
+  tuning_files <- file.path(fold_dir, paste0(method_names, "_tuned_instance.rds"))
+  has_tuning <- file.exists(tuning_files)
+  if (all(has_tuning)) {
+    list(nested = TRUE,
+         evidence = "the fold's folder holds a saved tuning of every learner, which only a nested run writes")
+  } else if (!any(has_tuning)) {
+    list(nested = FALSE, evidence = "the fold's folder holds no saved tuning")
+  } else {
+    list(nested = NA,
+         evidence = sprintf("the fold's folder holds the saved tuning of %s but not of %s",
+                            paste(method_names[has_tuning], collapse = ", "),
+                            paste(method_names[!has_tuning], collapse = ", ")))
+  }
+}
+
+# The message for an outer fold whose saved predictions were made by the
+# other evaluation design than this run's, or by a design that cannot be
+# told (saved_fold_design() gives NA), the check in run_outer_evaluation().
+# Input:  fold_index   - the fold's number;
+#         fold_dir     - the fold's folder, named from the run folder
+#                        ("outer_fold_03/") as the report names files;
+#         saved_design - saved_fold_design() of the fold;
+#         nested       - this run's evaluation.nested (TRUE or FALSE).
+# Output: one string, the text the run stops with.
+other_design_message <- function(fold_index, fold_dir, saved_design, nested) {
+  if (is.na(saved_design$nested)) {
+    return(sprintf(paste(
+      "Outer fold %d: which evaluation.nested setting made the predictions saved in %s cannot be",
+      "told (%s). Use a new run folder: change dataset.version and run again. To compute the folds",
+      "again in this run folder instead, delete its outer_fold_*/ folders (the final models can stay)."
+    ), fold_index, paste0(basename(fold_dir), "/"), saved_design$evidence))
+  }
+  sprintf(paste(
+    "Outer fold %d: the predictions saved in %s were made by a run with evaluation.nested: %s (%s),",
+    "and this run has evaluation.nested: %s. Reusing them would report the estimate of the other",
+    "design. Use a new run folder: change dataset.version and run again. To compute the folds again",
+    "in this run folder instead, delete its outer_fold_*/ folders (the final models can stay)."
+  ), fold_index, paste0(basename(fold_dir), "/"), tolower(saved_design$nested), saved_design$evidence,
+  tolower(nested))
 }

@@ -228,6 +228,19 @@ same folder, delete the `<method>_tuned_instance.rds` and `<method>_tuned_learne
 files of every method and the `outer_fold_*/` folders
 ([The inner loop](workflow/evaluation.md#4-the-inner-loop)).
 
+**`Outer fold <n>: the predictions saved in … were made by a run with evaluation.nested: … (…), and this run has evaluation.nested: ….`** —
+the run folder was filled by a run with the other `evaluation.nested` setting. A nested
+run selects and tunes inside each outer fold, a run with `nested: false` refits the final
+models there, so their fold predictions are different estimates. Step 14 (Benchmark)
+stops rather than report the other design's predictions. Use a new run folder: change
+`dataset.version` and run again; or delete the `outer_fold_*/` folders to compute the
+folds again in the same one (the final models do not depend on `nested` and can stay).
+Each fold's `design.csv` records its design; for a fold saved before that record
+existed, the message says that it judged by the saved tunings, which only a nested run
+writes. A fold that holds the saved tunings of only some learners stops a rerun with
+either setting ("which evaluation.nested setting made the predictions … cannot be
+told"): use a new run folder or delete the `outer_fold_*/` folders as above.
+
 **`<method>: the saved model … cannot be read`** — step 14 (Benchmark) could not read
 the final model that step 13 (Train models) saved for that method: the file is damaged,
 for example by a power cut while it was saved (see the next entry). Delete the file
