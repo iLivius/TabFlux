@@ -11,7 +11,9 @@
 # seeds (one random stream per learner), the warning when the training part
 # of an inner (tuning) fold has no sample of a class (also for a tuning read
 # back from disk, and with preprocessing.smote: adasyn, whose text needs the
-# learner that train_methods() hands to the check), that a package a run loads
+# learner that train_methods() hands to the check), that every class balancing
+# setting step 10 tunes exists on its pipeop and that step 10 stops a run in
+# which preprocessing.smote: blsmote would balance, that a package a run loads
 # (mlr3fselect) does not make the stand-in answer, that the stand-in's answers
 # in the worker processes of permutation importance and of SHAP reach the
 # main R process (build_predict_probabilities(), collect_stand_in_rows(),
@@ -1093,6 +1095,73 @@ two_class_check <- catch_warnings(report_inner_folds_without_class("kknn", rare_
 stopifnot(identical(two_class_check$value, 2L),
           startsWith(two_class_check$warnings, "kknn, tuning: in 2 of 2 inner folds the training part lacks at least one of the classes c, d."))
 cat("PASS: two missing classes: the warning counts the folds that lack at least one of them and lists them sorted\n")
+
+# ── step 10: the balancing settings it tunes, and the stop for blsmote ───────
+# Step 10 (scripts/steps/10_prepare_modeling_inputs.R) builds the class
+# balancing and the search ranges of its settings, named
+# "<pipeop id>.<parameter>". A name the pipeop does not have is not an error
+# in a tuning: mlr3tuning sets it without checking and the pipeop never sees
+# it. Up to 1.7.0 step 10 tuned "blsmote.dup_size", while po("blsmote") calls
+# that setting dupSize, so the tuning searched a setting with no effect. The
+# names are read from the step file itself (every argument name that starts
+# with smote., blsmote. or adas.), so a new or renamed setting is checked too.
+step10_file <- file.path("scripts", "steps", "10_prepare_modeling_inputs.R")
+step10_tokens <- utils::getParseData(parse(step10_file, keep.source = TRUE))
+balancing_setting_names <- unique(step10_tokens$text[step10_tokens$token == "SYMBOL_SUB" &
+                                                       grepl("^(smote|blsmote|adas)[.]", step10_tokens$text)])
+balancing_pipeops <- list(smote = po("smote"), blsmote = po("blsmote"), adas = po("adas"))
+unknown_settings <- character()
+for (setting_name in balancing_setting_names) {
+  pipeop_id <- sub("[.].*$", "", setting_name)
+  parameter <- sub("^[^.]*[.]", "", setting_name)
+  if (!parameter %in% balancing_pipeops[[pipeop_id]]$param_set$ids()) {
+    unknown_settings <- c(unknown_settings, setting_name)
+  }
+}
+stopifnot(length(balancing_setting_names) >= 6, length(unknown_settings) == 0)
+cat("PASS: every balancing setting step 10 tunes (smote.K, blsmote.dupSize, adas.K, ...) is a setting of its pipeop\n")
+
+# blsmote's balancing (Borderline-SMOTE, smotefamily) stops whenever a
+# training part has K or fewer minority samples near the class border, which
+# the tuning cannot avoid; step 10 therefore stops a run in which blsmote would
+# balance, and names the methods that work. Where it would not balance, the
+# run goes on as before: on three classes blsmote becomes "balance", on even
+# classes "none". Step 10 is run here as the step runner runs it, in one
+# environment that holds what the earlier steps would have made (a small
+# table with two taxa) and the settings of step 03.
+suppressMessages(library(ggplot2))   # step 10 draws the class bar chart with ggplot2
+run_step10 <- function(smote_setting, target_values, prior_correction = FALSE) {
+  set.seed(4)
+  step_table <- data.frame(taxon01 = rnorm(length(target_values)), taxon02 = rnorm(length(target_values)),
+                           target = factor(target_values))
+  step_env <- new.env(parent = globalenv())
+  step_env$task_train <- mlr3::as_task_classif(step_table, target = "target", id = "step10")
+  step_env$dataset_attr <- if (nlevels(step_table$target) == 2) "binary" else "multi-class"
+  step_env$tab <- step_table
+  step_env$smote <- smote_setting
+  step_env$filtering <- "minimal"
+  step_env$selecting <- FALSE
+  step_env$smote_imbalance_threshold <- 1.5
+  step_env$smote_min_samples_per_class <- 5L
+  step_env$eval_prior_correction <- prior_correction
+  # The environment after the step, or the error that stopped it.
+  tryCatch({
+    suppressMessages(invisible(capture.output(sys.source(step10_file, envir = step_env))))
+    step_env
+  }, error = function(e) e)
+}
+blsmote_uneven <- run_step10("blsmote", c(rep("neg", 40), rep("pos", 10)))
+stopifnot(inherits(blsmote_uneven, "error"),
+          startsWith(conditionMessage(blsmote_uneven), "preprocessing.smote = 'blsmote' cannot be used"),
+          grepl("Set preprocessing.smote to smote, adasyn or balance.", conditionMessage(blsmote_uneven), fixed = TRUE))
+cat("PASS: step 10 stops a run in which blsmote would balance, and names smote, adasyn and balance\n")
+blsmote_three_classes <- run_step10("blsmote", c(rep("a", 40), rep("b", 10), rep("c", 10)))
+blsmote_even <- run_step10("blsmote", c(rep("neg", 25), rep("pos", 25)))
+smote_uneven <- run_step10("smote", c(rep("neg", 40), rep("pos", 10)))
+stopifnot(is.environment(blsmote_three_classes), identical(blsmote_three_classes$smote, "balance"),
+          is.environment(blsmote_even), identical(blsmote_even$smote, "none"),
+          is.environment(smote_uneven), identical(smote_uneven$smote, "smote"))
+cat("PASS: blsmote on three classes still becomes balance and on even classes none, and smote still runs\n")
 
 # ── with learner_fallback, the packages of a run do not trip the stand-in ────
 # A run loads mlr3fselect (step 02), which adds a column role

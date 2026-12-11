@@ -23,6 +23,12 @@ choose another `outer`.
 protected attribute: a group held out of training has no samples inside that fold to
 compare against. Use a different column, or leave `pta` empty.
 
+**`preprocessing.smote = 'blsmote' cannot be used`** — step 10 (Prepare Modeling Inputs)
+stops the run because its class balancing would apply (a binary target, uneven enough
+classes, `evaluation.prior_correction: false`) and cannot run reliably; see
+[class balancing](workflow/data-preparation.md#class-balancing). Set `preprocessing.smote`
+to `smote`, `adasyn` or `balance`.
+
 **`Multiple taxonomic levels detected`** — `dataset.tax_level` lists several levels, but
 one run of the steps models one level. The wrapper gives each level its own one-level
 copy of the config; run by hand ([Run it step by step](getting-started/interactive.md)),

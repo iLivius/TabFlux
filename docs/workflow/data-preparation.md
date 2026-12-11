@@ -120,7 +120,7 @@ with `prior_correction: false`.
 | `""` *(default)* | `none` under the default decision rule; otherwise `smote` on two classes, `balance` on more |
 | `none` | never balance |
 | `smote` | interpolate new minority samples anywhere in the minority class |
-| `blsmote` | the same, only near the boundary with the majority |
+| `blsmote` | the same, only near the boundary with the majority; stops the run where it would balance (below) |
 | `adasyn` | the same, concentrated where the minority class is sparsest |
 | `balance` | `classbalancing`: copy rows until every class matches the largest |
 
@@ -137,3 +137,14 @@ The report prints the method actually used, as `Final SMOTE decision`.
     many times over. Where the majority dominates — dairy is two thirds of the samples in
     `config_cfmd_category.yaml` — `none` with the default decision rule, scored on
     balanced accuracy, which weights every class equally, is the better answer.
+
+!!! warning "`blsmote` stops the run"
+
+    Its balancing, Borderline-SMOTE (smotefamily), makes new samples only from the minority
+    samples near the border with the majority class, and stops with
+    `K cannot exceed the size of DANGER` whenever a training part has K or fewer of them.
+    That depends on the data, on the fold and on the settings the tuning tries, so it
+    cannot be ruled out before a run. Step 10 (Prepare Modeling Inputs) therefore stops a
+    run in which `blsmote` would balance, before feature selection and tuning, and names
+    `smote`, `adasyn` and `balance` instead. On more than two classes `blsmote` is replaced
+    by `balance`, as above, and where the gate keeps balancing off it means `none`.

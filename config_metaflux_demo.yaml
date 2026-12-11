@@ -128,13 +128,15 @@ preprocessing:
   samples_to_keep: 1
   feat_to_keep: 1
   # Class balancing: "" = automatic, "none" = off, a SMOTE variant ("smote",
-  # "blsmote", "adasyn"), or "balance". Balancing applies only when the
+  # "adasyn"), or "balance". Balancing applies only when the
   # majority/minority ratio exceeds smote_imbalance_threshold AND every class
   # has at least min_samples_per_class samples; "" then picks "smote" on a
   # binary target and "balance" on more classes.
   # With evaluation.prior_correction: true (the default), "" never balances,
   # and a named method stops the run whenever balancing would apply; set
-  # prior_correction: false to balance instead.
+  # prior_correction: false to balance instead. The third SMOTE variant,
+  # "blsmote", stops the run wherever it would balance: its balancing fails
+  # when a training part has too few samples near the class border.
   #
   # "balance" (po("classbalancing")) resamples every class towards the same
   # size by copying rows. It is the one that works for MULTI-CLASS targets:

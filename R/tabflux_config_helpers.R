@@ -145,7 +145,9 @@ tabflux_default_config <- function() {
     #   smote                 – class balancing of the training rows:
     #                           "smote" | "blsmote" | "adasyn" (oversample the
     #                           minority class; binary targets, a multi-class
-    #                           target gets "balance" instead) | "balance"
+    #                           target gets "balance" instead; "blsmote" stops
+    #                           the run in step 10 wherever it would balance)
+    #                           | "balance"
     #                           (resample every class to the same size, any
     #                           target) | "none" (off) | "" (automatic).
     #                           The notebook decides in "Prepare Modeling

@@ -342,6 +342,18 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   cannot run (for example for a skipped fold whose saved tuning is missing), a note says
   why. No number changes: the folds, the settings tried and the scores are the same as
   before.
+- **Fixed: `preprocessing.smote: blsmote` stopped the run in the middle of the tuning.**
+  Where its class balancing applied (a binary target with uneven enough classes, and
+  `evaluation.prior_correction: false`), Borderline-SMOTE (smotefamily) stopped the
+  tuning with its own error: `K cannot exceed the size of DANGER` whenever a training
+  part had K or fewer minority samples near the border with the majority class, and
+  `object 'knc' not found` for every setting with C = 1. With
+  `preprocessing.learner_fallback: true` the majority-class stand-in answered for those
+  fits instead. The tuned number of new samples per real one was also misnamed
+  (`dup_size` instead of `dupSize`) and had no effect. Step 10 now stops such a run
+  before feature selection and tuning, also with `learner_fallback: true`, and names
+  `smote`, `adasyn` and `balance`, which work. Where `blsmote` balances nothing (even
+  classes) or is replaced by `balance` (more than two classes), runs do not change.
 - **New setting `preprocessing.relative_to`.** What relative abundances divide by:
   `level` (default, as before: the sample's reads at the modelled level) or `all_reads`
   (every read, also those not named at that rank). At ASV or SGB level the two are the

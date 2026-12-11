@@ -2,7 +2,15 @@
 # Step 10 of 19: Prepare Modeling Inputs
 # =============================================================================
 # Report section "Prepare Modeling Inputs". This code was the chunk "preprocess"
-# of the former notebook analysis/tabflux.qmd; it is copied below unchanged.
+# of the former notebook analysis/tabflux.qmd; it is copied below unchanged,
+# apart from preprocessing.smote: blsmote. Where its class balancing would run,
+# the step now stops the run with a message that names the methods that work:
+# Borderline-SMOTE (smotefamily) stops whenever a training part has too few
+# minority samples near the class border, which the tuning cannot avoid. Its
+# search ranges, unused while that stop is in place, now name dupSize (the
+# notebook's dup_size does not exist, and the tuning ignored it) and start C at
+# 2 (C = 1 always fails); the comments above the stop and on those ranges say
+# why.
 #
 # What it is for
 #   Defines the preprocessing in front of every learner: drop constant and redundant
@@ -35,7 +43,8 @@
 #      is replaced by "balance", with a note. When balancing would apply and
 #      evaluation.prior_correction is on, automatic balancing is dropped (with a
 #      note) and an explicit one stops the run (both together over-predict the
-#      small classes).
+#      small classes). blsmote, when it would still run after all this, stops
+#      the run too (see the comment above that stop).
 #   3. Builds the graph: robustify (impute, encode, drop constant columns), the
 #      filter from preprocessing.filtering (varcor = variance and Spearman
 #      correlation filters, infogain = information-gain filter, minimal or TRUE =
@@ -49,9 +58,9 @@
 #   5. Sets the search ranges of the preprocessing settings tuned together with
 #      each learner (step 13, and step 14's nested folds): the share of taxa each
 #      filter keeps and, depending on the SMOTE variant, K (neighbours used,
-#      capped by the smallest class), dup_size (new samples per real one) and C
-#      (blsmote only: neighbours that decide whether a sample sits on the class
-#      border).
+#      capped by the smallest class), dup_size (new samples per real one;
+#      dupSize for blsmote) and C (blsmote only: neighbours that decide whether
+#      a sample sits on the class border).
 #
 # Produces
 #   - training_preprocessing_pipe (the untrained graph) and training_preproc_params
@@ -172,6 +181,29 @@ if (eval_prior_correction && smote != "none") {
     stop("preprocessing.smote = '", smote, "' and evaluation.prior_correction = true both correct for ",
          "class imbalance, and together they over-predict the small classes. Set one of them off.", call. = FALSE)
   }
+}
+
+# preprocessing.smote: blsmote cannot be used where it would balance. Its
+# balancing, Borderline-SMOTE (smotefamily's BLSMOTE()), makes new samples only
+# from the minority samples near the class border: those whose C nearest
+# neighbours (from both classes) are half or more majority, but not all. It
+# stops with "K cannot exceed the size of DANGER" whenever a training part has
+# K or fewer such samples, and with "object 'knc' not found" whenever C is 1.
+# How many border samples a training part has depends on the data, the fold
+# and C, so it cannot be checked before the tuning, and the tuning tries many
+# values of K and C: on a subset of the amplicon demo that keeps 2 diseased
+# and 8 healthy samples in each of its 9 fields (90 samples), one in five of
+# the (inner fold, C, K) combinations with C of 2 or more stopped it, in the
+# leave-one-field-out inner folds. So stop here, before feature selection and
+# tuning, and name the methods that work. Reached only when blsmote would
+# really run (a binary target, uneven enough classes,
+# evaluation.prior_correction off): on more than two classes it became
+# "balance" above, and with even classes "none".
+if (smote == "blsmote") {
+  stop("preprocessing.smote = 'blsmote' cannot be used: its class balancing (Borderline-SMOTE) stops ",
+       "the run with \"K cannot exceed the size of DANGER\" whenever a training part has K or fewer ",
+       "minority samples near the border with the majority class, which depends on the data and on the ",
+       "settings tried. Set preprocessing.smote to smote, adasyn or balance.", call. = FALSE)
 }
 
 # Print final decision on SMOTE
@@ -318,9 +350,10 @@ if (!is.null(smote_pipe)) {
   # floors K at 2: harmless at the default min_samples_per_class = 5, but lower
   # that and a rarest class of 3 gives K = 2 > min_count-2 = 1, so SMOTE can
   # fail inside a fold.
-  # Also tuned: dup_size = synthetic samples per real minority sample (1-5);
-  # blsmote.C = neighbours from BOTH classes used to decide whether a minority
-  # sample sits on the class border (only those are oversampled).
+  # Also tuned: dup_size = synthetic samples per real minority sample (1-5;
+  # po("blsmote") calls it dupSize); blsmote.C = neighbours from BOTH classes
+  # used to decide whether a minority sample sits on the class border (only
+  # those are oversampled).
   smote_k_max <- max(2L, min(5L, as.integer(min(class_counts)) - 2L))
   if (smote == "smote") {
     preproc_params <- c(preproc_params, list(
@@ -328,10 +361,16 @@ if (!is.null(smote_pipe)) {
       smote.dup_size = p_int(1, 5)
     ))
   } else if (smote == "blsmote") {
+    # Not reached while blsmote stops the run above; kept correct so that the
+    # stop can be lifted. The new-sample count is dupSize. dup_size, the name
+    # in the notebook, does not exist: set by hand it stops with "Parameter
+    # 'blsmote.dup_size' not available", and the tuning ignored it without a
+    # word. C starts at 2: with C = 1 smotefamily cannot count the neighbours
+    # and always stops ("object 'knc' not found").
     preproc_params <- c(preproc_params, list(
       blsmote.K = p_int(2L, smote_k_max),
-      blsmote.dup_size = p_int(1, 5),
-      blsmote.C = p_int(1, 5)
+      blsmote.dupSize = p_int(1, 5),
+      blsmote.C = p_int(2, 5)
     ))
   } else if (smote == "adasyn") {
     preproc_params <- c(preproc_params, list(
