@@ -8,23 +8,28 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   chunks of the former notebook are now the step files
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
   line for line, apart from seven messages that spoke of the notebook, its chunks or
-  rendering, three comments in step 13, and the lines of steps 02, 03, 13 to 15 and 17
-  to 19 changed by thirteen fixes and changes (*SHAP explains its samples in worker
-  processes*, *Fixed: a failed TabPFN fit stops the run*, *Fixed: a method whose final
-  model cannot be loaded or refit stops the run*, *Every answer of the majority-class
-  stand-in is recorded* and the eight entries after it, and *The report names files
-  relative to the run folder*, below); each file starts with a header saying what the
-  step takes in, does and produces, and which steps must run before it. For each
-  taxonomic level the wrapper starts the step runner (`scripts/tabflux_run_level.R`),
-  which runs the 19 steps one after another in one R process, so each step finds what
-  the earlier ones made. The step runner saves what each step printed and drew in the
-  run folder, under `report_parts/<step>/`. Once every step has run, Quarto renders the
-  report template `analysis/tabflux.qmd`, which now computes nothing and shows those
-  outputs where the chunks showed theirs. The step runner runs the code as a Quarto
-  render did (same order, same working folder, the R options a render sets, no random
-  draws of its own), so moving the code changed no number, figure or line of printed
-  output; results still differ from 1.6.0 for another reason (see *One random stream per
-  learner* below). The move changes neither the wrapper command nor the config keys.
+  rendering, three comments in step 13, the comments on `num_jobs: auto` in steps 03 and
+  09, and the lines of steps 02, 03, 10, 13 to 15 and 17 to 19 changed by nineteen fixes
+  and changes (*Fixed: worker processes kept running after a step stopped*, *SHAP
+  explains its samples in worker processes* and the three entries after it, *Fixed: a
+  failed TabPFN fit stops the run*, *Fixed: a method whose final model cannot be loaded
+  or refit stops the run*, *Every answer of the majority-class stand-in is recorded* and
+  the six entries after it, *Fixed: an explicit `evaluation.inner` never reached the
+  final models*, *Fixed: a run stopped while saving a file left the file cut short*,
+  *Fixed: `preprocessing.smote: blsmote` stopped the run* and the entry after it, and
+  *The report names files relative to the run folder*, below); each file starts with a
+  header saying what the step takes in, does and produces, and which steps must run
+  before it. For each taxonomic level the wrapper starts the step runner
+  (`scripts/tabflux_run_level.R`), which runs the 19 steps one after another in one R
+  process, so each step finds what the earlier ones made. The step runner saves what
+  each step printed and drew in the run folder, under `report_parts/<step>/`. Once every
+  step has run, Quarto renders the report template `analysis/tabflux.qmd`, which now
+  computes nothing and shows those outputs where the chunks showed theirs. The step
+  runner runs the code as a Quarto render did (same order, same working folder, the R
+  options a render sets, no random draws of its own), so moving the code changed no
+  number, figure or line of printed output; results still differ from 1.6.0 for another
+  reason (see *One random stream per learner* below). The move changes neither the
+  wrapper command nor the config keys.
 - **`quarto render analysis/tabflux.qmd` alone no longer runs an analysis.** The report
   template now only shows what a run saved, so rendered on its own it stops with a
   message. Run a single taxonomic level with the wrapper instead (`dataset.tax_level`

@@ -26,8 +26,8 @@
 # the run folder, and writes it back into the report in the markup Quarto
 # writes for a chunk. Each step's output then looks in the report as a chunk's
 # output did, and the computing code stays as it was, apart from a few messages
-# and comments and the lines changed by later fixes (steps 02, 03, 13 to 15 and
-# 17 to 19; each step header says which).
+# and comments and the lines changed by later fixes and changes (steps 02, 03,
+# 09, 10, 13 to 15 and 17 to 19; each step header says which).
 #
 # The pieces, in the order a run uses them
 # ----------------------------------------
