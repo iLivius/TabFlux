@@ -8,6 +8,13 @@ site_url: https://ilivius.github.io/TabFlux/
 
 docs_dir: docs
 
+# Diagram sources: kept in the repo, not published. MkDocs copies every file under
+# docs/ to the site, so without this the Python scripts that draw the diagrams in
+# assets/diagrams/ would go online as files. (This comment sits above the key:
+# inside the | block a # would become part of the pattern.)
+exclude_docs: |
+  assets/diagrams/src/
+
 theme:
   name: material
   language: en
@@ -49,6 +56,9 @@ theme:
 # Only the extensions the pages use.
 markdown_extensions:
   - admonition                 # note/warning/tip callout boxes
+  - attr_list                  # width and lazy loading on figure images
+  - md_in_html                 # Markdown inside the <figure> blocks
+  - pymdownx.details           # folded blocks (???), used by "From table to features"
   - tables
   - toc:
       permalink: true
@@ -71,7 +81,8 @@ plugins:
 # The nav follows the order someone actually needs things: what the tool is and
 # why it is built this way, how to get it running, what the code does to the data,
 # how a result is scored (the part that decides whether a number means anything),
-# the settings, and the public case study.
+# the settings, and the public case study. Troubleshooting comes next, then About:
+# what changed in this version, how to cite, and the licences.
 nav:
   - Home: index.md
   - Introduction: introduction.md
@@ -99,5 +110,6 @@ nav:
       - Comparing learners: cfmd/comparison.md
   - Troubleshooting: troubleshooting.md
   - About:
+      - "What's new in 1.7.0": about/whats-new.md
       - Citation: about/citation.md
       - Licensing: about/licensing.md

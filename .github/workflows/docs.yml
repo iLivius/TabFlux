@@ -57,6 +57,8 @@ jobs:
       # No --strict: broken links are caught locally with
       # `mkdocs build --strict` before pushing, and a cosmetic warning should
       # not block a docs update.
-      # Everything under docs/ goes online: mkdocs.yml excludes nothing, so a
-      # file placed there is built and searchable even when the nav omits it.
+      # Everything under docs/ goes online except assets/diagrams/src/ (the
+      # scripts that draw the diagrams; exclude_docs in mkdocs.yml), so any
+      # other file placed there is built and searchable even when the nav
+      # omits it.
       - run: mkdocs gh-deploy --force
