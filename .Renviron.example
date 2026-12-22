@@ -1,27 +1,40 @@
-# Template for the TabPFN variables of a workstation (conda) install.
-# The container sets what it needs itself; this file is not used there.
+# Template for ~/.Renviron on a workstation (conda) install: the environment
+# variables that tell TabFlux which TabPFN environment and weights to use, and
+# the tokens the weights need. An environment variable is a named setting kept
+# outside any script; R and TabPFN's Python both read them.
+# Not used in the container: the image sets TABPFN_PYTHON and
+# TABPFN_NO_BROWSER itself, and `docker run -e TABPFN_TOKEN` passes the token.
 #
-# Where they go: copy the lines you need into ~/.Renviron (your home folder),
-# not into a .Renviron in this repository. In a run started by the wrapper
-# (scripts/run_multi_tax_levels.R), R starts in analysis/ and does not read a
-# project-level .Renviron at start-up; step 02 (Methods and Libraries) reads
-# it only after it has chosen the Python, so of these variables only HF_TOKEN
-# is reliably picked up from there.
+# How: copy the lines you need into ~/.Renviron (your home folder), remove the
+# leading "# " and fill in your values. R reads ~/.Renviron only when it
+# starts, so restart an open R console after a change. R never reads this
+# template.
 #
-# - `.Renviron.example` is only a template. R does not read it.
-# - Keep each comment on its own line: R does not strip a comment written after
-#   a value, so `TABPFN_NO_BROWSER=1  # note` sets the whole text as the value.
-# - Do not leave blank assignments like `TABPFN_TOKEN=` in a real `.Renviron`:
-#   an empty value overrides a working one set elsewhere.
-# - For TABPFN_CONDA_ROOT, TABPFN_ENV_NAME, TABPFN_PYTHON and TABPFN_MODEL_VERSION
-#   a non-empty value in the config (runtime.tabpfn) wins; these variables are
-#   read only for a field set to "" (a field left out of the config takes the
-#   built-in default: env_name tabflux-tabpfn35-gpu, model_version v3.5, the
-#   other two empty).
-#   TABPFN_TOKEN and TABPFN_NO_BROWSER have no config field, and HF_TOKEN wins
-#   over runtime.tabpfn.hf_token.
+# Why not a .Renviron in the repository: at start-up R reads the .Renviron of
+# the folder it starts in, or ~/.Renviron if there is none, never both. The
+# wrapper (scripts/run_multi_tax_levels.R, the command that runs an analysis)
+# starts the step runner (scripts/tabflux_run_level.R) in analysis/, and
+# step 02 (Methods and Libraries) reads the repository's .Renviron only after
+# it has chosen the Python and model version, so of the variables below only
+# HF_TOKEN, TABPFN_TOKEN and TABPFN_NO_BROWSER are reliably taken from there.
 #
-# TabPFN 3.5, the shipped default.
+# Format: one NAME=value per line.
+# - Keep each comment on its own line: R keeps text written after a value, so
+#   `TABPFN_NO_BROWSER=1  # note` sets the value "1  # note".
+# - Leave out a variable you do not set: `TABPFN_TOKEN=""` sets an empty value
+#   that replaces a working one from the shell or another .Renviron (R skips a
+#   bare `TABPFN_TOKEN=`).
+#
+# The config comes first, field by field: a non-empty runtime.tabpfn field
+# wins over its matching variable (TABPFN_CONDA_ROOT, TABPFN_ENV_NAME,
+# TABPFN_PYTHON, TABPFN_MODEL_VERSION), which is read only when that field is
+# empty. conda_root and python are empty unless the config sets them; env_name
+# and model_version take the defaults tabflux-tabpfn35-gpu and v3.5 unless the
+# config sets them to "".
+# TABPFN_TOKEN and TABPFN_NO_BROWSER have no config field; HF_TOKEN wins over
+# runtime.tabpfn.hf_token.
+
+# TabPFN 3.5, the default (environment from conda/tabflux-tabpfn35-gpu.yml).
 # TABPFN_TOKEN is the API key of your Prior Labs account. Accept the licence
 # once on that account (ux.priorlabs.ai); the package uses the key to confirm
 # the acceptance before it downloads the 3.5 weights.
@@ -32,10 +45,16 @@
 # TABPFN_MODEL_VERSION=v3.5
 # TABPFN_TOKEN=...
 # TABPFN_NO_BROWSER=1
-#
-# To pin the Python interpreter directly instead of naming the environment:
+
+# To pin the Python interpreter directly instead of naming the environment.
+# While runtime.tabpfn.python is empty, this Python is used even when the
+# config names an environment in env_name, as it does by default:
 # TABPFN_PYTHON=/path/to/miniconda3/envs/tabflux-tabpfn35-gpu/bin/python
-#
-# TabPFN v2.5 only (environment tabflux-tabpfn-gpu, TABPFN_MODEL_VERSION=v2.5).
+
+# TabPFN v2.5 instead (environment from conda/tabflux-tabpfn-gpu.yml): in the
+# config, set runtime.tabpfn env_name to "tabflux-tabpfn-gpu" and
+# model_version to "v2.5" (or set both to "" and give the same values in
+# TABPFN_ENV_NAME and TABPFN_MODEL_VERSION). A TABPFN_PYTHON line still
+# decides the Python: point it at the tabflux-tabpfn-gpu Python or remove it.
 # HF_TOKEN is a Hugging Face access token; TabFlux stops without it for v2.x.
 # HF_TOKEN=hf_xxx

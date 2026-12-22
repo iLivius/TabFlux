@@ -1,25 +1,58 @@
+# R environment for running TabFlux on a workstation (conda route); the Docker
+# image does not use this file. It holds R 4.5, a first set of R packages
+# (the r-essentials bundle and the ones listed below), Quarto, compilers and
+# the system libraries R packages build against; the remaining R packages
+# come afterwards from conda/install_r_packages.R. Run the wrapper, or the
+# step files by hand, from it (Positron, VS Code, RStudio or a terminal).
+# TabPFN runs in a separate environment (tabflux-tabpfn35-gpu.yml): R torch
+# (mlp learner) and TabPFN's PyTorch cannot share an R session.
+# Create and fill:
+#   conda env create -f conda/tabflux-r.yml
+#   conda activate tabflux-r
+#   Rscript conda/install_r_packages.R
+# Only R (4.5) and Python (3.10) have fixed versions; the rest takes the
+# newest that fits, so environments made months apart can differ. For
+# numbers you report, use the image.
 name: tabflux-r
 channels:
   - conda-forge
 dependencies:
+  # This environment's own Python. TabPFN does not run on it: step 02 binds R
+  # to the Python of the TabPFN environment named in runtime.tabpfn.
   - python=3.10
+  # R 4.5, as in the image (4.5.3).
   - r-base=4.5
+  # conda-forge's bundle of common R packages (tidyverse, data.table, glmnet,
+  # rmarkdown and others).
   - r-essentials
+  # The R kernel for Jupyter notebooks.
   - r-irkernel
+  # R packages TabFlux uses, here ready-built: pacman (step 02 loads and
+  # installs packages with it), remotes (installs from GitHub), reticulate
+  # (runs TabPFN's Python from R), yaml (reads the config).
   - r-pacman
   - r-remotes
   - r-reticulate
   - r-yaml
+  # kknn and smotefamily need igraph, compiled code; conda-forge serves the
+  # three ready-built (install_r_packages.R installs the same three from
+  # conda-forge when they are missing).
   - r-igraph
   - r-kknn
   - r-smotefamily
+  # Quarto and pandoc build the HTML report from the report template.
   - quarto
   - pandoc
+  # Version control, and the tools to compile R packages: CRAN serves Linux
+  # packages as source only, so install_r_packages.R compiles them here.
   - git
   - make
   - cmake
   - pkg-config
   - compilers
+  # Libraries those packages link against: downloads and encryption (curl,
+  # libcurl, openssl), XML (libxml2), fonts and drawing for the figures
+  # (cairo, fontconfig, freetype, harfbuzz, fribidi) and Unicode text (icu).
   - curl
   - libcurl
   - openssl

@@ -1,70 +1,72 @@
 # =============================================================================
 # Step 04 of 19: Report title
 # =============================================================================
-# Report part: the title block (title, subtitle, author) shown at the top of the
-# page; it has no heading of its own. This code was the chunk "report title" of
-# the former notebook analysis/tabflux.qmd; it is copied below unchanged.
-#
-# What it is for
-#   Gives the HTML report a title that says what the run models (target and
-#   taxonomic level), or the title set in the config, plus a subtitle with the run
-#   label, instead of the placeholder title "TabFlux report" in the report's header.
-#   The reports of one batch (one per taxonomic level) can then be told apart at a
-#   glance. It only builds text: no data is read, nothing is computed or saved.
+# Why this step
+#   All reports come from one template, titled "TabFlux report", and the
+#   wrapper (scripts/run_multi_tax_levels.R) makes one report per taxonomic
+#   level. This step titles each report after what it models (target and
+#   level) or with the title set in the config. It prints the title block as
+#   YAML (the plain-text settings format of a Quarto file's header); Quarto
+#   reads the report's title from it. No data is read.
 #
 # Takes in
-#   - tabflux_config (made by step 02 Methods and Libraries): output.report_title
-#     and output.report_author ("" = default title, no author line)
-#   - target, tax_levels, ds, ver (step 03 Set Parameters): the target column,
-#     the taxonomic level as written in the config, the dataset id and version
-#   - files: none
-#
+#   - tabflux_config (step 02): output.report_title, output.report_author
+#   - target, tax_levels (step 03): class column, this run's taxonomic level
+#   - ds, ver (step 03): dataset.id and dataset.version, the run label
 # What it does
-#   1. yaml_quote(): puts a text in double quotes and escapes any double quote
-#      inside it, so a title containing quotes does not break the YAML (the
-#      format of the report's header).
-#   2. No title in the config: title "Predicting <target> from <level>-level
-#      profiles", subtitle "<dataset id> · run <version>". A title set in the
-#      config is kept, with the subtitle "Target: <target> · Taxonomic level:
-#      <level> · run <version>".
-#   3. Prints a small YAML block: "---", title, subtitle, author (only when
-#      output.report_author is set), "---".
-#
+#   1. Chooses title and subtitle.  2. Prints them (and the author) as YAML.
 # Produces
+#   - In the report: title and subtitle at the top of the page (no section of
+#     its own). An author is not shown on the page: Quarto only writes it
+#     into the HTML file's hidden metadata (<meta name="author">). The step
+#     runner saves the printed block in report_parts/04_report_title/, where
+#     the report template reads it.
 #   - yaml_quote, report_title, report_subtitle, report_author, default_title:
 #     no later step uses them
-#   - files in the run folder: none
-#   - in the report: the printed block, copied in unchanged (the report's title
-#     chunk shows this step's output raw, with output: asis). Quarto reads it
-#     as part of the header, so it sets the report's title, subtitle and author.
-#
-# Random numbers
-#   None.
-#
-# To run it by hand: run steps 01 to 03 first in the same R session; the block
-# then prints in the console. Normally scripts/tabflux_run_level.R runs all 19
-# steps (see docs/getting-started/interactive.md).
+# Run by hand: run steps 01 to 03 first in the same R session
+#   (docs/getting-started/interactive.md); the block then only prints in the
+#   console. Usually the step runner runs all 19.
+# Former notebook chunk: "report title" (TabFlux 1.6.0 and earlier).
 # =============================================================================
 
-# ---- Step code (moved from the notebook chunk "report title") ----
-# Name the HTML report after the run. Quarto merges the YAML block printed here
-# with the header at the top of the file, so title/subtitle/author come from
-# config.yaml rather than being typed into the notebook:
-#   output.report_title   "" = "Predicting <target> from <tax_level>-level profiles"
-#   output.report_author  "" = no author line
-# The default title says what the run does. The subtitle carries the run label
-# (id, version) and, when a custom title is set, the target and taxonomic level
-# too, so two reports of the same batch can always be told apart.
+# ---- Step code ----
+
+# Quote one text (title, subtitle or author) for YAML: wrap it in double
+# quotes and put a backslash before each double quote inside, so a title that
+# contains quotes stays one valid value. A backslash is passed on as it is,
+# and YAML reads it as the start of a special character: "\n" turns into a
+# space in the title, and an unknown one such as "\d" makes the block invalid,
+# so the report render (after all 19 steps) stops with a YAML error. Keep
+# backslashes out of output.report_title and output.report_author.
+# Returns the quoted text; used by the cat() call at the end of this step.
 yaml_quote <- function(x) paste0('"', gsub('"', '\\"', x, fixed = TRUE), '"')
+
+# The two report settings from the config (step 02); both default to "".
+# Empty or only spaces counts as not set: default title, no author line.
 report_title  <- as.character(tabflux_config$output$report_title[[1]])
 report_author <- as.character(tabflux_config$output$report_author[[1]])
 default_title <- !nzchar(trimws(report_title))
+
+# Title and subtitle. No title in the config: the title says what the run
+# models, e.g. "Predicting health from genus-level profiles", and the subtitle
+# is the run label "<dataset.id> · run <dataset.version>". A title set in the
+# config is kept, and the subtitle then names target and level, so the reports
+# of one wrapper run still differ. The level is shown as this run's config
+# gives it; the wrapper writes it in lower case and as "" for ASV, so the
+# default title of its ASV-level reports reads
+# "Predicting <target> from -level profiles".
+# "\u00b7" in the text below prints as the middle dot "·".
 if (default_title) {
   report_title <- sprintf("Predicting %s from %s-level profiles", target, tax_levels[[1]])
   report_subtitle <- sprintf("%s \u00b7 run %s", ds, ver)
 } else {
   report_subtitle <- sprintf("Target: %s \u00b7 Taxonomic level: %s \u00b7 run %s", target, tax_levels[[1]], ver)
 }
+
+# Print the YAML block between two "---" lines; the author line only when set.
+# The report template's "report title" chunk prints this text back as it is
+# (no box around it), so Quarto reads it as part of the report's header and
+# its title replaces the placeholder "TabFlux report".
 cat("---\n",
     "title: ", yaml_quote(report_title), "\n",
     "subtitle: ", yaml_quote(report_subtitle), "\n",

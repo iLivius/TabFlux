@@ -1,145 +1,95 @@
 # =============================================================================
 # Step 02 of 19: Methods and Libraries
 # =============================================================================
-# Report section "Methods and Libraries". This code was the chunk "sourcing pkgs"
-# of the former notebook analysis/tabflux.qmd; it is copied below unchanged,
-# apart from two messages, reworded so they no longer speak of the notebook or
-# of rendering; an addition for dataset.pta: new last lines have mlr3's
-# parallel workers (the extra R processes that run tuning fits at the same
-# time) load mlr3fairness, and the comment where mlr3fairness joins the
-# packages says so; parallelly, added to the attached packages (base_pkgs)
-# with a line in the comment above them, for step 03's count of the cores this
-# R process may use; and the three places that printed paths of the machine
-# into the report, with the comments above them: "Config source:" now gives
-# the config file's name only, "Using TabPFN env:" the environment's name
-# only, and the Python set-up shows the versions of Python, numpy, the tabpfn
-# package and the TabPFN model, instead of reticulate's py_config() listing
-# with the paths of the interpreter and its libraries.
-#
-# What it is for
-#   Gets the R session ready for modelling: reads the config, keeps the classifiers
-#   it picks ("learners", mlr3's word for a model type), loads the R packages and the
-#   project's helper functions and, for TabPFN (a pre-trained model that exists only
-#   in Python), connects R to the Python environment that holds it. No data is read
-#   here. A broken set-up stops the run now, with a readable message, not mid-training.
+# Why this step
+#   Sets up the R session for modelling: the config, the learners it picks
+#   (mlr3's word for a model type), the R packages, TabFlux's helper functions
+#   and, for TabPFN (a pre-trained model that exists only in Python), the link
+#   from R to its Python. No data is read yet, so a broken set-up (a typo in
+#   methods.pick, mlp without libtorch, a missing TabPFN Python, Python module
+#   or v2.x token) stops the run early. Comes after step 01 (project folder),
+#   before step 03 (run settings).
 #
 # Takes in
-#   - WORKDIR (made by step 01 Project Setup): the project folder
-#   - TABFLUX_CONFIG, an environment variable: the config file to read (relative
-#     paths count from the project folder; unset = config.yaml there).
-#     scripts/run_multi_tax_levels.R points it at a one-level copy per level,
-#     named after the config it was made from and the level
-#     (<config name>_<level>.yaml, in a folder of its own inside R's temporary
-#     folder).
-#   - TabPFN runs only: the config's runtime.tabpfn block (fallbacks: TABPFN_PYTHON,
-#     TABPFN_ENV_NAME, TABPFN_CONDA_ROOT, TABPFN_MODEL_VERSION) and a Hugging Face
-#     token (HF_TOKEN, else runtime.tabpfn.hf_token), required for v2.x weights only
-#   - files: the config file; R/tabflux_config_helpers.R and nine more helper files
-#     in R/; TabPFN runs only: ~/.Renviron and the project's .Renviron, whose
-#     variables are all loaded while looking for the token
-#
+#   - step 01: WORKDIR
+#   - files: the config named by TABFLUX_CONFIG (unset: config.yaml); for
+#     TabPFN also ~/.Renviron and the project's .Renviron (Hugging Face token)
 # What it does
-#   1. Sets the CRAN server for installs, sources the config helpers and reads the
-#      config into tabflux_config (defaults filled in, outdated keys translated).
-#   2. Keeps the learners named in methods.pick as `methods` and prints them. Stops
-#      on an unknown name, on mlp together with tabpfn (their torch libraries clash
-#      in one R session) and on mlp without libtorch.
-#   3. TabPFN only: chooses the Python (config first, then the TABPFN_* variables,
-#      then defaults) and, before anything starts Python, sets the variables that
-#      steer it: RETICULATE_PYTHON and PATH, TABPFN_MODEL_VERSION (default v3.5),
-#      usage statistics off, a GPU-memory option, LD_LIBRARY_PATH for workers.
-#   4. Installs missing packages and attaches them (mlr3fairness only when
-#      dataset.pta is set; reticulate, the R package that runs Python, only for
-#      TabPFN; mlr3torch only for mlp), then says which package wins for shared
-#      function names (cor: stats; select, filter, rename, mutate, first: dplyr;
-#      var: compositions).
-#   5. TabPFN only: finds the Hugging Face token (stops without one for v2.x weights),
-#      binds reticulate to that Python, checks the binding and that ssl, tabpfn,
-#      torch and sklearn import; prints the versions of Python, numpy, the
-#      tabpfn package and the TabPFN model (no paths).
-#   6. Sources the nine other helper files in R/ (training, scoring, data,
-#      selection, evaluation, prediction, cFMD, figures, summary).
-#   7. With dataset.pta set, puts mlr3fairness on mlr3's list of packages for
-#      its parallel workers (add_mlr3_worker_package()), so that they know the
-#      column role "pta" that mlr3fairness adds (mlr3 sorts the columns of a
-#      task into roles such as feature, target and group).
-#
+#   1. Reads the config into tabflux_config (defaults filled in).
+#   2. Keeps the picked learners as `methods`; stops on an unknown name, on mlp
+#      together with tabpfn, and on mlp without libtorch (torch's backend).
+#   3. TabPFN only: chooses its Python, sets the variables that steer it.
+#   4. Installs missing R packages, attaches them, settles name clashes.
+#   5. TabPFN only: checks for the Hugging Face token, binds R to that Python,
+#      checks that TabPFN's modules import.
+#   6. Sources nine helper files in R/ (all but the config and runner helpers).
+#   7. With dataset.pta set, has mlr3's parallel workers (extra R processes that
+#      run the tuning fits of steps 13 and 14 side by side) load mlr3fairness.
 # Produces
-#   - tabflux_config -> steps 03 Set Parameters and 04 Report title only;
-#     is_absolute_path() -> step 03 (relative paths in the config)
-#   - methods (short name -> label, e.g. ranger = "Random Forest") -> steps 13 Train
-#     models, 14 Benchmark, 15 Prediction and 19 Feature Importance
-#   - the helper functions and attached packages -> every later step
-#   - with dataset.pta set: mlr3fairness on mlr3's list of packages for its
-#     parallel workers -> the parallel tuning of steps 13 and 14
-#   - TabPFN runs: the bound Python and the variables above -> every TabPFN fit and
-#     prediction (steps 13-15, 18, 19; worker processes inherit the variables);
-#     TABPFN_MODEL_VERSION also fixes TabPFN's tuning settings (tabpfn_search_params()).
-#     A token found is exported as HF_TOKEN (and two older names) for Python's
-#     weight download, and every variable of the two .Renviron files stays set for
-#     the rest of the run (e.g. a GITHUB_TOKEN there reaches step 03's cFMD download).
-#   - files: none (step 03 creates the run folder); may install missing packages
-#   - in the report: notes on outdated config keys (if any); "Config source:
-#     <file name>" (in wrapper runs the name of the one-level copy, see Takes
-#     in); "Methods selected:" and the list; for TabPFN also "Using TabPFN env:
-#     <name>" and the versions of Python, numpy, the tabpfn package and the
-#     TabPFN model; no full path of a file or folder
-#
+#   - tabflux_config -> steps 03 and 04; is_absolute_path() -> step 03
+#   - methods (short name -> label, e.g. ranger = "Random Forest") -> steps 03,
+#     13 to 15, 18 and 19
+#   - the attached packages and helper functions -> every later step
+#   - TabPFN runs: the bound Python and its environment variables -> every
+#     TabPFN fit and prediction (steps 13 to 15, 18, 19)
+#   - files: none (step 03 creates the run folder); may install R packages
+#   - In the report: notes on outdated config keys, the config file name, the
+#     methods; TabPFN runs: the environment name and the Python-side versions.
 # Random numbers
-#   None in this code. In TabPFN runs, reticulate's use_python() draws from R's
-#   random-number generator; harmless, because set.seed(seed) at the start of
-#   step 03 resets the generator before anything that matters draws.
-#
-# To run it by hand: run step 01 first in the same R session; set TABFLUX_CONFIG
-# beforehand to read another config than config.yaml. For TabPFN use a fresh R
-# session: Python can be bound only once per session, and the step stops if a
-# different Python was started earlier. Normally scripts/tabflux_run_level.R runs
-# all 19 steps (see docs/getting-started/interactive.md).
+#   None in this code. In TabPFN runs reticulate's use_python() draws from R's
+#   generator; harmless, because set.seed(seed) at the start of step 03 resets
+#   it before anything that matters draws.
+# Run by hand: run step 01 first in the same R session
+#   (docs/getting-started/interactive.md); normally the step runner runs all 19.
+# Former notebook chunk: "sourcing pkgs" (TabFlux 1.6.0 and earlier).
 # =============================================================================
 
-# ---- Step code (moved from the notebook chunk "sourcing pkgs") ----
-# The config loader below needs the yaml package. Tell R which server to
-# download packages from first, so install.packages() also works when Quarto
-# renders without a console to ask.
+# ---- Step code ----
+# Where install.packages() downloads from, set before the first install: in a
+# non-interactive run (the step runner) R cannot ask for a server, and the
+# install would fail. This replaces the repository R started with (in the
+# container image a dated snapshot, where every package is already installed).
+# The config loader below needs yaml.
 options(repos = c(CRAN = "https://cloud.r-project.org"))
 if (!requireNamespace("yaml", quietly = TRUE)) install.packages("yaml")
 
-# Config helpers: load_tabflux_config() reads config.yaml and fills in defaults;
-# tabflux_first_non_empty() and tabflux_resolve_hf_token() are used further down.
-# TABFLUX_CONFIG is how scripts/run_multi_tax_levels.R hands each child render
-# its own copy of config.yaml with tax_level cut down to a single rank; an
-# interactive run reads the config.yaml at the project root instead.
+# WORKDIR is the project folder, set by step 01; TabFlux's helper files sit in
+# its R/ folder.
+# Config helpers (R/tabflux_config_helpers.R): load_tabflux_config() reads the
+# config, fills in defaults and translates outdated keys with a note;
+# report_note() writes a note for the report; tabflux_first_non_empty() and
+# tabflux_resolve_hf_token() serve the TabPFN set-up further down.
+# TABFLUX_CONFIG, an environment variable, names the config file. The wrapper
+# sets it, for each taxonomic level, to a copy of the config cut down to that
+# level; unset, the project's config.yaml is read. By hand, set it before this
+# step to read another config.
 source(file.path(WORKDIR, "R", "tabflux_config_helpers.R"))
 config_path <- Sys.getenv("TABFLUX_CONFIG", unset = "config.yaml")
-# Resolve a relative config path against the project root. knitr restores the
-# working directory to analysis/ between chunks, so a bare "config.yaml" would
-# resolve to analysis/config.yaml and the loader would stop. Same guard as for
-# the input paths further down.
-# An absolute path starts with "/" (Linux/macOS) or a drive letter (Windows).
+# A relative config path counts from the project folder, not from R's working
+# folder: the step runner runs every step inside analysis/ (run_step(),
+# R/tabflux_runner_helpers.R), where a bare "config.yaml" would not be found.
+# is_absolute_path(): TRUE for a path that starts with "/" (Linux/macOS) or a
+# drive letter (Windows). Input: a path from TABFLUX_CONFIG or the config.
+# Used here and by step 03 (input files, cFMD cache folder, output.dir).
 is_absolute_path <- function(path) grepl("^(/|[A-Za-z]:)", path)
 if (!is_absolute_path(config_path)) config_path <- file.path(WORKDIR, config_path)
 tabflux_config <- load_tabflux_config(config_path)
-# Name the config in the report by its file name only. The full path would
-# show where the project sits on this machine, which a reader of the report
-# does not need, and in a wrapper run it is a temporary file deleted after
-# the run. There the file is the one-level copy the wrapper writes for each
-# taxonomic level, named after the config it was made from and the level,
-# e.g. config_metaflux_demo_genus.yaml (scripts/run_multi_tax_levels.R).
+# Name the config in the report by its file name only: the full path would show
+# where the project sits on this machine. In a wrapper run this is the
+# one-level copy, named after the original config and the level (e.g.
+# config_metaflux_demo_genus.yaml) and kept in a temporary folder that is
+# deleted when the wrapper ends (scripts/run_multi_tax_levels.R).
 report_note("Config source: ", basename(config_path))
 
 # ── Method selection ───────────────────────────────────────────────────────────
-# Every classifier this notebook can tune. Names are mlr3's own learner ids
-# ("classif.ranger", "classif.tabpfn", ...); values are the labels used in
-# plots and tables. config methods.pick lists the subset to run; the shipped
-# configs pick tabpfn and ranger (random forest), and the full cFMD category
-# config adds xgboost.
-#
-# TabPFN needs the setup that follows: it exists only as a Python package, so R
-# must be pointed at a Conda environment holding it, and it downloads its model
-# weights on first use (v2.x with a Hugging Face token, HF_TOKEN; 3.x after a
-# one-time licence acceptance on a Prior Labs account, which a non-interactive
-# run confirms with the account's API key in TABPFN_TOKEN).
-# Every other classifier here is a one-line R package load.
+# Every learner TabFlux can tune. Name: the short name used in methods.pick
+# (mlr3's learner id without "classif.", e.g. ranger = classif.ranger); value:
+# its label in the method list below, the training log and step 19's figures.
+# The tables and figures of steps 14 to 18 take their labels from
+# recode_method_labels() (R/tabflux_scoring_helpers.R): change both together.
+# The shipped configs pick tabpfn and ranger (random forest);
+# config_cfmd_category.yaml adds xgboost. All but TabPFN are R packages;
+# TabPFN needs the Python set-up further down.
 all_methods <- list(
   glmnet = "GLM elastic net",
   kknn = "K-Nearest Neighbor",
@@ -150,20 +100,22 @@ all_methods <- list(
   xgboost = "XGBoost"
 )
 
+# methods.pick as a plain character vector (load_tabflux_config() turns any
+# YAML form of the list into one).
 pick_method <- tabflux_config$methods$pick
 
-# Keep only the picked methods; an unknown name is a config typo, stop now.
-# `methods` (named list) drives the train / benchmark / prediction chunks.
-# methods.pick lists learners explicitly; mlp and tabpfn cannot share one R
-# session (check below).
+# Keep only the picked learners. An unknown name is a typo in the config: stop
+# now, before any data work. `methods` (short name -> label) is what later
+# steps read (steps 03, 13 to 15, 18 and 19).
 miss <- setdiff(pick_method, names(all_methods))
 if (length(miss)) stop(sprintf("Unknown methods: %s.", paste(miss, collapse = ", ")))
 methods <- all_methods[pick_method]
 
-# Two methods need extra runtimes: mlp needs R torch (mlr3torch); TabPFN needs
-# Python through reticulate (the R package that starts a Python interpreter and
-# talks to it from R). Both bring their own torch/CUDA libraries and cannot
-# coexist in one R session, hence the check below.
+# Two learners bring their own torch/CUDA libraries: mlp through R's torch
+# package (mlr3torch), TabPFN through Python (reticulate, the R package that
+# starts a Python interpreter and talks to it from R). The two sets cannot
+# coexist in one R session: stop if both are picked (run them from two
+# separate configs).
 needs_mlr3torch <- "mlp" %in% names(methods)
 needs_tabpfn <- "tabpfn" %in% names(methods)
 
@@ -172,24 +124,28 @@ if (needs_mlr3torch && needs_tabpfn) {
        "Remove one from 'pick_method' and rerun.")
 }
 
-# mlr3torch needs the libtorch backend, which the torch R package downloads
-# separately from itself. Without it the learner builds and then throws
-# "Lantern is not loaded" the first time it trains - after the download,
-# preprocessing and feature selection have already run. Check it here instead.
-# No GPU check: the MLP always trains on CPU (build_classification_learners()
-# in R/tabflux_training_helpers.R sets device = "cpu").
+# mlp also needs libtorch, the compiled backend the torch R package downloads
+# separately. Without it the learner is built but fails at its first fit
+# ("Lantern is not loaded"), after import, preprocessing and feature selection
+# have run: check it here instead. No GPU check: the MLP always trains on the
+# CPU (device = "cpu" in build_classification_learners(),
+# R/tabflux_training_helpers.R).
 if (needs_mlr3torch && !torch::torch_is_installed()) {
   stop("'mlp' needs the libtorch backend, which is not installed. ",
        "Install it with CUDA=cpu Rscript -e 'torch::install_torch()', ",
        "or drop 'mlp' from methods.pick.")
 }
 
+# The picked learners, listed in the report.
 cat("Methods selected:\n"); print(methods)
 
-# Locate the Conda installation root so we can find the TabPFN environment later.
-# This must run before reticulate loads: otherwise reticulate attaches itself to
-# whichever Python installation it finds first (e.g. a project-local ./venv) and
-# the TabPFN environment stays unreachable for the rest of the session.
+# Find the Conda installation folder (the one holding envs/), used to build the
+# TabPFN environment's path when neither the config nor TABPFN_CONDA_ROOT
+# gives it. Asks reticulate for the conda program, else the CONDA_EXE
+# variable, else `conda` on the PATH. Returns the folder two levels above the
+# program (<root>/bin/conda), or "" without Conda: fine when the Python or the
+# environment's full path is given (the container image gives the Python),
+# else the Python check further down stops. Called by resolve_tabpfn_runtime().
 detect_conda_root <- function() {
   conda_bin <- ""
   # Try reticulate's API first; fall back to env var / PATH lookup.
@@ -200,35 +156,37 @@ detect_conda_root <- function() {
     conda_bin <- Sys.getenv("CONDA_EXE", unset = Sys.which("conda"))
   }
   if (!nzchar(conda_bin)) {
-    return("")  # Conda not found; TabPFN will fail later with a clear message.
+    return("")  # no Conda found (see above)
   }
   dirname(dirname(conda_bin))  # conda root = two levels above the conda binary
 }
 
-# Resolve the paths needed to launch the TabPFN Conda environment.
-# Priority per field: config.yaml (runtime.tabpfn) > environment
-# variable > default. The config wins because it is this project's own
-# statement of what it runs with; the TABPFN_* variables in ~/.Renviron are the
-# machine-wide fallback shared with other projects. To point THIS project
-# elsewhere, edit config.yaml (or blank the field there).
-# Returns: env_name, conda_root, env_prefix (full env path), python.
+# Work out where TabPFN's Python is. Each answer comes from the config's
+# runtime.tabpfn block first, then from its environment variable
+# (TABPFN_CONDA_ROOT, TABPFN_ENV_NAME, TABPFN_PYTHON), then from a default or
+# a guess. The config wins: it is the project's own record of what it runs
+# with, while the variables (e.g. in ~/.Renviron) are a machine-wide fallback.
+# load_tabflux_config() gives env_name a default, so TABPFN_ENV_NAME counts
+# only when the config sets env_name to "".
+# Input: tabflux_config (above). Returns a list: env_name, conda_root,
+# env_prefix (the environment's folder) and python (its Python program).
+# Called by both TabPFN parts below.
 resolve_tabpfn_runtime <- function() {
   tabpfn_cfg <- tabflux_config$runtime$tabpfn
   # Conda root directory (parent of the envs/ folder)
   conda_root <- tabflux_first_non_empty(
     tabpfn_cfg$conda_root, Sys.getenv("TABPFN_CONDA_ROOT"), detect_conda_root()
   )
-  # Name (or full path) of the Conda environment containing TabPFN + PyTorch.
-  # The fallback is the TabPFN-3.5 environment, matching the v3.5 fallback for
-  # the model version below.
+  # Name (or full path) of the Conda environment holding TabPFN and PyTorch.
+  # The default is the TabPFN-3.5 environment, to match the default model
+  # version v3.5 below.
   env_name <- tabflux_first_non_empty(
     tabpfn_cfg$env_name, Sys.getenv("TABPFN_ENV_NAME"), default = "tabflux-tabpfn35-gpu"
   )
-  # Full path to the environment folder. If env_name is already an existing
-  # directory it is used as it stands; anything else is treated as a bare
-  # environment name and glued under <conda_root>/envs/. Watch out: a full path
-  # that does not exist yet also lands in the second branch, so the "Python not
-  # found" guard below then reports that glued-together path.
+  # The environment's folder: env_name itself when it is an existing folder,
+  # else <conda_root>/envs/<env_name>. A full path that does not exist yet
+  # also takes the second branch, so the "Python not found" check below then
+  # reports that glued-together path.
   env_prefix <- if (dir.exists(env_name)) {
     normalizePath(env_name, winslash = "/", mustWork = TRUE)
   } else {
@@ -247,22 +205,36 @@ resolve_tabpfn_runtime <- function() {
   )
 }
 
-# First TabPFN step: point every Python-related environment variable at the
-# Conda env BEFORE any package is loaded. Packages attached below (reticulate,
-# mlr3extralearners) may initialise Python on load, and reticulate reads these
-# variables only at that moment. The second step (binding + checks) follows
-# after the packages are attached.
+# TabPFN, part 1 of 2: point every Python-related environment variable at the
+# TabPFN environment before any package is attached. reticulate reads them
+# when Python starts, and Python can start only once per R session, so they
+# must be right before anything could start it; for the same reason a TabPFN
+# run by hand needs a fresh R session. Part 2 (token, binding, checks) follows
+# once the packages are attached.
 if (needs_tabpfn) {
   tabpfn_runtime <- resolve_tabpfn_runtime()
+  # TabPFN generation (which weights to load): the config, else the
+  # TABPFN_MODEL_VERSION variable, else v3.5. load_tabflux_config() fills in
+  # v3.5 for a missing key, so the variable counts only when the config sets
+  # model_version to "".
   TABPFN_MODEL_VERSION <- tabflux_first_non_empty(
     tabflux_config$runtime$tabpfn$model_version, Sys.getenv("TABPFN_MODEL_VERSION"), default = "v3.5"
   )
-  # Set these *before* reticulate starts up, so every later Python import lands
-  # in the same TabPFN interpreter — including imports inside the background R
-  # processes used for parallel work.
-  # PYTORCH_ALLOC_CONF lets PyTorch reuse GPU memory more flexibly, so a long
-  # run does not run out while memory is still free; the other three switch off
-  # the usage statistics Hugging Face and TabPFN send to their developers.
+  # TabPFN never runs in the parallel workers: mlr3 starts a new R process for
+  # each TabPFN fit and prediction ("callr" mode, set in
+  # prepare_method_learner(), R/tabflux_training_helpers.R) and, between calls,
+  # keeps the fitted model in this R session's Python. The variables below are
+  # exported, so that Python and every R process started later see them,
+  # above all the R processes that run TabPFN:
+  #   PYTORCH_ALLOC_CONF lets PyTorch reuse freed GPU memory more flexibly, so
+  #     a long run does not run out while memory is still free;
+  #   TABPFN_DISABLE_TELEMETRY, HF_HUB_DISABLE_TELEMETRY and DO_NOT_TRACK switch
+  #     off the usage statistics TabPFN and Hugging Face send their developers;
+  #   TABPFN_MODEL_VERSION: the weights Python's tabpfn loads; R's
+  #     tabpfn_search_params() reads it too, to fix TabPFN's settings for that
+  #     generation (n_estimators; softmax_temperature for v2.x);
+  #   RETICULATE_MINICONDA_PATH and RETICULATE_PYTHON: the Conda installation
+  #     and the Python reticulate uses; PATH: the environment's bin/ first.
   Sys.setenv(
     PYTORCH_ALLOC_CONF = "expandable_segments:True",
     TABPFN_DISABLE_TELEMETRY = "1",
@@ -273,49 +245,63 @@ if (needs_tabpfn) {
     RETICULATE_PYTHON = tabpfn_runtime$python,
     PATH = paste(dirname(tabpfn_runtime$python), Sys.getenv("PATH"), sep = .Platform$path.sep)
   )
-  # Prepend the env's lib/ directory to LD_LIBRARY_PATH so PyTorch's shared
-  # libraries (libcuda, etc.) are found at runtime on Linux. A running process
-  # cannot change its own loader path, so this reaches only the worker processes
-  # started later. For the render itself scripts/run_multi_tax_levels.R sets
-  # LD_LIBRARY_PATH before starting quarto; a direct `quarto render` needs it
-  # exported in the shell (see docs/troubleshooting.md).
+  # Put the environment's lib/ folder first in LD_LIBRARY_PATH, the list of
+  # folders where Linux looks for shared libraries (e.g. the MKL libraries of
+  # the conda-forge PyTorch in the v2.5 environment). A running process cannot
+  # change its own list, so this reaches only R processes started later, such
+  # as the one that runs each TabPFN fit and prediction. For the R process that
+  # runs the steps, the wrapper sets it before starting the step runner (Conda
+  # environments only); a run by hand needs it exported in the shell first
+  # (docs/troubleshooting.md).
   tabpfn_lib_dir <- file.path(tabpfn_runtime$env_prefix, "lib")
   if (dir.exists(tabpfn_lib_dir)) {
     ld_parts <- c(tabpfn_lib_dir, Sys.getenv("LD_LIBRARY_PATH", unset = ""))
     Sys.setenv(LD_LIBRARY_PATH = paste(ld_parts[nzchar(ld_parts)], collapse = .Platform$path.sep))
   }
-  # The environment's name only: env_name may be the environment's full path
-  # (runtime.tabpfn.env_name), which says where Conda sits on this machine.
-  # basename() keeps the last part, the environment's name, and leaves a
-  # bare name such as "tabflux-tabpfn35-gpu" as it is.
+  # Name the environment by its last path part: env_name may be a full path
+  # (runtime.tabpfn.env_name), which would show where Conda sits on this
+  # machine; a bare name such as "tabflux-tabpfn35-gpu" stays as it is.
   report_note("Using TabPFN env: ", basename(tabpfn_runtime$env_name))
 }
 
 # ── Package loading ────────────────────────────────────────────────────────────
-# is_installed(): TRUE if the package is in the library. Works before pacman
-# is available, which is why it is not pacman::p_isinstalled().
+# is_installed(): TRUE when the package `pkg` is installed. Base R on purpose:
+# it runs before pacman is installed (so not pacman::p_isinstalled()). Used
+# for remotes and mlr3extralearners just below.
 is_installed <- function(pkg) pkg %in% rownames(installed.packages())
 
-# mlr3extralearners is not on CRAN: it holds the community learners, including
-# the TabPFN wrapper (classif.tabpfn). Installed once from GitHub via remotes.
+# mlr3extralearners holds mlr3's community learners, TabPFN's among them
+# (classif.tabpfn). It is not on CRAN: when missing, it is installed from
+# GitHub (latest release) with remotes. The container image ships it at a
+# fixed commit.
 if (!is_installed("remotes")) install.packages("remotes")
 if (!is_installed("mlr3extralearners")) remotes::install_github("mlr-org/mlr3extralearners@*release")
 
+# pacman, installed if missing: its p_load() attaches packages and installs
+# the missing ones (below).
 if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
 
-# Load conflicted first and settle the 'cor' clash before anything else
-# attaches: without this, loading zCompositions (whose dependencies call cor()
-# on attach) errors under conflicted, and pacman then re-downloads the package
-# on every single render believing it is broken.
+# conflicted turns a function name that two attached packages share into an
+# error, instead of silently using the package attached last. Load it first and
+# settle the 'cor' clash before anything else is attached: NADA (attached with
+# zCompositions) and compositions both define their own cor(), and every
+# unqualified cor() call must mean stats::cor().
 pacman::p_load("conflicted")
 conflict_prefer("cor", "stats", quiet = TRUE)
 
-# Everything the notebook needs, grouped by role:
-#   mlr3*, paradox            – tasks, tuning, filters, wrapper feature selection
+# The packages every run attaches, by role:
+#   mlr3*, paradox            – tasks, tuning, filters, feature selection;
+#                               FSelectorRcpp – the information-gain filter;
+#                               emoa – mlr3hyperband's tuners need it to rank
+#                               settings on two scores at once (balanced
+#                               accuracy and logloss)
 #   mlr3learners, ranger, kknn – the classic learners and their mlr3 wrappers
-#   compositions, zCompositions – zero replacement + CLR for the ordination plots
+#   compositions, zCompositions – zero replacement + CLR for the ordination
+#                               plots (steps 07 and 12)
 #   Rtsne – t-SNE; factoextra – the PCA plots (the PCA itself is base R prcomp())
-#   smotefamily – SMOTE; iml – SHAP values; stabm, fastVoteR – selection stability
+#   smotefamily – SMOTE; iml – SHAP values and permutation importance
+#                 (step 19); stabm, fastVoteR – stability and consensus ranking
+#                 of the taxa that feature selection keeps
 #   future, future.apply, callr, progressr – parallel workers and progress bars
 #   parallelly – how many cores this R process may use (step 03, num_threads
 #                "auto"); future depends on it, so it comes with future anyway
@@ -330,29 +316,28 @@ base_pkgs <- c(
   "zCompositions"
 )
 
-# mlr3fairness is loaded ONLY when a protected attribute is configured. It is
-# not a passive dependency: on load it registers an extra 'pta' column role on
-# every mlr3 task. Parallel tuning workers that have not loaded it then reject
-# those tasks ("extra elements {'pta'}"), so keeping it out of sessions that
-# don't use fairness metrics avoids the mismatch there. When it is loaded, the
-# end of this step has the workers load it too (add_mlr3_worker_package()).
+# mlr3fairness (fairness metrics for a protected attribute, dataset.pta) is
+# attached only when dataset.pta names a column. Attaching it adds the column
+# role "pta" to every mlr3 task (mlr3 sorts a task's columns into roles such as
+# feature, target and group), and parallel workers that have not loaded it
+# reject such tasks ("extra elements {'pta'}"). So runs without dataset.pta
+# never load it; runs with it have the workers load it too (end of this step).
 pta_setting <- tabflux_config$dataset$pta
 pta_configured <- length(pta_setting) > 0 && nzchar(trimws(as.character(pta_setting[[1]])))
 if (pta_configured) base_pkgs <- c(base_pkgs, "mlr3fairness")
 
-# Installed but deliberately not attached with library(); called as
-# package::function() instead:
-#   R.utils – lets data.table::fread() read .csv.gz input directly. Attaching
+# Installed but not attached; called as package::function() instead:
+#   R.utils – lets data.table::fread() read .csv.gz input directly. Attached,
 #             it would mask many base R functions of the same name.
 #   digest  – md5 hashes for the sequence-based feature IDs
-#             (tabflux_data_helpers.R).
+#             (sequence_based_feature_ids(), R/tabflux_data_helpers.R).
 for (ns_pkg in c("R.utils", "digest")) {
   if (!requireNamespace(ns_pkg, quietly = TRUE)) install.packages(ns_pkg)
 }
 
-# Method-dependent extras. mlr3extralearners is attached either way (of the
-# methods above only tabpfn lives there); reticulate only when TabPFN
-# must talk to Python; mlr3torch only for the MLP.
+# Learner-specific packages: mlr3extralearners always (of the learners above
+# only TabPFN lives there, but it is attached either way); reticulate only for
+# TabPFN; mlr3torch only for mlp.
 torch_pkgs   <- if (needs_mlr3torch) c("mlr3torch") else character()
 tabpfn_pkgs  <- if (needs_tabpfn) c("reticulate","mlr3extralearners") else "mlr3extralearners"
 
@@ -362,7 +347,9 @@ do.call(pacman::p_load, c(as.list(pkgs), install = TRUE))
 
 # Several attached packages define functions with the same name; state once
 # which one wins when the name is used unqualified. dplyr's verbs clash with
-# stats (filter) and data.table (first); compositions::var beats stats::var.
+# MASS (select; attached with zCompositions), stats (filter) and data.table
+# (first); no attached package shares rename or mutate, so those two lines
+# are a precaution. compositions::var beats stats::var.
 conflict_prefer("select", "dplyr")
 conflict_prefer("filter", "dplyr")
 conflict_prefer("rename", "dplyr")
@@ -370,24 +357,22 @@ conflict_prefer("mutate", "dplyr")
 conflict_prefer("first", "dplyr")
 conflict_prefer("var", "compositions")
 
-# ── TabPFN: bind R to the Conda Python and verify it ──────────────────────────
-# Second TabPFN step, after the packages are attached. Nothing here touches the
-# data: it checks that the Python side is the one we configured and stops with a
-# readable message if not. TabPFN downloads its pretrained weights on first use:
-# v2.x weights need a Hugging Face token (HF_TOKEN), 3.x weights need a
-# one-time licence acceptance on a Prior Labs account (a non-interactive run
-# confirms it with the account's API key in TABPFN_TOKEN).
+# ── TabPFN: bind R to its Python and check it ──────────────────────────────────
+# TabPFN, part 2 of 2, now that the packages are attached. Nothing here touches
+# the data: it checks that the Python side is the one set up in part 1 and
+# stops with a readable message if not.
 if (needs_tabpfn) {
-  # Hugging Face access token, required per TabPFN generation, not always:
-  #   v2.x  – the weights come from Hugging Face with an access token
-  #           (HF_TOKEN). Without one the notebook stops here with a readable
-  #           message, before any data work.
-  #   v3.x  – the repository is public. The download is gated instead on a
-  #           one-time licence acceptance on a Prior Labs account (made in the
-  #           browser; a non-interactive run confirms it with the account's
-  #           API key in TABPFN_TOKEN). tabpfn checks this only when it must
-  #           download, so a cached checkpoint needs neither. Demanding a HF
-  #           token would block runs that can proceed.
+  # The Hugging Face access token, needed only for v2.x weights, which come
+  # from Hugging Face: without a token, stop here, before any data work.
+  # 3.x weights need no token: their download is unlocked by a one-time
+  # licence acceptance on a Prior Labs account (in the browser; a
+  # non-interactive run confirms it with the account's API key in
+  # TABPFN_TOKEN), and only when they are not cached yet. Without a Hugging
+  # Face token, a message says so.
+  # tabflux_resolve_hf_token() reads ~/.Renviron and the project's .Renviron
+  # (their variables stay set, e.g. a GITHUB_TOKEN for step 03's cFMD
+  # download), takes HF_TOKEN or one of two older names, else
+  # runtime.tabpfn.hf_token, and exports the token under all three names.
   tabpfn_version_key <- tolower(TABPFN_MODEL_VERSION)
   hf_token_required <- !grepl("^v?3", tabpfn_version_key)
   token <- tabflux_resolve_hf_token(
@@ -413,15 +398,15 @@ if (needs_tabpfn) {
             "the model cache if they are already there.")
   }
   
-  # Configure Conda / reticulate environment: resolve paths and export to global vars
-  # for easy inspection in later chunks.
+  # Resolve the paths again and keep them as global objects: the checks below
+  # use them, and they are handy for a look by hand (no later step reads them).
   tabpfn_runtime <- resolve_tabpfn_runtime()
   TABPFN_ENV_NAME   <- tabpfn_runtime$env_name    # Conda env name (e.g. "tabflux-tabpfn35-gpu")
   TABPFN_CONDA_ROOT <- tabpfn_runtime$conda_root  # Conda installation root
   TABPFN_ENV_PREFIX <- tabpfn_runtime$env_prefix  # Full path to the env directory
   TABPFN_PYTHON     <- tabpfn_runtime$python       # Python binary path inside the env
 
-  # Guard 1: The Python binary must physically exist before reticulate tries to load it.
+  # Guard 1: the Python program must exist; the message shows the path tried.
   if (!file.exists(TABPFN_PYTHON)) {
     stop(sprintf(
       "TabPFN Python not found at '%s'. Set TABPFN_PYTHON or TABPFN_CONDA_ROOT/TABPFN_ENV_NAME correctly.",
@@ -429,10 +414,9 @@ if (needs_tabpfn) {
     ))
   }
 
-  # Guard 2: If reticulate already loaded a different Python (e.g. from a previous
-  # chunk or a stale session), any use_python() call below will be silently ignored
-  # and we would end up with the wrong interpreter. Catch this before it causes
-  # cryptic import errors later.
+  # Guard 2: Python can start only once per R session. If code run earlier in
+  # this R session has already started another Python, the TabPFN one can no
+  # longer be bound: stop and ask for a restart of R.
   if (reticulate::py_available(initialize = FALSE)) {
     current_cfg <- reticulate::py_config()
     current_python <- normalizePath(current_cfg$python, winslash = "/", mustWork = FALSE)
@@ -449,7 +433,8 @@ if (needs_tabpfn) {
     }
   }
 
-  # Bind reticulate to the TabPFN Python and then verify the binding took effect.
+  # Bind reticulate to the TabPFN Python, start it (py_config()) and check that
+  # the Python now running is the one requested.
   use_python(TABPFN_PYTHON, required = TRUE)
   py_cfg <- reticulate::py_config()
   bound_python    <- normalizePath(py_cfg$python,   winslash = "/", mustWork = FALSE)
@@ -465,9 +450,10 @@ if (needs_tabpfn) {
     ))
   }
 
-  # Guard 3: Verify that the four Python packages mlr3's TabPFN learner depends on
-  # can be imported. Fail here with a clear message rather than letting
-  # the first predict() call crash inside the tuning loop.
+  # Guard 3: the Python modules the TabPFN learner relies on must import: ssl
+  # (TabPFN downloads its weights over HTTPS), tabpfn, torch and sklearn. Fail
+  # here, with Python's error message, rather than at the first TabPFN fit
+  # inside the tuning.
   import_error <- tryCatch({
     reticulate::py_run_string("import ssl, tabpfn, torch, sklearn")
     NULL
@@ -484,12 +470,9 @@ if (needs_tabpfn) {
 
   # Record the Python side in the report: the versions of Python, numpy and
   # the tabpfn package, and the TabPFN model version it will load. Versions
-  # only: up to TabFlux 1.6.0 this printed reticulate's py_config() listing
-  # (py_cfg, read above), whose paths of the interpreter, libpython and numpy
-  # say where Python sits on this machine, not what the analysis ran with.
-  # Python prints the four lines itself; reticulate passes Python's printed
-  # output on to R's, so they reach the report like any printed line. The
-  # checks above (the binding, the imports) are unchanged.
+  # only: paths would show where Python sits on this machine. Python prints
+  # the four lines itself; reticulate passes them on to R's output, so they
+  # reach the report like any printed line.
   reticulate::py_run_string("
 import platform
 import numpy
@@ -502,41 +485,38 @@ print('model version:', settings.tabpfn.model_version)
 ")
 }
 
-# Load the project's own helper functions (plain R files under R/).
-# tabflux_training_helpers.R: build_classification_learners(), train_methods(), ...
-#                            → used by the "Train models" and "Benchmark" chunks
-# tabflux_scoring_helpers.R:  collect_benchmark_scores(), score_prediction_metrics()
-#                            → used from "Benchmark" through "External Test Set"
-# tabflux_data_helpers.R:     taxon_assignments_at_rank(), aggregate_counts_by_taxon(),
-#                            sequence_based_feature_ids(), normalize_abundance(),
-#                            align_features_to_reference() → used by the import,
-#                            normalize, and external-test chunks.
+# TabFlux's own helper functions, R/tabflux_<name>_helpers.R, and the steps
+# that call them:
+#   training   – learners, capped SMOTE/ADASYN, tuning, majority-class
+#                stand-in -> steps 10, 13-15, 18, 19 (and the last line here)
+#   scoring    – metric tables from predictions -> steps 14, 18
+#   data       – feature IDs, counts per taxon, normalisation -> steps 05, 08, 18
+#   selection  – wrapper feature selection (taxa picked by refitting a learner
+#                on ever smaller taxon sets) -> step 11, step 14's outer folds
+#   evaluation – test split, outer/inner folds, outer evaluation -> steps 09, 14
+#   prediction – prediction-set summaries, bootstrap intervals, dumbbell
+#                plots, SHAP set-up -> steps 14-16, 18, 19
+#   cfmd       – cFMD download and input files -> step 03
+#   figure     – report figure files, per-class SHAP figure -> steps 14, 15, 19
+#   summary    – the per-group figure's chance line and labels, drawn as the
+#                wrapper draws them -> step 14
 source(file.path(WORKDIR, "R", "tabflux_training_helpers.R"))
 source(file.path(WORKDIR, "R", "tabflux_scoring_helpers.R"))
 source(file.path(WORKDIR, "R", "tabflux_data_helpers.R"))
-# tabflux_selection_helpers.R:  select_features() — wrapper feature selection,
-#                              run for the final model and inside outer folds
-# tabflux_evaluation_helpers.R: build_outer_resampling(), run_outer_evaluation()
-#                              — the outer evaluation loop (nested resampling)
 source(file.path(WORKDIR, "R", "tabflux_selection_helpers.R"))
 source(file.path(WORKDIR, "R", "tabflux_evaluation_helpers.R"))
-source(file.path(WORKDIR, "R", "tabflux_prediction_helpers.R"))   # prediction-set summaries, bootstrap intervals, dumbbells
+source(file.path(WORKDIR, "R", "tabflux_prediction_helpers.R"))
 source(file.path(WORKDIR, "R", "tabflux_cfmd_helpers.R"))
-# tabflux_figure_helpers.R: show_and_save_figure() (PNG + SVG copies of the
-#                           report figures), and shap_class_summary() +
-#                           plot_shap_by_class() for the per-class SHAP figure
-#                           in the Feature Importance chunk.
 source(file.path(WORKDIR, "R", "tabflux_figure_helpers.R"))
-source(file.path(WORKDIR, "R", "tabflux_summary_helpers.R"))    # lodo_chance_level(), shorten_heldout_label() — the per-group figure below draws chance and its axis labels exactly as the multi-level wrapper does
+source(file.path(WORKDIR, "R", "tabflux_summary_helpers.R"))
 
-# With a protected attribute (dataset.pta), mlr3fairness is attached above and
-# every task carries its column role "pta". Tuning with more than one worker
-# (execution.num_jobs above 1, or auto, the default) runs in worker processes.
-# Before a fit, a worker loads the packages the learner names and those on
-# mlr3's own list; mlr3fairness is on neither, because it does not put itself
-# on mlr3's list. Put it there, or the workers reject the task at every
-# preprocessing step that rewrites column roles, which nearly every learner
-# graph has, and every parallel tuning fit of such a graph fails
+# With dataset.pta set, every task carries mlr3fairness's column role "pta".
+# Tuning with more than one worker (execution.num_jobs above 1, or "auto", the
+# default) fits in worker processes, which load only the packages the learner
+# names and those on mlr3's own list; mlr3fairness does not put itself on that
+# list. Without this line the workers reject the task at every preprocessing
+# step that rewrites column roles (nearly every learner graph has one), and
+# every parallel tuning fit of such a graph fails
 # (add_mlr3_worker_package(), R/tabflux_training_helpers.R).
 if (pta_configured) add_mlr3_worker_package("mlr3fairness")
 # ---- End of step code ----

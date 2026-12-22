@@ -1,29 +1,52 @@
-# TabFlux quick demo - the food-category analysis on a slice of cFMD.
+# TabFlux quick demo: the food-category question on a slice of cFMD, the
+# curated Food Metagenomic Data (public food metagenomes, SegataLab/cFMD).
 #
-# Eighteen public datasets, 1,020 samples (891 after the class filter), four
-# food categories, three grouped folds. The datasets were chosen so that every
-# category kept by the class filter below occurs in at least five of them: a
-# category that lives in one or two datasets is unlearnable in the fold that
-# holds those out, and the fold collapses. It runs the same code path as the
-# full analysis (config_cfmd_category.yaml): download, normalise, select
-# features inside every fold, tune, score per class, explain with SHAP. It
+# The image's default command: docker run without a command runs this file.
+# A small version of the cFMD case study (config_cfmd_category.yaml): predict
+# a food sample's category (dairy, meat, ...) from its MetaPhlAn 4 profile
+# (species-level genome bins, SGBs), on 18 of the 109 datasets of cFMD v1.3.2.
+# They hold 1,020 samples; 891 in four categories pass the class filter. The
+# 18 were chosen so that each of the four occurs in at least five of them: a
+# category found in one or two datasets cannot be learned in the fold that
+# holds those out. Same code path as the full run (download, normalise, select
+# features inside every fold, tune, score per class, explain with SHAP), in
+# about 26 min on the GPU workstation described in docs/cfmd/running.md. It
 # demonstrates the machinery; four classes over 891 samples settle nothing.
 #
-# This is the container's default command (TABPFN_TOKEN is exported once in
-# the host shell, see docs/getting-started/installation.md):
+# Run it (TABPFN_TOKEN is exported once in the host shell, see
+# docs/getting-started/installation.md):
 #   mkdir -p out ~/.cache/tabpfn
 #   docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 #     -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
 #     ghcr.io/ilivius/tabflux:1.7.0
+# out/ then holds the report tabflux_demo_sgb.html, the run folder
+# <date>_TabFlux_demo_target_category_tax_sgb_saved_learners/ (models,
+# metrics/), <date>_TabFlux_demo_multi_tax_results/ and cfmd_cache/.
+# On a workstation, run a copy with output.dir and input.cfmd.cache_dir
+# changed: Rscript scripts/run_multi_tax_levels.R <copy>.yaml
+# (docs/getting-started/interactive.md).
+#
+# The sections follow config.yaml, which explains every key in full; a key
+# left out here takes its default from R/tabflux_config_helpers.R. CI
+# (.github/workflows/ci.yml) runs a cut-down copy: ranger only, three datasets.
 
+# Learners to compare: TabPFN (a pretrained model for tables, run with one
+# fixed setting) and a random forest (ranger, tuned); the full run adds
+# xgboost. Also available: glmnet, kknn, mlp, svm (mlp cannot share a run
+# with tabpfn).
 methods:
   pick:
     - tabpfn
     - ranger
 
-# Runtime settings for external dependencies such as TabPFN
+# The TabPFN Python environment and model weights (read because tabpfn is
+# picked). A value set here wins over the matching TABPFN_* environment
+# variable. In the container the image's TABPFN_PYTHON picks the Python, so
+# conda_root and env_name matter on a workstation only.
 runtime:
   tabpfn:
+    # Conda installation that holds env_name: "" = TABPFN_CONDA_ROOT, else the
+    # conda that step 02 finds (on the PATH or in a standard place).
     conda_root: ""
     # TabPFN v2.5:       env_name "tabflux-tabpfn-gpu", model_version "v2.5"
     #                    (conda/tabflux-tabpfn-gpu.yml; the weights are gated on
@@ -43,196 +66,241 @@ runtime:
     # Set it here only if you are comfortable storing the token in YAML.
     hf_token: ""
 
-# Reproducibility and parallel execution
+# How the run uses the machine: the seed, cores, parallel workers, the tuning
+# time cap and the rule that picks each learner's final setting.
 execution:
+  # Global seed. Later steps derive their own seeds from it (outer folds,
+  # feature selection, tuning, SHAP rows).
   seed: 42
+  # Cores for ranger, shared among the tuning workers (each fit gets
+  # num_threads / num_jobs of them, rounded up), and the most worker processes
+  # SHAP starts. auto = the cores this R process may use: all of the
+  # machine's, or fewer under docker run --cpus or a job scheduler's limit.
   num_threads: auto
   # Parallel R workers for tuning the R learners (TabPFN always runs in one
   # process): "auto" = one worker per group when dataset.group is set,
   # evaluation.inner_folds otherwise, never more than num_threads; a number
-  # pins it.
+  # pins it. Here: 18, one per dataset (or num_threads, if that is smaller).
   num_jobs: auto
+  # Size limit (GB) for the data copied to each worker; raise it on a
+  # "globals too large" error. The full run, on all datasets, uses 4.
   future_globals_max_gb: 2
-  # Wall-clock tuning cap in minutes. Used by SVM only; ranger, TabPFN and the
-  # grid-searched learners stop when their own schedule is done.
+  # Wall-clock tuning cap in minutes, used by svm only (not picked here); the
+  # other learners stop when their own tuning schedule is done.
   term_min: 20
   # Final hyperparameter setting: "one_se" = lowest logloss among the settings
   # within one standard error of the best balanced accuracy (prefers a
   # well-calibrated model); "max_bacc" = highest balanced accuracy outright.
   tuning_selection: "one_se"
-  log_threshold: "off"
+  log_threshold: "off"    # mlr3 / bbotk logging: off | warn | info | debug
 
-# Dataset and outcome configuration
+# What is predicted, from which taxonomic level, and which samples belong
+# together.
 dataset:
-  id: "TabFlux"
+  id: "TabFlux"           # name of the analysis; with version, names the run folder and the report subtitle
+  # Run label, not the TabFlux version. It names the run folder and the report
+  # (tabflux_demo_sgb.html); a rerun into the same folder (same date, id,
+  # version, target and level) reuses the tuned models saved there.
   version: "demo"
+  # Metadata column with the class labels: cFMD's food category (also: type,
+  # subtype, country).
   target: "category"
-  # The grouping column: which metadata column says where a sample comes from
-  # (a site, study, batch, ...). Samples of one group always stay together on
-  # the same side of a split, so no model is scored on a group it trained on.
-  # How the groups become folds is evaluation.outer further down; under
-  # "lodo" every group is held out once and gets its own metrics
-  # (metrics/lodo_metrics.csv). "" = no grouping, plain random folds.
+  # The grouping column: samples of one group always stay on the same side of
+  # a split, so no model is scored on a group it trained on. Here each cFMD
+  # dataset (usually one study) is a group. evaluation.outer decides how the
+  # groups become folds; metrics/lodo_metrics.csv scores each held-out fold
+  # and names its datasets. "" = no grouping, plain random folds.
   group: "dataset"
-  # Protected attribute for the fairness metrics (binary targets only): a
-  # metadata column whose subgroups the report compares, e.g. a site under
-  # random folds. Must differ from the grouping column above. "" = off.
+  # Protected attribute for the fairness metrics: a metadata column whose
+  # subgroups the report compares. Binary targets only, so off ("") in this
+  # four-class run. Must differ from the grouping column.
   pta: ""
-  # Taxonomic level(s) to model: asv, phylum ... species, or SGB for MetaPhlAn
-  # profiles. A list runs the wrapper once per level. ASV features rarely
-  # transfer between studies (different primer pairs never share a sequence),
-  # and species-level tables keep only a small share of the reads.
-  tax_level: "SGB"       # no aggregation: cFMD's native species-level genome bins
-  # Class reported as "positive" (precision, recall, SHAP direction). "" = the
-  # minority class; name it explicitly when the classes are balanced, or the
-  # rule picks alphabetically. Multi-class targets: leave empty.
-  positive_class: ""      # multi-class: no single positive class
+  # Taxonomic level: asv, phylum ... species, or SGB for MetaPhlAn profiles; a
+  # list gives one run per level (the wrapper runs them in turn). SGB = cFMD's
+  # native species-level genome bins, no aggregation; higher ranks (genus,
+  # family, ...) are built from each SGB's lineage.
+  tax_level: "SGB"
+  # Class reported as "positive" (precision, recall, SHAP direction) in binary
+  # runs; "" here: four classes, no single positive class.
+  positive_class: ""
 
-# Input file locations relative to the repository root (/work in the container).
-# Three-file layout: raw counts + taxon table + metadata
-# (see docs/getting-started/your-data.md).
+# Training data: built from a public cFMD release (source: "cfmd"), so the
+# file paths stay empty. Relative paths count from the repository root (/work
+# in the container).
 input:
   counts_path: ""
   taxa_path: ""
   meta_path: ""
-  # Legacy single-file layout (leave empty when using the three-file layout)
+  # Legacy single-file layout: one table in place of counts_path and taxa_path
+  # (meta_path still needed); unused here.
   asv_path: ""
-  # External test set: predicted by every tuned model after the internal
-  # evaluation; metrics are computed per test_group for the samples whose
-  # label matches a training class, predictions-only for everything else.
+  # External test set, scored by the final models after the internal
+  # evaluation (step 18): none here; the grouped outer folds are the
+  # estimate. Not usable at SGB level: step 18 matches taxa across datasets
+  # only by ASV sequence or at a rank, and stops on an SGB-level test set
+  # (late, after the tuning). test_group = the metadata column the test
+  # metrics are broken down by.
   test_counts_path: ""
   test_taxa_path: ""
   test_meta_path: ""
   test_group: ""
-  # Where the training tables come from: "files" = the paths above; "cfmd" =
-  # a public release of the curated Food Metagenomic Data (SegataLab/cFMD),
-  # downloaded once and rewritten in the same three-file layout, so the whole
-  # workflow runs on public data (the demo and the cFMD case study). With
-  # "cfmd" set dataset.target to "category" (or type / subtype / country) and
-  # dataset.group to "dataset". Settings and defaults: R/tabflux_cfmd_helpers.R.
+  # "cfmd" = download a release of the curated Food Metagenomic Data
+  # (SegataLab/cFMD) once and rewrite it as counts, taxa and metadata files,
+  # used like the paths above; "files" = your own files at those paths.
+  # Settings and defaults: R/tabflux_cfmd_helpers.R.
   source: "cfmd"
   cfmd:
+    # Release tag; keep it pinned and never mix releases (v1.3.0 re-profiled
+    # everything with a newer database, so taxon names changed).
     ref: "v1.3.2"
-    # [] runs all 107. Eighteen datasets: dairy, meat, fermented meat and
-    # fruits/vegetables, each category in five or more of them. Datasets that
-    # carry a category found nowhere else (fish, fermented grains, ...) are
-    # left out or their rare classes fall under min_samples_per_class.
+    # [] = every dataset with a profile (107 of the 109 in v1.3.2). These 18
+    # cover dairy, meat, fermented meat and fruits/vegetables, each category in
+    # five or more of them. Datasets that carry a category found nowhere else
+    # (fish, fermented grains, ...) are left out, or their rare classes fall
+    # under min_samples_per_class.
     datasets: [CM_UNINA_FFOOD, AlvarezOrdonezA_xxxx, MASTER_WP4_UNINA_1, DeFilippisF_xxxx,
                QuigleyL_2016, LeechJ_2020, LeechJ_xxxx,
                SequinoG_2024_b, QuekJJ_2025, FlintA_2023,
                FerrocinoI_2018, FranciosaI_2021, IndioV_2024,
                GuronKPG_2019, ParkJW_2025, BandlaA_2020, LeonardSR_2015, LeonardSR_2016]
+    # Datasets with fewer samples are dropped: a group that small cannot carry
+    # a fold. All 18 above have 10 or more.
     min_samples_per_dataset: 10
+    # The downloads and the three files built from them (one subfolder per
+    # dataset selection). Inside the mounted out/, so later runs reuse the
+    # download. On a workstation use a relative path, e.g. "input/cfmd_cache"
+    # (the default).
     cache_dir: "/work/out/cfmd_cache"
 
-# Filtering, balancing, and tuning controls
+# Which classes, samples and taxa enter the models; class balancing, feature
+# filtering and selection, tuning cost and the depth normalisation.
 preprocessing:
+  # Classes with fewer samples are dropped before any split (step 06). 50 keeps
+  # four categories, 891 samples: dairy 447, fruits_and_vegetables 159,
+  # fermented_meat 154, meat 131. The eight dropped ones have 2 to 35 samples
+  # each, in one or two datasets.
   min_samples_per_class: 50
-  samples_to_keep: 1
-  feat_to_keep: 1
-  # Class balancing: "" = automatic, "none" = off, a SMOTE variant ("smote",
-  # "adasyn"), or "balance". Balancing applies only when the
-  # majority/minority ratio exceeds smote_imbalance_threshold AND every class
-  # has at least min_samples_per_class samples; "" then picks "smote" on a
-  # binary target and "balance" on more classes.
-  # With evaluation.prior_correction: true (the default), "" never balances,
-  # and a named method stops the run whenever balancing would apply; set
-  # prior_correction: false to balance instead. The third SMOTE variant,
-  # "blsmote", stops the run wherever it would balance: its balancing fails
-  # when a training part has too few samples near the class border.
-  #
-  # "balance" (po("classbalancing")) resamples every class towards the same
-  # size by copying rows. It is the one that works for MULTI-CLASS targets:
-  # the SMOTE family interpolates towards a single minority class, so on more
-  # than two classes it fixes the biggest gap and leaves the rest. Asking for
-  # a SMOTE variant on a multi-class target switches to "balance" with a
-  # message.
-  smote: "none"          # as in the full run; class balancing is a separate question
+  samples_to_keep: 1        # fraction of samples kept per class (quick tests); 1 = all
+  feat_to_keep: 1           # fraction of the most abundant taxa kept (quick tests); 1 = all
+  # Class balancing of the training rows: "" = automatic, "none" = off,
+  # "balance" (copies rows until every class matches the largest; the choice
+  # for more than two classes) or a SMOTE variant (smote, adasyn; binary
+  # targets). Off here, as in the full run: dairy is half the samples, and
+  # evaluation.prior_correction already corrects each prediction for the class
+  # frequencies. With prior_correction on, "" stays off and a named method
+  # stops this run. All the rules: config.yaml.
+  smote: "none"
+  # Majority/minority size ratio above which balancing applies (dairy/meat is
+  # 3.4 here); no effect while smote is "none".
   smote_imbalance_threshold: 1.5
-  # Feature filter in front of every learner. IGNORED when selecting is true:
-  # wrapper selection replaces filtering and step 10
-  # (Prepare Modeling Inputs) forces "minimal".
+  # Feature filter in front of every learner: "minimal" | "varcor" | "infogain"
+  # | true | false. Ignored while selecting is true: step 10 then uses "minimal".
   filtering: "minimal"
+  # Feature selection, judged by a model's score: the taxa most informative
+  # about the category (information gain, at most 2,500) go forward; a random
+  # forest ranks them once, and ever smaller sets of the top-ranked taxa are
+  # scored by cross-validation (recursive feature elimination). The smallest
+  # set within one standard error of the best balanced accuracy is kept.
+  # Redone inside every outer fold (evaluation.nested: true), and once on all
+  # samples for the final models (step 11).
   selecting: true
-  # Cheaper tuners for big data (row-subsample budgets, one Hyperband
-  # repetition). Forced OFF below 500 samples or 25 features, where the
-  # shortcuts would save nothing.
+  # Cheaper tuning for big data; turned off by step 09 below 500 samples or 25
+  # taxa. On here (891 samples), where it changes ranger only: its tuner,
+  # Hyperband (many settings tried with few trees, the best ones given more
+  # trees), runs once instead of three times. TabPFN has its one fixed setting
+  # either way. What it changes for the other learners: config.yaml.
   fast_tuning: true
+  # true = a fit or prediction that fails is answered by a majority-class
+  # stand-in, listed in metrics/stand_in_log.csv, and the run carries on;
+  # false (default) = the first failure stops the run.
   learner_fallback: false
-  # Per-sample sequencing-depth normalization applied before the modeling task
-  # is built: none | tss | tss_log | tss_clr. Default tss_log = log10 relative
-  # abundance. See normalize_abundance() in R/tabflux_data_helpers.R.
+  # Per-sample depth normalisation before the modelling task is built: none |
+  # tss | tss_log | tss_clr. tss_log = log10 relative abundance
+  # (normalize_abundance() in R/tabflux_data_helpers.R). cFMD profiles are
+  # already percentages, so tss only rescales them to proportions and the log
+  # does the work. preprocessing.relative_to sets what each sample is divided
+  # by: its total at the modelled level, or its total before aggregation to a
+  # rank. It is left at its default: at SGB level nothing is aggregated, so
+  # the two give the same numbers.
   normalization: "tss_log"
-  # Constant added to relative abundances before the log (proportion scale).
+  # Added to the proportions before the log: an SGB absent from a sample gets
+  # log10(1e-6) = -6.
   pseudocount: 1e-6
-  # Binary-task probability calibration applied to the external test set:
-  # "platt" (fitted on out-of-fold benchmark predictions, no test data) | "none"
-  calibration: "none"    # Platt scaling is binary-only; four classes here
+  # Platt calibration of the probabilities applied to an external test set:
+  # "platt" | "none". Binary targets only (skipped on more classes), and this
+  # run has no external test set.
+  calibration: "none"
 
-# Output naming options
+# Where the results go. report_title and report_author are left out: the
+# report gets the default title "Predicting category from sgb-level profiles"
+# and no author line.
 output:
+  # Date prefix of the run folder; "" = today (the wrapper fixes one date for
+  # all levels of a run).
   run_date: ""
-  # Inside the container /work/out is the mounted volume, so results survive the
-  # run; the code in the image stays read-only. On a workstation leave it empty.
+  # /work/out is the folder mounted from the host (out/ in the command above),
+  # so the results outlive the container; the code in the image stays
+  # read-only. On a workstation set "" (the repository) or any writable folder.
   dir: "/work/out"
 
-# Feature-importance settings
+# Feature importance of the best model (step 19): which SGBs drive its
+# predictions. SHAP is the slowest part of this run.
 importance:
-  method: "shap"
-  # Restrict the (expensive) importance step to these taxonomic levels when
-  # running the multi-level wrapper; empty list = every level. SHAP on TabPFN
-  # costs about 10 s per explained sample (one prediction call, each in a fresh
-  # process), so name the levels you will actually report.
-  levels: []            # every level; the demo has one, and SHAP is its point
-  shap_sample_size: 100
-  shap_max_rows: 100        # training rows explained, any learner; the step costs rows x features x classes.
-                            # 100 costs the demo about 20 min of SHAP; the full run uses 300.
-  tabpfn_shap_sample_size: 25
-  tabpfn_shap_max_rows: 100
+  method: "shap"            # shap | perm (permutation importance) | none (skip the step)
+  # Levels that get importance in a multi-level run; [] = every level. SHAP on
+  # TabPFN costs about 10 s per explained sample (one prediction call, each in
+  # a fresh process), so name the levels you will report. Here only SGB runs.
+  levels: []
+  shap_sample_size: 100     # draws per SHAP value (all learners but TabPFN); more = steadier, slower
+  # Training rows explained, any learner; the cost grows with rows x features
+  # x classes. 100 costs the demo about 20 min of SHAP; the full run uses 300.
+  shap_max_rows: 100
+  tabpfn_shap_sample_size: 25  # the same for TabPFN, which predicts all draws of a sample in one slow call
+  tabpfn_shap_max_rows: 100    # rows explained when TabPFN is the best model (at most shap_max_rows)
 
-# How the reported performance is estimated (see docs/workflow/evaluation.md).
-# Two independent decisions: is there an internal test set (test_split), and
-# how is the estimate on the training data made (outer + nested + inner).
+# How the reported performance is estimated (see docs/workflow/evaluation.md):
+# three grouped outer folds, nested, no internal test set.
 evaluation:
-  # Internal test set carved out of the input data BEFORE feature selection,
-  # tuning and the outer folds: 0 = none (the outer folds are the estimate —
-  # the right choice below ~1000 samples, or when an external test set plays
-  # the confirmatory role), 0.2 = reserve 20 % (whole groups when dataset.group
-  # is set, stratified by class otherwise). Scored by the final models in the
-  # Prediction section, like an external test set.
+  # Internal test set reserved before feature selection, tuning and the outer
+  # folds: 0 = none, the outer folds are the estimate (the usual choice below
+  # ~1000 samples; 891 here); 0.2 = reserve 20 % (whole datasets here).
   test_split: 0
-  # How the estimate on the training data is made: cv | repeated_cv |
-  # subsampling | loo | lodo. With dataset.group set, every strategy keeps whole
-  # groups together; "lodo" = one fold per group (leave-one-dataset-out).
+  # Outer folds: cv | repeated_cv | subsampling | loo | lodo, always over whole
+  # datasets here. Not "lodo": after the class filter 13 of the 18 datasets
+  # hold a single category, so most leave-one-dataset-out folds would score
+  # one category only. Three folds of six datasets each hold several
+  # categories.
   outer: "cv"
-  outer_folds: 3           # three grouped folds: enough to show the design, quick to run
-  outer_repeats: 3         # repeated_cv / subsampling
-  # true  = feature selection and tuning are repeated inside every outer fold,
-  #         on that fold's training part only (honest estimate; costs about
-  #         "number of folds" times the selection + tuning time)
-  # false = once on all training data, folds only refit and scored (fast, but
+  outer_folds: 3           # enough to show the design, quick to run; the full run uses 5
+  outer_repeats: 3         # repeated_cv / subsampling only; unused with cv
+  # true  = feature selection and tuning are redone inside every outer fold,
+  #         on its training part only (honest estimate; about three times the
+  #         selection and tuning time here)
+  # false = once on all samples, folds only refit and scored (fast, but
   #         optimistic: the held-out samples already shaped selection and tuning)
   nested: true
-  # Resampling for the tuning, inside each outer fold of a nested run and for
-  # the final models: auto | cv | repeated_cv | loo.
-  # auto = under a grouping column, leave-one-group-out up to
-  # max(inner_folds, 10) groups and k-fold over the groups above that;
-  # otherwise k-fold (fewer folds when the smallest class has inner_folds
-  # samples or fewer), or repeated k-fold below 500 samples for every learner
-  # except mlp, tabpfn and xgboost. With a grouping column, every choice keeps
-  # whole groups together. Here: 18 datasets, above the cap of 10, so 5-fold
-  # over the datasets.
+  # Tuning resampling, inside each outer fold and for the final models: auto |
+  # cv | repeated_cv | loo. auto with a grouping column = leave-one-dataset-out
+  # up to max(inner_folds, 10) datasets, k-fold over the datasets above that.
+  # Here 18 datasets (counted on all samples, also inside the outer folds), so
+  # 5-fold over the datasets. TabPFN is not tuned: its one fixed setting skips
+  # the inner folds (a check fit on the training rows, then the refit on them).
   inner: "auto"
-  inner_folds: 5
-  inner_repeats: 3
+  inner_folds: 5           # folds of the inner k-fold; the cap above is max(5, 10) = 10
+  inner_repeats: 3         # repeats of the inner repeated k-fold; unused here
   # Predicted category = largest probability divided by the class's training
   # frequency, the same rule for every learner. It is the decision that
   # maximises balanced accuracy; probabilities, and so log-loss, are unchanged.
-  # false = largest probability, which favours the majority class.
+  # false = largest probability, which favours the majority class (dairy).
   prior_correction: true
 
-# Plotting and display controls
+# Ordination plots only (PCA, t-SNE in steps 07 and 12); no effect on the
+# models.
 visualization:
+  # Above this many samples the plots use a random subset (891 here: all
+  # plotted).
   downsample_threshold: 10000
-  downsample_size: 1000
+  downsample_size: 1000        # size of that subset
+  # Taxa present in fewer than this fraction of the samples are left out of
+  # step 07's plots (step 12 applies it only with normalization "none").
   prevalence_threshold: 0.05

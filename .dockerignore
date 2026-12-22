@@ -1,18 +1,35 @@
-# Keep the build context clean: nothing from this machine may enter the image.
-# Patterns match from the build-context root, so "**/" is needed to reach
-# render leftovers inside subfolders such as analysis/, which is copied whole.
+# Files Docker leaves out of the build context, the folder `docker build .`
+# reads when it builds the image (see the Build line in the Dockerfile). The
+# published image is built the same way on GitHub's servers, by the GitHub
+# Actions workflow .github/workflows/ci.yml.
+# Why: the image is published for anyone to pull, so nothing from the build
+# machine may enter it: no input data, results, reports or secrets. The
+# Dockerfile copies named folders and files only; this list keeps the entries
+# below out even if a COPY line changes.
+# How: patterns match from the build-context root (the repository root), so
+# "out/" catches only the root-level folder; "**/" also reaches subfolders.
+# That matters for the folders the Dockerfile copies whole (analysis/, R/,
+# scripts/, tests/, conda/): a render leftover inside them would go in too.
+
+# Not needed at run time: the git history (.git) and the GitHub Actions
+# workflows (.github/).
 .git
 .github/
+# Your input data and the results of container runs.
 input/
 out/
+# The documentation: the built website and its sources.
 site/
 docs/
+# Run folders and cross-level tables of runs on this machine.
 *_saved_learners/
 *_multi_tax_results/
+# Access tokens (see .Renviron.example).
 .Renviron
+# Scratch configs of smoke runs (quick, reduced test runs).
 config_*smoke*.yaml
-# Render leftovers: HTML reports, their _files/ folders, Quarto's working
-# folders and intermediates, and R's default plot file.
+# Render leftovers in any folder: HTML reports, their _files/ folders,
+# Quarto's working folders and intermediates, and R's default plot file.
 **/*.html
 **/*_files/
 **/.quarto/

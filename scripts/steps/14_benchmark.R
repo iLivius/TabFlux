@@ -1,224 +1,82 @@
 # =============================================================================
 # Step 14 of 19: Benchmark
 # =============================================================================
-# Report section "Benchmark". This code was the chunk "benchmarking" of the former
-# notebook analysis/tabflux.qmd; it is copied below unchanged, apart from five
-# changes:
-#   - the loading of the final models (point 2 below): a model that cannot be
-#     read, set to one thread or refit now stops the run, and so does a method
-#     without a model. Before, the method was left out with a printed line.
-#   - the line printed when a final model is read from its file (a resumed
-#     run), with a comment above it: it names the file (e.g.
-#     "ranger_tuned_learner.rds"), no longer its full path.
-#   - the records of the majority-class stand-in (preprocessing.learner_fallback,
-#     see "The majority-class stand-in" in R/tabflux_training_helpers.R): each
-#     final model gets the stand-in of this run before its refit, a failed
-#     refit is warned about and recorded instead of reported as a success, its
-#     preprocessing summary is left out, fold_metrics gets the column stand_in,
-#     metrics/stand_in_log.csv is written, and a method the stand-in answered
-#     for in some outer folds gets a warning after the benchmark table.
-#   - get_final_preproc_summary(): its comment no longer gives a separate R
-#     process as a cause of missing step outputs, because with
-#     preprocessing.learner_fallback the pipelines of the final models now
-#     run in this R session, and its warning no longer asks about that or
-#     about a failed fit (a model whose fit failed is not passed in): it
-#     names the cause left, a graph without a scaling step
-#     (preprocessing.filtering false and no class balancing).
-#   - the future plan (point 1 below), with the comment above it: the step no
-#     longer starts num_jobs worker processes. Nothing ran on them (the folds
-#     run one after another, and the tuning of nested folds starts its own
-#     workers), and they kept running after the step (until step 19, with
-#     evaluation.nested false) or, with the steps run by hand, after it stopped
-#     with an error.
-#
-# What it is for
-#   Answers the main question of a run: how well does each method predict the
-#   target from the taxa of samples it never learned from? All methods are scored
-#   on the same outer folds (in each fold the models learn on part of the training
-#   samples and predict the rest; with dataset.group, whole groups are held out).
-#   The best method is picked on these scores, never on a test set; the final
-#   models are refit here.
+# Why this step
+#   The main question of a run: how well does each method predict the class
+#   of samples it never learned from? All methods are scored on the same outer
+#   folds (step 09); with evaluation.nested (the default) each fold repeats
+#   feature selection (when on) and tuning on its own training part, so the
+#   estimate is honest. The best method is picked here, never on a test set.
 #
 # Takes in
-#   - <method>_tuned_learner (made by step 13 Train models): each tuned model, in
-#     memory or else the <method>_tuned_learner.rds step 13 saved (a resumed run
-#     has only the file for methods finished earlier; a method with neither
-#     stops the run)
-#   - task_train (step 09 Define Task, cut to the selected taxa by step 11 if
-#     selecting): training samples x taxa, what the final models are fit on
-#   - task_train_base (step 09): the same samples with every candidate taxon; the
-#     outer folds run on it, so a nested fold selects from all taxa
-#   - outer_resampling (the folds) and sample_lookup, group_lookup, pta_lookup
-#     (task row id -> sample name, group, protected-attribute group), step 09
-#   - bmr_measures (the metric set), dataset_attr, positive_class,
-#     fairness_active and tab (only its group column), step 06 Preprocess Data
-#   - for the tuning inside nested folds: learners, tuning_workers, eval_metrics
-#     (step 13), training_preprocessing_pipe and training_preproc_params (step
-#     10), train_measures (step 06), fast_tuning (as resolved by step 09) and
-#     inner_resampling (step 09; NULL for evaluation.inner "auto", and then each
-#     fold picks its tuning folds per method). Step 13 tunes the final models
-#     with the same inner_resampling.
-#   - settings from step 03 (seed, save_dir, metrics_dir, the eval_* and tuning
-#     settings, learner_fallback, selecting, calibration, group_col), methods
-#     (step 02), selected_feats (step 11), smote (as resolved by step 10)
-#   - files: the .rds models above; timings.csv in the run folder and in each
-#     outer_fold_NN/; stand_in.csv in the run folder (step 13's records of the
-#     majority-class stand-in) and in each outer_fold_NN/; on a rerun into the
-#     same folder, each fold's saved predictions_<method>.rds (if all are
-#     there, the fold is not recomputed, and its stand_in.csv says whether the
-#     stand-in answered for them) and, nested, its saved tuning and model
-#     (<method>_tuned_instance.rds, <method>_tuned_learner.rds: in a fold cut
-#     off halfway, a learner with both saved is fitted again from its saved
-#     model, not tuned again)
-#
+#   - step 02: methods
+#   - step 03: seed, save_dir, metrics_dir, eval_*, num_threads, term_min,
+#     tuning_selection, learner_fallback, selecting, calibration, group_col
+#   - step 06: tab, bmr_measures, train_measures, dataset_attr, positive_class,
+#     fairness_active
+#   - step 09: task_train, task_train_base, outer_resampling, inner_resampling,
+#     fast_tuning, sample_lookup, group_lookup, pta_lookup
+#   - step 10: training_preprocessing_pipe, training_preproc_params, smote
+#   - step 11: selected_feats, and task_train cut to them when selecting
+#   - step 13: <method>_tuned_learner, learners, tuning_workers, eval_metrics
+#   - files: timings.csv, stand_in.csv, <method>_tuned_learner.rds, saved folds
 # What it does
-#   1. Defines get_final_preproc_summary() (used in point 2) and sets the future
-#      plan (how many parallel R processes may be used) to sequential: no worker
-#      processes. The folds run one after another and the helpers set their own
-#      plan, so code comments saying the folds run in parallel are outdated.
-#   2. Rebuilds learners_best: each tuned model is unpacked (only MLP models are
-#      stored packed; for the others this does nothing), set to one thread, given
-#      the majority-class stand-in of this run or none (learner_fallback) and
-#      refit on task_train with step 13's refit seed, to rebuild the model step 13
-#      saved; a failed refit, which only the stand-in lets through, is warned
-#      about and recorded; prints what its preprocessing kept.
-#   3. Runs the outer folds on task_train_base (run_outer_evaluation(),
-#      R/tabflux_evaluation_helpers.R). Nested (evaluation.nested): each fold
-#      repeats feature selection (with selecting) and tuning on its own training
-#      part: the honest estimate. Not nested: the final models are only refit per
-#      fold (on selected_feats, with selecting); their selection and tuning saw
-#      every training sample, so the estimate is mildly optimistic. With
-#      evaluation.prior_correction each label is decided again from the class
-#      frequencies of the fold's training part. Each fold's predictions are
-#      checked for answers of the stand-in, which are warned about and recorded;
-#      a fold read back from disk brings its saved record, and its recorded
-#      answers are warned about again.
-#   4. Scores the folds: bench_df (mean per method of every metric, plus fairness
-#      gaps when fairness_active; rounded to 4 decimals), fold_metrics (per method
-#      x fold, with the stand-in flag of each fold), bench_spread (mean and SD
-#      across folds) and, with a group column, a per-group table. Gathers the
-#      stand-in records into metrics/stand_in_log.csv and warns for each method
-#      the stand-in answered for in some folds. Best model: highest balanced
-#      accuracy in the rounded bench_df, ties broken by the lowest log-loss.
-#   5. Out-of-fold predictions (made by a model that never saw the sample): the
-#      best model's averaged per sample; every method's pooled, with per-class
-#      recall. Binary target: ROC curves and, with calibration = "platt", Platt
-#      scaling (a two-number S-curve from predicted probability to observed
-#      frequency) fitted on the best model's out-of-fold probabilities.
-#   6. Writes timings and tables; draws, in this order: accuracy per fold
-#      (boxplot), per-group bars (group column only), metric bars, right/wrong
-#      per class for every method, ROC and calibration curve (binary only), and
-#      an overview of the best model's out-of-fold predictions.
-#
+#   1. Rebuilds learners_best: step 13's final models, refit on task_train.
+#   2. Runs the outer folds on task_train_base (run_outer_evaluation()).
+#   3. Scores them per method, per fold and, with a group column, per group.
+#   4. Picks the best model: highest balanced accuracy, then lowest log-loss.
+#   5. Pools the out-of-fold predictions: per-class recall; binary target: ROC
+#      curves and, with preprocessing.calibration "platt", Platt calibration.
 # Produces
-#   - learners_best (the final fitted models, one per method; a model that
-#     cannot be loaded or refit stops the run, apart from a failed refit under
-#     preprocessing.learner_fallback, which the stand-in answers for, see above)
-#     -> step 15 Prediction, 18 External Test and 19 Feature Importance
-#   - bench_df (one row per method) and bench_spread (mean and SD across folds) ->
-#     steps 16 Performance Comparison, 17 Save Metrics and 18; bench_df also 15
-#   - best_model_id (method key, e.g. "ranger") -> step 18 (which model gets the
-#     Platt-calibrated columns) and 19 (the model it explains); best_method
-#     (display name) -> step 18 (a table label)
-#   - platt_cal (NULL unless Platt calibration ran) -> step 18
-#   - fold_metrics (also written to metrics/fold_metrics.csv, below) -> step 17
-#     (counts each method's folds the stand-in answered for)
-#   - files in the run folder:
-#       outer_fold_NN/predictions_<method>.rds -> read again on a resumed run;
-#         nested runs add the fold's tuning files, timings.csv and (with
-#         selecting) selected_features.csv, plus feature_selection_stability.csv
-#         when a fold trains on 10 samples or fewer
-#       outer_fold_NN/stand_in.csv, and the rows "final model" in the run
-#         folder's stand_in.csv (records of the majority-class stand-in) ->
-#         read again on a resumed run (the folds') and by steps 15, 18 and 19,
-#         which rewrite metrics/stand_in_log.csv
-#       metrics/stand_in_log.csv (every answer of the stand-in so far) -> the user
-#       metrics/fold_metrics.csv -> scripts/run_multi_tax_levels.R
-#       metrics/lodo_metrics.csv (group column only) -> run_multi_tax_levels.R,
-#         scripts/make_cfmd_comparison.R
-#       metrics/benchmark_metrics_spread.csv, metrics/oof_predictions.csv ->
-#         make_cfmd_comparison.R
-#       metrics/timings.csv, metrics/predictions.csv (best model),
-#         metrics/per_class_recall_oof.csv, calibration.json (Platt) -> the user
-#       figures/per_group_balanced_accuracy (group column), out_of_fold_by_class,
-#         calibration_curve (binary) (.png, and .svg with svglite) -> the user
-#   - in the report: the printouts of points 2-6 (nested folds add their feature
-#     selection and tuning messages), any stand-in warnings, and the figures of
-#     point 6
-#
+#   - learners_best (one final model per method) -> steps 15, 18, 19
+#   - bench_df (mean scores per method) -> steps 15 to 18; bench_spread (mean
+#     and SD across folds) -> steps 16 to 18; fold_metrics -> step 17
+#   - best_model_id -> steps 18, 19; best_method, platt_cal -> step 18
+#   - run folder: outer_fold_NN/, stand_in.csv, calibration.json, figures/
+#   - metrics/*.csv: fold_metrics, lodo_metrics -> the wrapper; lodo_metrics,
+#     oof_predictions, benchmark_metrics_spread -> make_cfmd_comparison.R;
+#     predictions, per_class_recall_oof, timings, stand_in_log -> the user
+#   - In the report: fold and benchmark tables, figures, stand-in warnings
 # Random numbers
-#   The parts that compute results first restart R's random-number generator at
-#   their own seed, with its kind (the algorithm) fixed, so they do not depend on
-#   what ran before:
-#   - final refits: set_learner_seed(seed + 200, method, "refit") before each
-#     learner$train(), i.e. seed + 200 + 10 x the learner's fixed number (e.g.
-#     ranger 4) + 1 (learner_seed(), R/tabflux_training_helpers.R): the seed of
-#     step 13's refit.
-#   - outer fold i: set.seed(seed + 1000 x i) first; inside, each learner re-seeds
-#     from seed + 1000 x i the same way ("tune" before tuning unless saved tuning
-#     is reused, "refit" before refitting); nested feature selection resets to
-#     seed + 1000, the same in every fold and in step 11.
-#   - predicting sets no seed: ranger takes one random number per prediction and
-#     mlr3 breaks ties between equal class probabilities at random. Probabilities
-#     do not depend on these draws; with evaluation.prior_correction labels are
-#     decided again, ties to the first class.
-#   - picture only: geom_jitter in the overview draws once when printed; it moves
-#     only the points (and the random state step 15 starts from).
-#   No bootstrap here; the Platt fit has no random part.
-#
-# To run it by hand: run steps 01 to 13 first in the same R session; normally
-# scripts/tabflux_run_level.R runs all 19 steps (see
-# docs/getting-started/interactive.md). A plain source() skips the figures
-# made by lines that only show a plot: run the file with
-# source(<file>, print.eval = TRUE), or line by line, to see them.
+#   Final refits from seed + 200 and outer fold i from seed + 1000 x i, each
+#   learner deriving its own seed from these; nested feature selection at
+#   seed + 1000 (generator kind fixed too); predicting sets no seed.
+# Run by hand: run steps 01 to 13 first in the same R session; normally the
+#   step runner runs all 19 (docs/getting-started/interactive.md). Use
+#   source(<file>, print.eval = TRUE): a plain source() skips some plots.
+# Former notebook chunk: "benchmarking" (TabFlux 1.6.0 and earlier).
 # =============================================================================
 
-# ---- Step code (moved from the notebook chunk "benchmarking") ----
-# Compare the tuned learners on equal footing, pick the best, and look at its
-# cross-validated predictions.
-#
-# Input:  the tuned learners (from memory or save_dir), task_train and
-#         task_train_base, the outer folds (outer_resampling, Define Task
-#         chunk), the metric set bmr_measures from the pre-process chunk, the
-#         group_col/pta lookups from the task chunk and the evaluation settings.
-# Output: outer_results (one row per learner x outer fold, from
-#         run_outer_evaluation()), bench_df (mean metrics per method, written
-#         to benchmark_metrics.csv in the Save Metrics chunk), fold_metrics
-#         (metrics/fold_metrics.csv), metrics/lodo_metrics.csv (grouped designs
-#         only), metrics/predictions.csv, learners_best (the fitted learners the
-#         Prediction and External Test chunks loop over) and best_model_id /
-#         best_method, used for the prediction plots below and by the
-#         importance/SHAP chunk. Prediction and External Test score every
-#         learner, not just the best one.
+# ---- Step code ----
 
 # Measure for the per-fold boxplot only; the tables use the full bmr_measures.
 measure = c('accuracy' = "classif.acc")
 
-# Inspect what the preprocessing pipeline produced after training — a sanity
-# check before reading the benchmark results. Two outcomes:
-#   - the pipeop named by `after` (the SMOTE step by default) has a Task
-#     output: return the taxa the learner saw and the class counts after
-#     oversampling; the filters are not reported.
-#   - no such pipeop, or no Task output (filtering is FALSE, so there is no
-#     scale step either): warn, print a per-filter table (taxa considered /
-#     kept) and return it with NA for the rest. That table is always empty
-#     here: with filtering FALSE the graph has no filter step either. (A model
-#     whose fit failed is not passed in, see below. In 1.6.0 and earlier, with
-#     preprocessing.learner_fallback on, every learner but TabPFN was fitted
-#     in a separate R process, which kept no step outputs here, and the
-#     warning asked whether the learner was trained with "fallback
-#     encapsulation" or its training failed. Neither can cause the warning
-#     now, so it names the one cause left: no scaling step.)
-# Reads the pipeop outputs kept by keep_results = TRUE in
-# configure_final_learner(); learner$train() below refreshes them.
+# What a final model's preprocessing passed on to its learner: a check to read
+# before the benchmark results. Used by the print loop after the refits below.
+# Input:  graph_learner - a fitted final model from learners_best (step 10's
+#           preprocessing graph + learner); a model whose fit failed is not
+#           passed in;
+#         after - the class-balancing setting (smote, as resolved by step 10).
+# Reads the output of each pipeline step (pipeop), which mlr3 keeps because
+# configure_final_learner() sets keep_results = TRUE; the refit below
+# refreshes it. Two outcomes:
+#   - the last preprocessing step (from `after`) has a Task output: returns
+#     the taxa the learner saw and the class counts after class balancing
+#     (filters not reported).
+#   - no such step (preprocessing.filtering false and no class balancing: the
+#     graph has no scaling step): warns, prints a per-filter table (taxa
+#     considered / kept) and returns it with NA for the rest. The table is
+#     empty there, as that graph has no filter step either.
 get_final_preproc_summary <- function(graph_learner, after = smote) {
   stopifnot(inherits(graph_learner, "GraphLearner"))
 
-  # `after` arrives as the SMOTE setting from the config, not as a pipeop id.
-  # Map it to the id of the last preprocessing step in the graph:
-  # no SMOTE -> the scaling step is last; "adasyn" was built as po("adas") and
-  # "balance" as po("classbalancing"). Without this mapping, "none" (the usual
-  # case) would match no pipeop and the feature summary would be skipped silently.
+  # `after` arrives as the class-balancing setting, not as a pipeop id. Map it
+  # to the id of the last preprocessing step in the graph: "none" -> the
+  # scaling step; "adasyn" was built as po("adas") and "balance" as
+  # po("classbalancing"); "smote" and "blsmote" pass through as they are.
+  # Without this, "none" (the usual case) would match no step and the taxa
+  # summary would be lost.
   after <- switch(after, none = "scale", adasyn = "adas", balance = "classbalancing", after)
 
   po_out <- graph_learner$graph_model$pipeops[[after]]$.result$output
@@ -232,7 +90,7 @@ get_final_preproc_summary <- function(graph_learner, after = smote) {
         after
       )
     )
-    # Always print filter summary regardless of po_out
+    # No such step: print and return what each filter step considered and kept.
     pipeops_out <- graph_learner$graph_model$pipeops
     filter_summary <- data.frame(
       filter_id = character(),
@@ -268,7 +126,8 @@ get_final_preproc_summary <- function(graph_learner, after = smote) {
     ))
   }
   
-  # If po_out is a Task, proceed as normal
+  # The last preprocessing step's output: the taxa it passed on and the class
+  # counts.
   features_summary <- po_out$feature_names
   class_data <- po_out$data(cols = "target")
   class_counts <- if ("target" %in% colnames(class_data)) table(class_data$target) else NA
@@ -283,46 +142,42 @@ get_final_preproc_summary <- function(graph_learner, after = smote) {
 # R's parallel back end (future) stays sequential (no worker processes): the
 # folds run one after another, and the tuning inside nested folds starts and
 # stops its own workers (train_methods(), R/tabflux_training_helpers.R).
-# Before, num_jobs worker processes were started here, which nothing used;
-# when the steps were run by hand they kept running after the step (until
-# step 19 with evaluation.nested false) or after it stopped with an error.
 future::plan(sequential)
 
-# The folds every learner is scored on (outer_resampling) were built and
-# instantiated in the Define Task chunk from config `evaluation`, so all
-# methods meet exactly the same folds and the design is printed there.
+# The folds every method is scored on (outer_resampling) were drawn once in
+# step 09 (Define Task) from the config's evaluation settings, so all methods
+# meet exactly the same folds; step 09 prints their design. Each fold trains on
+# part of the training samples and predicts the rest; with dataset.group,
+# whole groups are held out.
 
-# Load each tuned learner in priority order: (1) in memory from the training
-# chunk, (2) saved .rds on disk, (3) neither: stop. They come back already
-# fitted (train_methods() refits the best setting on all of task_train before
-# saving), and every fold refits them anyway. The learner$train(task_train)
-# below is for get_final_preproc_summary(): it refreshes the pipeop outputs so
-# the filter / SMOTE summary reflects this run. learners_best is rebuilt here on
-# purpose — in a fresh session only the .rds files exist.
+# Rebuild learners_best, one final model per method, from (1) the
+# <method>_tuned_learner object step 13 left in this R session, or else (2)
+# the <method>_tuned_learner.rds it saved in the run folder; (3) neither stops
+# the run. Rebuilt here, not taken from step 13's own list: on a rerun into
+# the same run folder, step 13 skips the methods it finished before, and those
+# exist only as .rds files. Each model is then set up for this run and refit
+# on task_train (below).
 learners_best <- list()
 for (method in names(methods)) {
   obj_name <- paste(method, "tuned", "learner", sep = "_")
   learner_name <- paste0(method, "_tuned_learner.rds")
   learner_path <- file.path(save_dir, learner_name)
 
-  # Priority 1: already in memory from this session's training chunk
+  # (1) In memory: fitted by step 13 in this R session.
   if (exists(obj_name, envir = .GlobalEnv)) {
     cat("\nMethod:", method, "| found in memory (", obj_name, ")\n")
     learner <- get(obj_name, envir = .GlobalEnv)
   } else if (file.exists(learner_path)) {
-    # Priority 2: .rds file from a previous session. The printed line names
-    # the file only (learner_name, in the run folder): the full path would
-    # show where the run folder sits on this machine. The two errors below
-    # keep the full path, for the person who has to delete or check the file.
+    # (2) The .rds file step 13 saved, from an earlier R session. The printed
+    # line names the file only: the full path would show where the run folder
+    # sits on this machine. The two errors below give the full path, for the
+    # person who has to check or delete the file.
     cat("\nMethod:", method, "->", learner_name, "| file exists, loading from disk\n")
     # A file that cannot be read (for example one damaged by a power cut
-    # while step 13 saved it) stops the run, and so does a method without a
-    # model (below). Before, the method was left out of
-    # learners_best with a printed line: step 18 (External Test) then left it
-    # out without a word; steps 15 and 19 (19 only for the best model) read
-    # its saved file again and fitted it, or failed there with a less clear
-    # error; and a run without nested folds stopped in the outer evaluation
-    # below ("attempt to apply non-function").
+    # while step 13 saved it) stops the run with what to do, and so does a
+    # method with no model at all (below). Left out instead, the method would
+    # be missing from step 18's results without a word, or stop a later part
+    # with a less clear error.
     learner <- tryCatch(
       readRDS(learner_path),
       error = function(e) {
@@ -340,9 +195,10 @@ for (method in names(methods)) {
   # For every other learner this call does nothing.
   learner$unmarshal()
   
-  # One thread per learner: the folds run in parallel via future, so
-  # internal multithreading would only start more threads than there are
-  # cores and slow all of them down.
+  # One thread per model (step 13 may have given ranger and xgboost several).
+  # The models keep it in the outer folds without nesting (which refit copies
+  # of them) and in steps 15, 18 and 19; step 19 relies on it, because each of
+  # its worker processes is meant to compute on one thread.
   learner <- tryCatch(
     set_threads(learner, n = 1),
     error = function(e) {
@@ -350,31 +206,34 @@ for (method in names(methods)) {
     }
   )
 
-  # The majority-class stand-in of this run (preprocessing.learner_fallback),
-  # or none: a model read from its .rds file keeps the one of the run that
-  # saved it (set_stand_in(), R/tabflux_training_helpers.R).
+  # Give the model this run's setting for the majority-class stand-in
+  # (preprocessing.learner_fallback: on, a model that ignores the taxa answers
+  # for a failed fit or prediction, and each answer is recorded; off, a
+  # failure stops the run). A model read from its .rds file would otherwise
+  # keep the setting of the run that saved it (set_stand_in(),
+  # R/tabflux_training_helpers.R).
   set_stand_in(learner, learner_fallback)
 
   cat("  --> Training learner:", method, "\n")
-  # The learner's refit seed of the final-model step (seed + 200), the one
-  # train_methods() used for the saved model: this fit gives that same model
-  # again, whether the learner came from memory (it was tuned in this render)
-  # or from the .rds file (re-render). Without it, the forest drew from
-  # wherever the random stream stood: after all the tuning in a fresh render,
-  # right after the seed in a re-render, so the two renders explained two
-  # different forests. This fit runs on one thread (set_threads above), the
-  # saved model possibly on several; ranger and xgboost build the same model
-  # either way. These are the models used for the test sets and SHAP (TabPFN
-  # is refit once more for SHAP, with the same seed, Feature Importance chunk).
+  # Refit at the learner's own refit seed of the final-model stage, the one
+  # train_methods() used in step 13: seed + 200 + 10 x the learner's fixed
+  # number (e.g. ranger 4) + 1 (learner_seed(), R/tabflux_training_helpers.R).
+  # The fit then gives back the model step 13 saved, whether it came from
+  # memory or from the .rds file; without its own seed it would draw from
+  # wherever the random stream stood, which differs between a full run and a
+  # rerun. This fit runs on one thread, the saved model possibly on several;
+  # ranger and xgboost build the same model either way. These are the models
+  # the test sets (steps 15, 18) and the feature importance (step 19) use;
+  # step 19 refits TabPFN once more for SHAP, with the same seed.
   set_learner_seed(seed + 200L, method, "refit")
   # A failed fit stops the run with the learner's own error, which names it
-  # (for TabPFN "TabPFN failed (train): ..."). Before, the error was printed
-  # and the learner left out, with the consequences given above. With
+  # (for TabPFN "TabPFN failed (train): ..."). With
   # preprocessing.learner_fallback the fit raises no error, for any learner:
-  # the majority-class stand-in answers instead, as during tuning. The check
-  # after the fit warns and records it ("final model" in
-  # metrics/stand_in_log.csv): every prediction of this model is then the
-  # stand-in's, and step 19 computes no feature importance for it.
+  # the stand-in answers instead, as during tuning. The check after the fit
+  # warns and records it (row "final model" of the run folder's stand_in.csv,
+  # copied into metrics/stand_in_log.csv below and again by steps 15, 18 and
+  # 19): every prediction of this model is then the stand-in's, and step 19
+  # computes no feature importance for it.
   learner$train(task_train)
   learners_best[[method]] <- learner
   if (report_final_model_stand_in(learner, method, save_dir)) {
@@ -384,11 +243,11 @@ for (method in names(methods)) {
   }
 }
 
-# For each fitted learner, print the taxa that survived its preprocessing
-# filters and the class counts after SMOTE, so the benchmark results below
-# can be read knowing what each model saw. A model whose fit failed (the
-# stand-in answers for it, see above) has no such numbers: its pipeline
-# kept nothing, or what an earlier fit kept, so it is left out.
+# For each final model, print the taxa that passed its preprocessing and the
+# class counts after class balancing (get_final_preproc_summary(), above), so
+# the benchmark results below can be read knowing what each model saw. A model
+# whose fit failed (the stand-in answers for it) has no such numbers: its
+# pipeline kept nothing, or what an earlier fit kept, so it is left out.
 for (method in names(learners_best)) {
   if (fit_failed(learners_best[[method]])) {
     cat(sprintf("\n--- [%s] ---\nThe fit failed: the majority-class stand-in answers for this model.\n", method))
@@ -409,33 +268,53 @@ for (method in names(learners_best)) {
 }
 
 # ── The outer evaluation loop ─────────────────────────────────────────────────
-# One row per learner x outer fold, each holding that fold's prediction on its
-# test part (run_outer_evaluation(), R/tabflux_evaluation_helpers.R):
-#   nested = TRUE  – feature selection and tuning repeated inside every fold on
-#                    its training part; that fold's tuned learners predict its
-#                    test part. The honest estimate.
-#   nested = FALSE – the final learners above (tuned once on all training data,
-#                    features selected once, so selection saw every fold's test
-#                    samples) are refit on each fold's training part and predict
-#                    its test part.
+# run_outer_evaluation() (R/tabflux_evaluation_helpers.R) returns $results
+# (-> outer_results: one row per learner x outer fold, each holding that
+# fold's prediction of its test part), $fold_info (per fold: numbers of
+# training and test samples and of taxa used, test classes missing from
+# training; printed below) and $stand_in (-> fold_metrics). The predictions
+# come from:
+#   nested = TRUE  – feature selection (with selecting) and tuning repeated
+#                    inside every fold on its training part; that fold's tuned
+#                    learners predict its test part. The honest estimate.
+#   nested = FALSE – copies of the final models above (tuned once on all
+#                    training samples, taxa selected once, so selection saw
+#                    every fold's test samples) are refit on each fold's
+#                    training part and predict its test part. Mildly optimistic.
 # The loop runs over task_train_base (the training samples before feature
-# selection), on which the outer folds were instantiated; a reserved internal
-# test set never enters it. Per-fold files land in
-# <save_dir>/outer_fold_<i>/ and are reused on rerun. outer_results has the same
-# columns as as.data.table(<BenchmarkResult>).
+# selection), on which the outer folds were drawn; the internal test set never
+# enters it. With evaluation.prior_correction each label is decided again from
+# the class frequencies of the fold's training part (ties to the first class).
+# Each fold's predictions are checked for answers of the stand-in: warned
+# about and recorded in outer_fold_NN/stand_in.csv.
+# Files: each fold writes outer_fold_NN/ (predictions_<method>.rds,
+# stand_in.csv, design.csv; nested also its tuning files, timings.csv and,
+# with selecting, selected_features.csv, plus feature_selection_stability.csv
+# when the fold trains on 10 samples or fewer). A rerun into the same run
+# folder reuses a fold whose predictions are all saved, with its stand-in
+# record (its answers are warned about again); it stops if they no longer fit
+# this run (other samples, the other design, or nested tuning on other inner
+# folds). In a nested fold cut off halfway, a learner with saved tuning and
+# model is fitted again from that model, not tuned again.
+# Seeds: fold i starts with set.seed(seed + 1000 x i); each learner re-seeds
+# from that ("tune" before tuning unless saved tuning is reused, "refit"
+# before refitting); nested feature selection resets to seed + 1000, the same
+# in every fold and in step 11. Predicting sets no seed: ranger takes one
+# random number per prediction and mlr3 breaks ties between equal class
+# probabilities at random; the probabilities do not depend on these draws.
+# outer_results has the columns of as.data.table(<BenchmarkResult>), so the
+# scoring helpers below read it as they would an mlr3 benchmark.
 start_time <- Sys.time()
 cat(" Start time: ", format(start_time, "%Y-%m-%d %H:%M:%S"), "\n")
 
 outer_evaluation <- run_outer_evaluation(
-  # task_train_base, NOT task_train: the Feature Selection chunk above replaced
-  # task_train with the reduced task, and handing that to the outer loop would
-  # have every fold select from a shortlist drawn with the held-out samples in
-  # view - selection leakage, and the one thing a nested design exists to stop.
-  # On the cFMD category run the one-shot selection keeps 15 of 7,847 SGBs;
-  # starting the folds from those 15 would make every per-fold selection a
-  # subset of them. The final model still uses task_train; only the estimate
-  # has to start from the full feature space.
-  #   nested = TRUE  - each fold selects from all features, on its own training part
+  # task_train_base, NOT task_train: step 11 (Feature Selection) cut
+  # task_train to the taxa it selected on all training samples, the held-out
+  # samples of every fold included. Folds started from that shortlist would
+  # each select from taxa chosen with their test samples in view: selection
+  # leakage, the one thing a nested design exists to stop. The final models
+  # still use task_train; only the estimate starts from every candidate taxon.
+  #   nested = TRUE  - each fold selects from all taxa, on its own training part
   #   nested = FALSE - each fold is reduced to selected_feats, the one-shot
   #                    selection, which is what that (optimistic) mode means
   task = task_train_base,
@@ -445,6 +324,10 @@ outer_evaluation <- run_outer_evaluation(
   selecting = selecting,
   learners_best = learners_best,
   selected_feats = if (selecting) selected_feats else NULL,
+  # train_args: what train_methods() needs to tune each learner inside a
+  # nested fold, as step 13 did for the final models. inner_resampling is
+  # NULL for evaluation.inner "auto": each fold then picks its tuning folds
+  # per method. Of tab only the group column is read, for that choice.
   train_args = list(
     methods = methods, learners = learners,
     preprocessing_pipe = training_preprocessing_pipe, preproc_params = training_preproc_params,
@@ -465,17 +348,16 @@ cat("\nOuter folds:\n"); print(outer_evaluation$fold_info)
 end_time <- Sys.time()
 cat(" End time: ", format(end_time, "%Y-%m-%d %H:%M:%S"), "\n")
 
-# Report duration
+# How long the outer loop took: printed below and a row of the timings table.
 time_diff <- difftime(end_time, start_time, units = "secs")
 
-# Collect the per-learner timings into one table: the final models (run root)
-# and each outer fold, plus the outer loop as a whole. This is the source for
-# any statement about what a run costs.
-# Only these two places are read, by exact path. A search through every
-# subfolder would also find the summary this chunk writes to
-# metrics/timings.csv on an earlier render: it has other columns, so re-rendering
-# into an existing run folder (to resume or to redo a later chunk) stopped
-# here with an rbind() column mismatch.
+# One table of what the run cost, per learner: the final models (timings.csv
+# that step 13 wrote in the run folder) and each outer fold of a nested run
+# (outer_fold_NN/timings.csv), plus the outer loop as a whole ->
+# metrics/timings.csv, for the user. Only these two places are read, by exact
+# path: a search through every subfolder would also find metrics/timings.csv
+# from an earlier run into the same folder, whose columns differ, and the
+# rbind() below would stop the rerun.
 timing_files <- c(
   file.path(save_dir, "timings.csv"),
   Sys.glob(file.path(save_dir, "outer_fold_*", "timings.csv"))
@@ -503,8 +385,9 @@ if (time_diff < 60) {
   cat(" Time taken for benchmarking: ", time_diff, " minutes\n")
 }
 
-# Boxplot of accuracy per fold and method (one row per learner x fold).
-# The spread across folds is what a single mean hides.
+# Boxplot of plain accuracy (`measure`, above) per method across the folds
+# (bmr_scores: one row per learner x fold): the spread across folds is what a
+# single mean hides. Shown in the report only, not saved to figures/.
 bmr_scores <- collect_benchmark_scores(
   bmr = outer_results,
   measures = list(msr(measure[[1]])),
@@ -533,10 +416,14 @@ ggplot(bmr_scores, aes(x = method, y = .data[[measure[[1]]]])) +
     legend.title = element_text(size = 14)
   )
 
-# bench_df: the full metric set averaged over folds, one row per method.
-# Fairness gaps (best-vs-worst PTA group) are added when fairness_active.
-# Consumed by the barplot and best-model choice below, and later by the
-# Performance Comparison and Save Metrics chunks.
+# bench_df: the full metric set (bmr_measures) averaged over the folds, one
+# row per method (aggregate_benchmark_scores(), R/tabflux_scoring_helpers.R).
+# Fairness gaps (best minus worst dataset.pta subgroup) are added when
+# fairness_active. pta = protected attribute, a metadata column such as site
+# whose subgroups the fairness gaps compare; pta_lookup (step 09) maps each
+# task row id to its subgroup.
+# Used below (metric bars, best-model choice) and by steps 15 (its column
+# names), 16, 17 (-> metrics/benchmark_metrics.csv) and 18.
 bench_df <- aggregate_benchmark_scores(
   bmr = outer_results,
   measures = bmr_measures,
@@ -548,6 +435,7 @@ bench_df <- aggregate_benchmark_scores(
 
 # Tidy for display: readable method names in the first column, metric ids
 # turned into plain labels ("classif.bacc" -> "balanced accuracy"), 4 decimals.
+# The best model is picked on these rounded values (below).
 bench_df %<>%
   mutate(
     method = recode_method_labels(learner_id)
@@ -560,10 +448,11 @@ print(bench_df %>% select(-learner_id))
 
 # ── Per-fold benchmark metrics ─────────────────────────────────────────────────
 # bench_df above is the average over folds; these fold-level scores show how
-# much performance varies. Exported for every resampling mode, one row per
-# method x fold, full metric set. Under LODO each fold is one held-out study, so
-# the table also names it (heldout_group, via group_lookup from the task chunk):
-# mlr3 shuffles fold order, so the iteration number alone would not tell.
+# much performance varies. One row per method x fold, full metric set, for
+# every resampling design. With a group column each row also names the
+# group(s) the fold held out (heldout_group, via group_lookup from step 09:
+# task row id -> group): mlr3 shuffles fold order, so the iteration number
+# alone would not tell.
 fold_scores <- collect_benchmark_scores(
   bmr = outer_results,
   measures = bmr_measures,
@@ -571,7 +460,7 @@ fold_scores <- collect_benchmark_scores(
   positive_class = positive_class,
   fairness_active = FALSE,   # PTA gaps are not meaningful within a single fold
   pta_lookup = NULL,
-  group_lookup = group_lookup # NULL in plain CV mode -> no heldout_group column
+  group_lookup = group_lookup # NULL without a group column -> no heldout_group column
 )
 
 # How many samples of each class each fold's test set held: a fold of 4 + 4
@@ -590,14 +479,16 @@ fold_class_counts <- purrr::map_dfr(seq_len(nrow(bmr_pred_dt)), function(i) {
 # n_test already exists when a group lookup was used; keep one copy.
 if ("n_test" %in% names(fold_scores)) fold_class_counts$n_test <- NULL
 
-# stand_in: did the majority-class stand-in answer for the fold's test part
-# ("none", "all samples", "samples without probabilities", or "not recorded"
-# for a resumed fold whose predictions were saved before these records
-# existed; run_outer_evaluation())? A fold it answered for is scored on the
-# stand-in's answers, not the learner's, for all its samples or for those the
-# learner returned without probabilities. Text,
-# not a number, so the code that summarises the numeric columns of
-# fold_metrics as metrics (fold_metric_spread()) leaves it alone.
+# fold_metrics: scores, test-set class counts and the stand_in flag of each
+# method x fold -> metrics/fold_metrics.csv (stacked across taxonomic levels
+# by scripts/run_multi_tax_levels.R) and step 17.
+# stand_in (from run_outer_evaluation()): did the majority-class stand-in
+# answer for the fold's test part? "none", "all samples", "samples without
+# probabilities" (those the learner returned without them), or "not recorded"
+# (a resumed fold whose predictions were saved before these records
+# existed). A fold it answered for is scored on the stand-in's answers, not
+# the learner's. Text, not a number, so fold_metric_spread() does not take it
+# for a metric.
 fold_metrics <- fold_scores %>%
   left_join(fold_class_counts, by = c("learner_id", "iteration")) %>%
   left_join(outer_evaluation$stand_in, by = c("learner_id", "iteration")) %>%
@@ -608,17 +499,20 @@ fold_metrics <- fold_scores %>%
   arrange(method, iteration)
 readr::write_csv(fold_metrics, file.path(metrics_dir, "fold_metrics.csv"))
 
-# Every answer of the stand-in up to here (tuning, final models, outer folds)
-# in one table, metrics/stand_in_log.csv (gather_stand_in_log(),
-# R/tabflux_training_helpers.R). Steps 15, 18 and 19 add theirs.
+# Every answer of the stand-in up to here (tuning, final models, outer folds),
+# read from stand_in.csv of the run folder and of each outer_fold_NN/, in one
+# table, metrics/stand_in_log.csv (gather_stand_in_log(),
+# R/tabflux_training_helpers.R). The file is always written; with no answer it
+# holds only its header. Steps 15, 18 and 19 rewrite it with their own answers
+# added.
 gather_stand_in_log(save_dir, metrics_dir, names(methods))
 
 # Say it next to the benchmark table: a method the stand-in answered for in
 # some outer folds has those folds' scores, and so its mean above, partly
-# from the stand-in. One warning per such method (each fold was warned about
-# on its own in the outer loop, also a fold read back from disk). A fold
-# "not recorded" is not counted: whether the stand-in answered there is not
-# known, and the outer loop warned about it.
+# from the stand-in. One warning per such method (the outer loop already
+# warned about each fold, also one read back from disk). A fold "not
+# recorded" is not counted: whether the stand-in answered there is not known,
+# and the outer loop warned about it.
 for (m in unique(fold_metrics$learner_id)) {
   fold_flags <- fold_metrics$stand_in[fold_metrics$learner_id == m]
   n_answered <- sum(!fold_flags %in% c("none", "not recorded"))
@@ -628,11 +522,15 @@ for (m in unique(fold_metrics$learner_id)) {
   }
 }
 
-# Mean and SD of every metric across the outer folds: the spread behind
-# bench_df. Reported as "SD across folds" (groups under LODO), not as a
-# standard error — folds share training data, so a proper confidence
-# interval does not exist for cross-validation (see fold_metric_spread()).
-# Read by the dumbbell plots (error bars) and the Save Metrics export.
+# bench_spread: mean and SD of every metric across the outer folds, the
+# spread behind bench_df. Reported as "SD across folds" (across groups under
+# LODO, leave-one-dataset-out: each fold holds out one group), not as a
+# standard error: folds share training data, so cross-validation has no
+# unbiased estimate of its variance (see fold_metric_spread(),
+# R/tabflux_prediction_helpers.R). Used by steps 16 and 18 (error bars of
+# the dumbbell plots) and 17; the file it is written to,
+# metrics/benchmark_metrics_spread.csv, is read by
+# scripts/make_cfmd_comparison.R.
 bench_spread <- fold_metric_spread(fold_metrics)
 readr::write_csv(bench_spread, file.path(metrics_dir, "benchmark_metrics_spread.csv"))
 cat("\nSpread across outer folds (SD) of balanced accuracy and AUC:\n")
@@ -640,14 +538,16 @@ print(bench_spread %>% filter(metric %in% c("balanced accuracy", "auc", "logloss
         mutate(across(c(mean, sd), ~ round(., 3))))
 
 # ── Metrics per held-out group ─────────────────────────────────────────────────
-# Runs for every grouped design, not only LODO. Under leave-one-dataset-out a
-# fold holds out exactly one study, so the fold-wise scores ARE the per-study
-# generalisation results: "how does the model do on a study it has never seen?",
-# answered once per study. Under grouped k-fold (outer: cv with dataset.group
-# set) a fold holds out a slice of the groups, so the same question is answered
-# per fold instead. Same rows as fold_metrics, labelled by held-out group,
-# printed, exported to lodo_metrics.csv (the filename is the convention for both
-# designs), and plotted.
+# Runs whenever there is a group column (dataset.group), not only under LODO.
+# Under leave-one-dataset-out a fold holds out exactly one study, so the
+# fold-wise scores ARE the per-study generalisation results: "how does the
+# model do on a study it has never seen?", answered once per study. Under
+# grouped k-fold (outer: cv with dataset.group set) a fold holds out a slice
+# of the groups, so the same question is answered per fold instead. Same rows
+# as fold_metrics, labelled by held-out group: printed, written to
+# metrics/lodo_metrics.csv (the file name is the convention for both designs;
+# stacked across levels by scripts/run_multi_tax_levels.R, read by
+# scripts/make_cfmd_comparison.R) and plotted.
 #
 # How to report these numbers, depending on config evaluation.nested:
 #   nested = TRUE  – feature selection and tuning were repeated inside every
@@ -657,8 +557,8 @@ print(bench_spread %>% filter(metric %in% c("balanced accuracy", "auc", "logloss
 #   nested = FALSE – selection and tuning ran once on task_train, which
 #                    includes every group; only the fold's model fit excluded
 #                    the held-out group. Mildly optimistic. Either way, the
-#                    external test set is the evaluation no part of the
-#                    pipeline ever saw.
+#                    external test set (step 18) is the evaluation no part of
+#                    the pipeline ever saw.
 if ("group" %in% names(tab)) {
   lodo_metrics <- fold_metrics %>%
     rename(heldout_dataset = heldout_group) %>%
@@ -679,9 +579,9 @@ if ("group" %in% names(tab)) {
                 else sprintf("Outer-fold performance per held-out group of '%s':", group_col)
 
   # Print a narrow table that fits the page. The full table (every metric) is
-  # in lodo_metrics.csv; printed as a tibble it was cut to its first columns,
-  # which on balanced groups are accuracy and balanced accuracy, always equal,
-  # while the columns that show HOW a group went wrong were hidden. For a
+  # in lodo_metrics.csv; printed as a tibble it would be cut to its first
+  # columns, which on balanced groups are accuracy and balanced accuracy,
+  # always equal, and hide the columns that show HOW a group went wrong. For a
   # binary target: recall = share of the positive class called positive,
   # specificity = share of the other class called correctly; a held-out group
   # with high AUC but one of the two low has its samples ranked well with the
@@ -704,6 +604,8 @@ if ("group" %in% names(tab)) {
   # One panel per method: balanced accuracy per held-out group, with the
   # across-group mean as a dashed reference line. The spread across groups is
   # the honest picture of transferability that a single averaged number hides.
+  # Shown in the report and saved as figures/per_group_balanced_accuracy
+  # (.png, and .svg when svglite is installed; show_and_save_figure()).
   #
   # Two things the raw table cannot be plotted with (both shared with the
   # multi-level wrapper, hence the helpers):
@@ -747,7 +649,7 @@ if ("group" %in% names(tab)) {
 }
 
 # Side-by-side bars per method for accuracy, balanced accuracy and logloss
-# (from bench_df above), with custom colors.
+# (from bench_df above), with custom colors. Shown in the report only.
 bench_long <- bench_df %>%
   select(method, accuracy, `balanced accuracy`, logloss) %>%
   pivot_longer(cols = c(accuracy, `balanced accuracy`, logloss), names_to = "measure", values_to = "value")
@@ -777,12 +679,14 @@ ggplot(bench_long, aes(x = method, y = value, fill = measure)) +
     legend.title = element_text(size = 14)
   )
 
-# Pick the best model from the benchmark (training CV), not from the test split:
-# choosing the winner on the same data whose score you report inflates it. Sort
-# by balanced accuracy (desc), ties broken by logloss (asc). best_model_id pulls
-# this model's cross-validated predictions below and drives the importance/SHAP
-# chunk; best_method only labels the prediction plots. Prediction and External
-# Test score every learner in learners_best, not just this one.
+# Pick the best model from the benchmark (the outer folds), not from a test
+# set: choosing the winner on the same data whose score you report inflates
+# it. Sort by balanced accuracy (desc), ties broken by logloss (asc).
+# best_model_id (method key, e.g. "ranger") selects this model's out-of-fold
+# predictions below, the model step 19 explains, and the one whose
+# external-test probabilities step 18 calibrates; best_method (display name)
+# labels the plots below and a table of step 18. Steps 15 and 18 score every
+# model in learners_best, not just this one.
 best_row <- bench_df %>%
   arrange(desc(`balanced accuracy`), logloss) %>%
   slice(1)
@@ -791,7 +695,7 @@ best_model_id <- best_row$learner_id
 best_method <- best_row$method
 
 # Say the outcome plainly in the report, so nobody has to reconstruct the
-# winner from the table: this is the model every later section uses.
+# winner from the table: this is the model the overview below and step 19 use.
 cat(sprintf(
   "\n>>> Best model by balanced accuracy: %s (%.3f). This model is used for the prediction overview and the SHAP analysis; the external test set is scored with every tuned model.\n",
   best_method, best_row$`balanced accuracy`
@@ -799,9 +703,9 @@ cat(sprintf(
 
 # Take the best model's fold-wise predictions and average the predicted
 # probabilities across folds, so each sample ends with one score however often
-# it was in a test fold. With plain CV or LODO a sample is tested exactly once,
-# so that average is its single out-of-fold prediction; averaging only matters
-# for repeated CV.
+# it was in a test fold. Under cv, loo or LODO a sample is tested exactly once,
+# so that average is its single out-of-fold prediction; averaging matters only
+# under repeated_cv and subsampling, which can test a sample more than once.
 pred_dt <- outer_results
 best_preds <- pred_dt[str_detect(learner_id, best_model_id)]
 
@@ -814,12 +718,15 @@ all_preds <- best_preds$prediction %>%
 # Detect probability columns (one per class, named "prob.<classname>")
 prob_cols <- grep("^prob\\.", names(all_preds), value = TRUE)
 
-# One row per sample. Without the class-prior correction the label is decided
-# again from the fold-averaged probabilities (threshold 0.5, or the largest
-# mean probability). With it, each sample keeps the label its fold decided under
-# that rule - the one oof_predictions.csv and the per-class table use - so this
-# overview agrees with them; under plain cross-validation a sample has exactly one
-# fold. prob_positive is kept either way for the Platt calibration below.
+# avg_preds: one row per sample. Without the class-prior correction the label
+# is decided again from the fold-averaged probabilities (threshold 0.5, or the
+# largest mean probability). With it, each sample keeps the label its fold
+# decided under that rule, the one oof_predictions.csv and the per-class table
+# (per_class_recall_oof.csv) use, so this overview agrees with them. Exception:
+# a sample tested in several folds (repeated_cv, subsampling) gets its most
+# frequent fold label here, while those two files count the label of every
+# fold that tested it (one row per fold in oof_predictions.csv).
+# prob_positive is kept either way for the Platt calibration below.
 # Binary: average P(positive class) across folds.
 if (length(prob_cols) == 2) {
   positive_col <- paste0("prob.", positive_class)
@@ -838,7 +745,10 @@ if (length(prob_cols) == 2) {
       correct = response == truth
     )
 } else {
-  # Multiclass: take the class with the highest mean predicted probability across folds.
+  # Multiclass: mean_response = the class with the highest mean probability
+  # across folds; fold_response = the label the sample's folds gave most often.
+  # The label is fold_response with the class-prior correction (the default),
+  # mean_response without it.
   avg_preds <- all_preds %>%
     group_by(row_ids) %>%
     summarise(
@@ -854,25 +764,28 @@ if (length(prob_cols) == 2) {
     )
 }
 
-# One prediction per training sample: the one it received in the round where
-# it was held out, so the model that made it never saw that sample ("out-of-
-# fold"). The sample name is restored from sample_lookup (the task only knows
-# integer row ids). Useful for asking which samples or studies the best model
-# gets wrong.
+# The best model's prediction of each training sample, made in the fold that
+# held the sample out, so the model that made it never saw that sample
+# ("out-of-fold"). The sample name is restored from sample_lookup (the task
+# only knows integer row ids) -> metrics/predictions.csv, for the user: which
+# samples or studies does the best model get wrong?
 readr::write_csv(
   dplyr::left_join(avg_preds, sample_lookup, by = c("row_ids" = "row_id")),
   file.path(metrics_dir, "predictions.csv")
 )
 
 # ── Out-of-fold prediction set, every method ──────────────────────────────────
-# The outer folds pooled (pool_outer_predictions): every training sample
+# The outer folds pooled (pool_outer_predictions()): every training sample
 # predicted by a model that never saw it, for every method, summarised like the
-# internal and external test sets (summarise_prediction_set,
+# internal and external test sets (summarise_prediction_set(),
 # R/tabflux_prediction_helpers.R). No bootstrap — the fold spread above already
-# carries the uncertainty. Under LODO the per-group table is lodo_metrics.csv
-# seen from the sample side.
-# Output: oof_predictions.csv, one row per predicted sample x method, with
-# sample name, group, truth, response, probabilities and right/wrong.
+# carries the uncertainty. The summary's per-group table (by_group) is not
+# saved: under LODO each fold holds out one group, so it would repeat
+# lodo_metrics.csv.
+# Output: metrics/oof_predictions.csv (sample name, group, truth, response,
+# probabilities, right/wrong), one row per method x out-of-fold prediction:
+# under repeated_cv or subsampling a sample has one row per fold that tested
+# it. Read by scripts/make_cfmd_comparison.R.
 oof_preds <- list()
 for (m in names(methods)) {
   if (m %in% outer_results$learner_id) oof_preds[[m]] <- pool_outer_predictions(outer_results, m)
@@ -889,12 +802,15 @@ readr::write_csv(oof_summary$samples, file.path(metrics_dir, "oof_predictions.cs
 # the benchmark number taken apart - worth reading whenever the classes are
 # unequal, where a method can score well on plain accuracy by answering with
 # the majority class and never predicting the rarest one at all.
+# Printed and written to metrics/per_class_recall_oof.csv.
 if (!is.null(oof_summary$by_class)) {
   cat("\nPer-class recall, pooled out-of-fold predictions:\n")
   print(oof_summary$by_class, row.names = FALSE)
   readr::write_csv(oof_summary$by_class, file.path(metrics_dir, "per_class_recall_oof.csv"))
 }
 
+# Right / wrong per true class for every method, from the pooled out-of-fold
+# predictions: shown in the report and saved as figures/out_of_fold_by_class.
 show_and_save_figure(
   plot_prediction_by_class(oof_summary$samples, class_levels = levels(task_train$truth()),
                            title = "Out-of-fold predictions by class and method"),
@@ -902,7 +818,8 @@ show_and_save_figure(
 
 # ROC curves (binary tasks): one grey line per outer fold, the pooled folds
 # in colour, one panel per method. The fan of grey lines is the fold-to-fold
-# spread of the ranking quality; under LODO each line is one group.
+# spread of the ranking quality; under LODO each line is one group. Shown in
+# the report only, not saved to figures/.
 if (dataset_attr == "binary") {
   roc_df <- bind_rows(lapply(names(oof_preds), function(m) {
     d <- roc_curves_by_fold(outer_results, m, positive_class)
@@ -926,13 +843,17 @@ if (dataset_attr == "binary") {
 }
 
 # ── Probability calibration (binary tasks) ─────────────────────────────────────
-# The out-of-fold probabilities above come from models that never saw the
-# sample's fold, so they are legitimate material for learning a probability
-# correction without touching a test set. Platt scaling fits a two-parameter
-# S-curve (shift + squeeze) mapping the model's probability to the observed
-# frequency of the positive class. The parameters are saved next to the models
-# (calibration.json) and applied to the external test set. AUC is unaffected
-# (the map is monotone); only the meaning of the 0.5 threshold changes.
+# Only with preprocessing.calibration "platt" and a binary target. The best
+# model's out-of-fold probabilities (avg_preds$prob_positive, above) come from
+# models that never saw the sample's fold, so they are legitimate material for
+# learning a probability correction without touching a test set. Platt
+# scaling fits a two-parameter S-curve (shift + squeeze) mapping the model's
+# probability to the observed frequency of the positive class; the fit draws
+# no random numbers. platt_cal -> step 18, which applies it to the best
+# model's external-test probabilities (NULL without Platt calibration);
+# calibration.json keeps the parameters in the run folder. AUC is unaffected
+# (the map is monotone); for the labels, only the raw probability at which the
+# decision cut falls changes (raw_threshold, below).
 platt_cal <- NULL
 if (calibration == "platt" && dataset_attr == "binary") {
   cal_p <- pmin(pmax(avg_preds$prob_positive, 1e-6), 1 - 1e-6)
@@ -962,7 +883,8 @@ if (calibration == "platt" && dataset_attr == "binary") {
 # Calibration curve of the best model's out-of-fold probabilities: predicted
 # probability (binned) against the observed positive fraction. On the diagonal
 # = calibrated; the dashed line is the Platt correction fitted above, i.e.
-# where the same probabilities land after calibration.
+# where the same probabilities land after calibration. Binary targets only;
+# shown in the report and saved as figures/calibration_curve.
 if (dataset_attr == "binary" && best_model_id %in% names(oof_preds)) {
   cal_df <- calibration_curve_points(oof_preds[[best_model_id]], positive_class, bins = 10)
   cal_plot <- ggplot(cal_df, aes(x = p_mean, y = obs_frac)) +
@@ -985,12 +907,12 @@ if (dataset_attr == "binary" && best_model_id %in% names(oof_preds)) {
 }
 
 # Per-class tally of the best model's out-of-fold predictions (right / wrong /
-# accuracy), printed for the record. Not used by later chunks: the plots below
-# are built from pred_summary instead.
+# accuracy), printed for the record and not used later: the overview plots
+# below come from pred_summary (counts, proportions) and avg_preds (jitter).
 # The counts get NEW names (n_correct, n_incorrect): inside summarise(), a
 # column created earlier in the same call replaces the original one for the
-# lines after it, so writing `correct = sum(correct)` first made the later
-# mean(correct) the mean of that count (58), not the share of TRUE values (0.81).
+# lines after it, so `correct = sum(correct)` first would make the later
+# mean(correct) the mean of that count, not the share of correct predictions.
 class_errors <- avg_preds %>%
   group_by(truth) %>%
   summarise(
@@ -1002,7 +924,8 @@ class_errors <- avg_preds %>%
 cat("\nOut-of-fold accuracy per true class (best benchmark model):\n")
 print(class_errors)
 
-# Prepare a count + proportion table used by all three prediction plots below.
+# pred_summary: count and proportion of right / wrong per true class, from
+# avg_preds; used by the count and proportion plots below.
 pred_summary <- avg_preds %>%
   group_by(truth, correct) %>%
   summarise(N = n(), .groups = "drop") %>%
@@ -1044,8 +967,11 @@ p2 <- ggplot(pred_summary, aes(x = truth, y = prop, fill = correct, label = spri
     legend.title = element_text(size = 14)
   )
 
-# p3: true vs predicted class, one point per sample, nudged randomly so
-# overlapping samples can be seen — shows confusion patterns at sample level
+# p3: true vs predicted class, one point per sample (from avg_preds), nudged
+# randomly so overlapping samples can be seen — shows confusion patterns at
+# sample level. geom_jitter draws its random numbers, without a seed, when the
+# plot is printed: they move only the points (and the random state step 15
+# starts from).
 p3 <- ggplot(avg_preds, aes(x = truth, y = response, color = correct)) +
   geom_jitter(alpha = 0.4, width = 0.25, height = 0.25) +
   scale_color_manual(values = c("TRUE" = "dodgerblue3", "FALSE" = "red3")) +
@@ -1062,7 +988,8 @@ p3 <- ggplot(avg_preds, aes(x = truth, y = response, color = correct)) +
   )
 
 # Side by side (patchwork): counts, proportions and confusion jitter for the
-# best model's cross-validated predictions.
+# best model's out-of-fold predictions. Shown in the report only; a plain
+# source() skips it (see "Run by hand" in the header).
 (p1 + p2 + p3) +
   plot_layout(ncol = 3) +
   plot_annotation(

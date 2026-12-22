@@ -1,59 +1,84 @@
 ---
-# Only the title is a placeholder: the "report title" chunk after Set Parameters
-# replaces it with the title block (title, subtitle, author) that step 04 built
-# during the run from config.yaml (output.report_title, output.report_author,
-# dataset.id/version/target and the taxonomic level) and saved in the run folder,
-# so a report is named after what it actually models, whatever the data. A report
-# rebuilt later keeps that title, even if config.yaml has changed since.
+# =============================================================================
+# TabFlux report template (analysis/tabflux.qmd)
+# =============================================================================
+# Why: shows ONE finished run (one taxonomic level) as the HTML report; it
+#   computes nothing. The step runner (scripts/tabflux_run_level.R) runs the 19
+#   step files in scripts/steps/ and saves what each printed and drew in the
+#   run folder, in report_parts/<step>/. Each step chunk below shows one
+#   step's saved output under the heading and text that explain that step,
+#   so a report can be rebuilt from its run folder without computing again.
+# How: each step chunk calls show_step_output() (R/tabflux_runner_helpers.R),
+#   which prints the markup Quarto writes for a chunk's output (text boxes,
+#   embedded figures); output: asis passes that markup to the page unchanged.
+# Used by: the wrapper (scripts/run_multi_tax_levels.R) renders it once per
+#   taxonomic level, after every step of that level ran, and moves the HTML
+#   to output.dir as tabflux_<dataset.version>_<level>.html. To rebuild a
+#   report by hand, see the first chunk. To run the analysis by hand, use the
+#   step files, not this file (docs/getting-started/interactive.md).
+# Checked by: tests/test_runner_helpers.R (one show_step_output() call per
+#   step, in run order; the figure size below) and tests/test_runner_fidelity.R
+#   (on toy steps, byte-identical HTML to Quarto running the code in chunks).
+# =============================================================================
+# A placeholder: the "report title" chunk prints the title block step 04
+# built from the run's config (output.report_title, output.report_author,
+# dataset.id/version/target) and taxonomic level; Quarto shows that instead.
+# Saved in the run folder, so a rebuilt report keeps it if the config changes.
 title: "TabFlux report"
-# The day Quarto renders the report: normally the day its run finished; a
-# report rebuilt later from its run folder shows the day it was rebuilt.
+# Render date: normally the day the run finished; for a report rebuilt later,
+# the day of the rebuild.
 date: today
 format:
   html:
+    # One self-contained HTML file: styles, scripts and figures are inside it.
     embed-resources: true
-    # Figures are drawn during the run, at tabflux_figure_size in
-    # R/tabflux_runner_helpers.R. These three lines must match it (fig-dpi = half
-    # its dpi; tests/test_runner_helpers.R checks): changed here alone, they
-    # resize nothing.
+    # fig-width, fig-height and fig-dpi must match tabflux_figure_size in
+    # R/tabflux_runner_helpers.R, the size the run draws every report figure at
+    # (fig-dpi = half its dpi, as Quarto doubles the dpi for HTML; checked by
+    # tests/test_runner_helpers.R). Changed here alone, they resize nothing.
     fig-width: 10
     fig-height: 7
     fig-dpi: 150
+    # No effect: out-width is a chunk option, ignored here, and each figure
+    # comes with its own width (1500 pixels) from show_step_output().
     out-width: "100%"
-# Open as plain text: the visual editor rewrites this commented header. The
-# chunks only show a finished run's saved output; to run the analysis step by
-# step, use the files in scripts/steps/.
+# Open this file in the source editor, not the visual editor.
 editor: source
+# Matters only for output formats other than HTML (e.g. PDF, Word); no
+# effect on this HTML report.
 always_allow_html: yes
+# RStudio: show chunk output in the console, not under the chunk.
 editor_options: 
   chunk_output_type: console
 ---
 
 ```{r reader setup, include = FALSE}
-# This report only SHOWS a finished run; it computes nothing. The computing
-# happens before the render: scripts/tabflux_run_level.R runs the step files in
-# scripts/steps/ one after another and saves what each step printed and drew in
-# <run folder>/report_parts/<step>/. Each chunk below prints one step's saved
-# output with show_step_output() (R/tabflux_runner_helpers.R), in the layout
-# Quarto itself gives a chunk's output; tests/test_runner_fidelity.R checks on
-# toy code that this gives the same HTML as when Quarto ran the code itself.
+# Hidden setup chunk (include = FALSE: it runs, but neither its code nor its
+# output appears): loads the helpers and finds the run folder whose saved
+# output the chunks below show.
 #
-# Which run: the folder named in the TABFLUX_RUN_DIR environment variable.
-# scripts/run_multi_tax_levels.R sets it for each taxonomic level. To rebuild a
-# report by hand, set it in the shell first, as a full path (a relative path
-# counts from analysis/, where Quarto starts R, not from the folder the
-# command is typed in):
+# Which run: the folder named in the environment variable TABFLUX_RUN_DIR (a
+# setting handed to R by the shell or a script). The wrapper sets it for each
+# taxonomic level. To rebuild a report by hand, without computing again, set
+# it in the shell as a full path (a relative path counts from analysis/, where
+# Quarto starts R, not from the folder the command is typed in) and run this
+# from the project folder:
 #   TABFLUX_RUN_DIR=<full path of the run folder> quarto render analysis/tabflux.qmd
-# The helpers: Quarto starts R in analysis/, so the project root is one folder
-# up. TABFLUX_WORKDIR (set by the wrapper) is used only when R/ is not there,
-# i.e. for a report template kept elsewhere. In that order, a TABFLUX_WORKDIR
-# line left in a .Renviron file (R reads it at start-up, and it replaces the
-# wrapper's value) cannot load the helpers of another copy of TabFlux.
+# The report is then analysis/tabflux.html.
+
+# Load show_step_output() from R/tabflux_runner_helpers.R. Quarto starts R in
+# the template's folder (analysis/), so the project root is one folder up.
+# TABFLUX_WORKDIR (set by the wrapper) is used only when R/ is not there, i.e.
+# for a report template kept elsewhere (the wrapper's second argument). Looking
+# one folder up first means a TABFLUX_WORKDIR line left in a .Renviron file (R
+# reads it at start-up, and it replaces the wrapper's value) cannot load the
+# helpers of another copy of TabFlux.
 project_root <- normalizePath("..")
 if (!file.exists(file.path(project_root, "R", "tabflux_runner_helpers.R"))) {
   project_root <- Sys.getenv("TABFLUX_WORKDIR", unset = "")
 }
 source(file.path(project_root, "R", "tabflux_runner_helpers.R"))
+# No TABFLUX_RUN_DIR: there is no run to show. Stop, saying how to set it.
 run_dir <- Sys.getenv("TABFLUX_RUN_DIR", unset = "")
 if (!nzchar(run_dir)) {
   stop("TABFLUX_RUN_DIR is not set: this report only shows a finished run. ",
@@ -61,11 +86,11 @@ if (!nzchar(run_dir)) {
        "in the shell before quarto render.", call. = FALSE)
 }
 # A folder without report_parts/ (a mistyped path, a relative path meant from
-# another folder, a run that stopped before step 03, or a run folder made by
-# TabFlux 1.6.0 or earlier) would give a report saying "not run yet" for every
-# step, and Quarto would still report success.
-# Stop instead, naming the folder and the folder a relative path is read from
-# (getwd(), i.e. analysis/).
+# another folder, a run that stopped before step 03 made the run folder, or a
+# run folder made by TabFlux 1.6.0 or earlier) would give a report saying
+# "This step has not been run yet." for every step, and Quarto would still
+# report success. Stop instead, naming the folder and the folder a relative
+# path is read from (getwd(), i.e. analysis/).
 if (!dir.exists(file.path(run_dir, "report_parts"))) {
   stop("No report_parts/ folder in '", run_dir, "' (a relative path is read ",
        "from ", getwd(), "). TABFLUX_RUN_DIR must name the run folder of a ",
@@ -80,7 +105,8 @@ Locates the repository root and stores it as `WORKDIR`: config.yaml, `R/` and `i
 
 ```{r setting wd, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/01_project_setup.R printed and drew (saved in the run folder).
+# What step 01 (scripts/steps/01_project_setup.R) printed and drew. It prints
+# nothing, so this section shows only its heading and text.
 show_step_output(run_dir, "01_project_setup")
 ```
 
@@ -94,7 +120,7 @@ No data is read here.
 
 ```{r sourcing pkgs, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
-# What scripts/steps/02_methods_and_libraries.R printed and drew (saved in the run folder).
+# What step 02 (scripts/steps/02_methods_and_libraries.R) printed and drew.
 show_step_output(run_dir, "02_methods_and_libraries")
 ```
 
@@ -104,13 +130,16 @@ Turns every config value into a validated R variable. Validation happens here on
 
 ```{r settings, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
-# What scripts/steps/03_set_parameters.R printed and drew (saved in the run folder).
+# What step 03 (scripts/steps/03_set_parameters.R) printed and drew.
 show_step_output(run_dir, "03_set_parameters")
 ```
 
 ```{r report title, echo=FALSE}
 #| output: asis
-# What scripts/steps/04_report_title.R printed and drew (saved in the run folder).
+# What step 04 (scripts/steps/04_report_title.R) printed: a YAML block
+# (title, subtitle, author) that Quarto reads as part of this file's header,
+# so it shows at the top of the page, not here. The raw argument prints it
+# exactly as the step printed it, without a text box; no other chunk uses it.
 show_step_output(run_dir, "04_report_title", raw = TRUE)
 ```
 
@@ -120,7 +149,7 @@ Reads metadata, counts and taxonomy, and builds the samples × features matrix. 
 
 ```{r import, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
-# What scripts/steps/05_import_data.R printed and drew (saved in the run folder).
+# What step 05 (scripts/steps/05_import_data.R) printed and drew.
 show_step_output(run_dir, "05_import_data")
 ```
 
@@ -130,7 +159,7 @@ Builds the working table `tab`: drops samples with no reads at this rank and cla
 
 ```{r pre-process, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/06_preprocess_data.R printed and drew (saved in the run folder).
+# What step 06 (scripts/steps/06_preprocess_data.R) printed and drew.
 show_step_output(run_dir, "06_preprocess_data")
 ```
 
@@ -140,7 +169,7 @@ A look at the data before any model: do the classes separate at all, and in how 
 
 ```{r inspecting data, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/07_inspect_data.R printed and drew (saved in the run folder).
+# What step 07 (scripts/steps/07_inspect_data.R) printed and drew.
 show_step_output(run_dir, "07_inspect_data")
 ```
 
@@ -150,7 +179,7 @@ Converts the counts in `tab` to depth-corrected values (default: log10 relative 
 
 ```{r normalize, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/08_normalize_abundances.R printed and drew (saved in the run folder).
+# What step 08 (scripts/steps/08_normalize_abundances.R) printed and drew.
 show_step_output(run_dir, "08_normalize_abundances")
 ```
 
@@ -160,7 +189,7 @@ Builds the mlr3 task, reserves the internal test set when `evaluation.test_split
 
 ```{r task, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
-# What scripts/steps/09_define_task.R printed and drew (saved in the run folder).
+# What step 09 (scripts/steps/09_define_task.R) printed and drew.
 show_step_output(run_dir, "09_define_task")
 ```
 
@@ -170,7 +199,7 @@ Defines the preprocessing in front of every learner: drop constant and redundant
 
 ```{r preprocess, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
-# What scripts/steps/10_prepare_modeling_inputs.R printed and drew (saved in the run folder).
+# What step 10 (scripts/steps/10_prepare_modeling_inputs.R) printed and drew.
 show_step_output(run_dir, "10_prepare_modeling_inputs")
 ```
 
@@ -180,7 +209,7 @@ Optional (`preprocessing.selecting`). A random forest is refit on shrinking subs
 
 ```{r feature selection, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
-# What scripts/steps/11_feature_selection.R printed and drew (saved in the run folder).
+# What step 11 (scripts/steps/11_feature_selection.R) printed and drew.
 show_step_output(run_dir, "11_feature_selection")
 ```
 
@@ -190,7 +219,7 @@ Runs only when feature selection was on: the PCA and t-SNE of the Inspect Data s
 
 ```{r final look, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/12_inspect_selected_taxa.R printed and drew (saved in the run folder).
+# What step 12 (scripts/steps/12_inspect_selected_taxa.R) printed and drew.
 show_step_output(run_dir, "12_inspect_selected_taxa")
 ```
 
@@ -206,7 +235,7 @@ Tuned learners are saved as `<method>_tuned_learner.rds` and reused by a rerun i
 
 ```{r classification, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
-# What scripts/steps/13_train_models.R printed and drew (saved in the run folder).
+# What step 13 (scripts/steps/13_train_models.R) printed and drew.
 show_step_output(run_dir, "13_train_models")
 ```
 
@@ -218,7 +247,7 @@ Reports the mean per method, the per-fold scores (`fold_metrics.csv`) and, under
 
 ```{r benchmarking, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/14_benchmark.R printed and drew (saved in the run folder).
+# What step 14 (scripts/steps/14_benchmark.R) printed and drew.
 show_step_output(run_dir, "14_benchmark")
 ```
 
@@ -228,7 +257,7 @@ Scores every tuned model on the internal test set reserved in Define Task — sa
 
 ```{r prediction, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/15_prediction.R printed and drew (saved in the run folder).
+# What step 15 (scripts/steps/15_prediction.R) printed and drew.
 show_step_output(run_dir, "15_prediction")
 ```
 
@@ -238,7 +267,7 @@ Benchmark scores (mean over the outer folds, bar of one SD across them) against 
 
 ```{r performance comparison, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/16_performance_comparison.R printed and drew (saved in the run folder).
+# What step 16 (scripts/steps/16_performance_comparison.R) printed and drew.
 show_step_output(run_dir, "16_performance_comparison")
 ```
 
@@ -248,7 +277,7 @@ Writes this level's numbers to `metrics/`: the benchmark table, the internal tes
 
 ```{r save metrics, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/17_save_metrics.R printed and drew (saved in the run folder).
+# What step 17 (scripts/steps/17_save_metrics.R) printed and drew.
 show_step_output(run_dir, "17_save_metrics")
 ```
 
@@ -258,7 +287,7 @@ Pushes an independent dataset (`input.test_*`) through the trained models. Its c
 
 ```{r external test, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/18_external_test.R printed and drew (saved in the run folder).
+# What step 18 (scripts/steps/18_external_test.R) printed and drew.
 show_step_output(run_dir, "18_external_test")
 ```
 
@@ -268,6 +297,6 @@ Which taxa the best model uses, and in which direction. `importance.method` pick
 
 ```{r importance, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis
-# What scripts/steps/19_feature_importance.R printed and drew (saved in the run folder).
+# What step 19 (scripts/steps/19_feature_importance.R) printed and drew.
 show_step_output(run_dir, "19_feature_importance")
 ```

@@ -1,48 +1,61 @@
-# Helpers for summarising a "prediction set".
-#
-# A prediction set is one mlr3 prediction per method on samples the model never
-# learned from. The notebook has three, summarised the same way so their tables
-# and plots line up column by column:
-#   out-of-fold – the Benchmark chunk's outer folds pooled: every training
-#                 sample predicted by a model that did not see it (repeated
-#                 designs: once per repeat that tested it);
-#   internal    – the reserved test split (evaluation.test_split > 0),
-#                 predicted by the final models (Prediction chunk);
-#   external    – the independent test set (input.test_*), predicted by the
-#                 final models (External Test chunk).
-# For each: a metric table in the benchmark table's shape, a per-sample table,
-# a per-class recall table, a bootstrap interval per metric, and a per-group
-# table when the samples carry a group.
-#
-# Also here: the fold spread behind the benchmark table, ROC and calibration
-# curve points, the two plots every prediction set gets (right/wrong per
-# class, train-vs-test dumbbell), build_predict_probabilities(), which makes
-# the function through which iml asks the importance chunk's model for
-# probabilities, with collect_stand_in_rows(), which gathers the stand-in
-# answers that function reports from the worker processes, and
-# cache_reference_predictions(), which spares the importance chunk the
-# predictions iml repeats for every explained sample, with
-# build_explain_sample(), which makes the function that explains one sample
-# with SHAP, in the importance chunk's R session or in a worker process,
-# importance_worker_count(), which says how many worker processes the
-# importance starts, shap_fits_in_workers(), which checks that SHAP's workers
-# can receive what they need, with_importance_workers(), which starts the
-# importance's worker processes (one thread each) for one piece of work and
-# stops them however it ends, and
-# shap_model_identity() and saved_shap_matches(), which decide when SHAP
-# values saved by an earlier render can be reused.
-#
-# Sourced by analysis/tabflux.qmd. Scoring goes through
-# R/tabflux_scoring_helpers.R (score_prediction_metrics, score_base_metrics,
-# label_measure_name, recode_method_labels), so a number here means the same
-# as in the benchmark table.
+# =============================================================================
+# Prediction-set and feature-importance helpers (R/tabflux_prediction_helpers.R)
+# =============================================================================
+# Why: a model is judged on samples it never learned from. TabFlux has three
+#   such "prediction sets" (one mlr3 prediction per method each), summarised
+#   with the same functions so their tables and plots line up with the
+#   benchmark table:
+#     out-of-fold - step 14's outer folds pooled: every training sample
+#                   predicted by a model that did not see it (repeated
+#                   designs: once per repeat that tested it);
+#     internal    - the reserved test split (evaluation.test_split > 0),
+#                   predicted by the final models in step 15;
+#     external    - the independent test set (input.test_*), predicted by the
+#                   final models in step 18, which builds its own per-sample
+#                   and metric tables and calls bootstrap_prediction_metrics(),
+#                   per_class_recall_table() and plot_dumbbell() directly.
+#   A test set is scored once, so its uncertainty comes from a bootstrap; the
+#   out-of-fold set has the fold-to-fold spread instead. Scores come from
+#   R/tabflux_scoring_helpers.R, so a number means the same in every table.
+#   The second half serves step 19's feature importance (iml's SHAP and
+#   permutation importance): the prediction function iml calls, the worker
+#   processes that share out the work, and the reuse of saved SHAP values.
+#   The functions sent to worker processes are built here and carry their own
+#   objects, so they give the same values in any R process.
+# Used by: steps 14, 15, 16, 18 and 19 (scripts/steps/); loaded by step 02;
+#   tested by tests/test_prediction_helpers.R (the stand-in reports also by
+#   tests/test_training_helpers.R).
+# Main functions (calling steps in brackets):
+#   pool_outer_predictions()       outer folds -> one prediction (14)
+#   summarise_prediction_set()     every table of one prediction set (14, 15)
+#   bootstrap_prediction_metrics() 95 % interval of one test set (15, 18)
+#   per_class_recall_table()       recall per class, confusions (14, 15, 18)
+#   fold_metric_spread()           mean and SD per metric over the folds (14)
+#   roc_curves_by_fold(), calibration_curve_points()  curve points (14)
+#   plot_prediction_by_class(), plot_dumbbell()  the plots (14, 15, 16, 18)
+#   build_predict_probabilities()  the prediction function iml calls (19)
+#   cache_reference_predictions()  one stored prediction for iml's repeats (19)
+#   build_explain_sample()         SHAP values of one sample, any R process (19)
+#   with_importance_workers()      starts and always stops the workers (19)
+#   saved_shap_matches()           may saved SHAP values be reused? (19)
+#   also for step 19: collect_stand_in_rows(), stored_reference_prediction(),
+#   importance_worker_count(), shap_fits_in_workers(), shap_model_identity()
+# Terms: worker process = a background R process the future package starts to
+#   run part of the work in parallel; it gets only what is sent to it.
+#   Stand-in = the majority-class stand-in (preprocessing.learner_fallback):
+#   it answers when a learner's fit or prediction fails, and for samples the
+#   learner returns without probabilities.
+#   R learners = every learner except mlp and tabpfn, whose fitted models
+#   live outside R; step 19 uses worker processes for the R learners only.
+# =============================================================================
 
 
 # ── Pooling the outer folds ───────────────────────────────────────────────────
 
-# Pool one method's outer-fold predictions into a single object.
-# Input:  outer_results – run_outer_evaluation()'s table (one row per learner x
-#                         fold, `prediction` holding that fold's mlr3
+# Pool one method's outer-fold predictions into a single prediction: the
+# out-of-fold set of step 14 (roc_curves_by_fold() below also calls it).
+# Input:  outer_results – run_outer_evaluation()'s table (step 14; one row per
+#                         learner x fold, `prediction` holding that fold's mlr3
 #                         prediction of its test part);
 #         learner_id    – the method to pool ("ranger", "tabpfn", ...).
 # Output: one PredictionClassif over all folds' test parts. Under cv / lodo /
@@ -50,10 +63,12 @@
 #         per repeat that tested it. Duplicates are kept: they are different
 #         predictions from different models.
 pool_outer_predictions <- function(outer_results, learner_id) {
+  # This method's folds; a single fold needs no joining.
   rows <- which(outer_results$learner_id == learner_id)
   if (!length(rows)) stop("No outer-fold predictions for learner '", learner_id, "'.")
   preds <- outer_results$prediction[rows]
   if (length(preds) == 1) return(preds[[1]])
+  # mlr3's c() joins the folds' predictions into one.
   do.call(c, c(preds, list(keep_duplicates = TRUE)))
 }
 
@@ -61,17 +76,20 @@ pool_outer_predictions <- function(outer_results, learner_id) {
 # ── Per-sample table ──────────────────────────────────────────────────────────
 
 # Flatten one prediction into a plain table, one row per predicted sample.
+# Called by summarise_prediction_set() below, once per method.
 # Input:  pred          – an mlr3 PredictionClassif;
 #         method        – the method key, written into every row;
-#         sample_lookup – data.frame(row_id, Sample) from the task chunk, to
-#                         restore sample names (NULL = leave NA);
-#         group_lookup  – named vector row id -> group (site), the task
-#                         chunk's group_lookup (NULL = no group).
+#         sample_lookup – data.frame(row_id, Sample) from step 09, to restore
+#                         sample names (NULL = leave NA);
+#         group_lookup  – named vector task row id -> group (dataset.group:
+#                         study, site, batch), from step 09 (NULL = no group).
 # Output: data.frame with method, row_id, Sample, group, truth, response, one
-#         prob.<class> column per class, and match (TRUE = right). Written to
-#         test_predictions.csv / oof_predictions.csv; read by the
-#         right/wrong-per-class plot.
+#         prob.<class> column per class, and match (TRUE = right). Stacked
+#         over the methods, steps 14 and 15 write it to
+#         metrics/oof_predictions.csv and metrics/test_predictions.csv;
+#         plot_prediction_by_class() draws it.
 prediction_sample_table <- function(pred, method, sample_lookup = NULL, group_lookup = NULL) {
+  # mlr3's prediction as a table: row_ids, truth, response, prob.<class>.
   dt <- as.data.frame(data.table::as.data.table(pred), check.names = FALSE)
   out <- data.frame(
     method = method,
@@ -84,6 +102,7 @@ prediction_sample_table <- function(pred, method, sample_lookup = NULL, group_lo
     response = dt$response,
     stringsAsFactors = FALSE
   )
+  # Each class's probability column as it is, then right or wrong.
   prob_cols <- grep("^prob\\.", names(dt), value = TRUE)
   for (col in prob_cols) out[[col]] <- dt[[col]]
   out$match <- out$truth == out$response
@@ -98,22 +117,30 @@ prediction_sample_table <- function(pred, method, sample_lookup = NULL, group_lo
 # rescore, take the 2.5 / 97.5 percentiles. This is uncertainty about the
 # ESTIMATE on this test set, not about how the model would do on another group.
 # Input:  pred     – an mlr3 PredictionClassif (any prediction set);
-#         measures – the notebook's bmr_measures (ids or Measure objects);
+#         measures – bmr_measures (step 06; ids or Measure objects);
 #         n_boot   – resamples (1000 is plenty for a 95 % interval);
-#         seed     – for repeatability.
+#         seed     – set before the resampling (steps 15 and 18 pass the run
+#                    seed, execution.seed), so a rerun gives the same interval.
 # Output: data.frame(metric, estimate, ci_low, ci_high, n_boot_valid): the
 #         estimate on the full set and its interval. n_boot_valid counts the
 #         resamples where the metric was defined – one that drew a single
 #         class has no AUC and is skipped.
+# Used by summarise_prediction_set() (step 15) and by step 18 directly.
 bootstrap_prediction_metrics <- function(pred, measures, n_boot = 1000L, seed = 42L) {
+  # The estimate: every metric on the full set.
   measures <- normalize_mlr_measures(measures)
   point <- score_base_metrics(pred, measures)
+  # The prediction as plain columns and a probability matrix (one column per
+  # class), the parts each resample is rebuilt from.
   dt <- data.table::as.data.table(pred)
   n <- nrow(dt)
   prob_cols <- grep("^prob\\.", names(dt), value = TRUE)
   prob_mat <- as.matrix(dt[, prob_cols, with = FALSE])
   colnames(prob_mat) <- sub("^prob\\.", "", prob_cols)
 
+  # One row per resample, one column per metric; a skipped resample stays NA.
+  # Each resample draws n samples with replacement and is scored as a new
+  # mlr3 prediction.
   set.seed(as.integer(seed))
   boot <- matrix(NA_real_, nrow = n_boot, ncol = length(point),
                  dimnames = list(NULL, names(point)))
@@ -128,6 +155,7 @@ bootstrap_prediction_metrics <- function(pred, measures, n_boot = 1000L, seed = 
     )
     boot[b, ] <- score_base_metrics(pred_b, measures)
   }
+  # The 2.5 and 97.5 percentiles of each metric over the valid resamples.
   ci <- apply(boot, 2, stats::quantile, probs = c(0.025, 0.975), na.rm = TRUE)
   data.frame(
     metric = names(point),
@@ -142,15 +170,18 @@ bootstrap_prediction_metrics <- function(pred, measures, n_boot = 1000L, seed = 
 
 # ── One summary for any prediction set ────────────────────────────────────────
 
-# Everything the notebook reports about a prediction set, for every method.
+# Everything the report shows about one prediction set, for every method:
+# step 14 (out-of-fold set; n_boot = 0, the fold spread gives the uncertainty)
+# and step 15 (internal test set).
 # Input:  preds          – named list, method key -> PredictionClassif;
-#         measures       – bmr_measures;
+#         measures       – bmr_measures (step 06);
 #         sample_lookup, group_lookup – as in prediction_sample_table();
 #         n_boot, seed   – bootstrap settings (n_boot = 0 skips the interval);
 #         task, positive_class, fairness_active, pta_lookup – passed to
-#                          score_prediction_metrics() for the fairness gaps;
-#                          NA unless the rows resolve to at least two PTA
-#                          groups.
+#                          score_prediction_metrics() for the fairness gaps
+#                          between the groups of the protected attribute
+#                          (PTA: dataset.pta, binary targets only); NA unless
+#                          the rows fall into at least two such groups.
 # Output: list(
 #   metrics  – one row per method: method, learner_id, n, then metrics under
 #              readable names ("balanced accuracy", ...), in the benchmark
@@ -158,8 +189,9 @@ bootstrap_prediction_metrics <- function(pred, measures, n_boot = 1000L, seed = 
 #   ci       – long: method, learner_id, metric, estimate, ci_low, ci_high
 #              (NULL when n_boot = 0);
 #   samples  – the per-sample tables of all methods stacked;
-#   by_group – one row per method x group with n, the counterpart of the LODO
-#              table (NULL without groups);
+#   by_group – one row per method x group with n (NULL without groups); the
+#              counterpart of step 14's per-group (LODO) table; step 15
+#              writes it to metrics/test_metrics_by_group.csv;
 #   by_class – one row per true class with each method's recall and the
 #              classes it is confused with, from per_class_recall_table()
 #              on the stacked per-sample tables).
@@ -167,6 +199,7 @@ summarise_prediction_set <- function(preds, measures, sample_lookup = NULL, grou
                                      n_boot = 1000L, seed = 42L, task = NULL,
                                      positive_class = "", fairness_active = FALSE,
                                      pta_lookup = NULL) {
+  # One list per output table, filled method by method.
   measures <- normalize_mlr_measures(measures)
   metric_rows <- list(); ci_rows <- list(); sample_rows <- list(); group_rows <- list()
 
@@ -174,23 +207,30 @@ summarise_prediction_set <- function(preds, measures, sample_lookup = NULL, grou
     pred <- preds[[method]]
     n_pred <- length(pred$row_ids)
 
+    # The metrics, in the benchmark table's columns, with the sample count.
     scores <- score_prediction_metrics(
       pred, measures = measures, task = task, positive_class = positive_class,
       fairness_active = fairness_active, pta_lookup = pta_lookup
     )
     metric_rows[[method]] <- cbind(data.frame(learner_id = method, n = n_pred), scores)
 
+    # Bootstrap interval of every metric (not for the out-of-fold set).
     if (n_boot > 0) {
       ci <- bootstrap_prediction_metrics(pred, measures, n_boot = n_boot, seed = seed)
       ci$learner_id <- method
       ci_rows[[method]] <- ci
     }
 
+    # One row per predicted sample: name, group, truth, answer, right or wrong.
     samples <- prediction_sample_table(pred, method, sample_lookup, group_lookup)
     sample_rows[[method]] <- samples
 
-    # Per-group scores: fewer than two samples cannot support a metric; a group
-    # with one class only gets accuracy-type numbers but no AUC (NA).
+    # Per-group scores: fewer than two samples cannot support a metric. A group
+    # with one class only gets accuracy, balanced accuracy and logloss, but NaN
+    # for AUC, PR-AUC and the rates that need the other class (specificity, or
+    # recall and F1). Each group's samples become a new mlr3 prediction; their
+    # prob.<class> columns become a probability matrix with the class names as
+    # column names.
     if (!is.null(group_lookup)) {
       groups <- samples$group
       for (g in sort(unique(stats::na.omit(groups)))) {
@@ -211,6 +251,9 @@ summarise_prediction_set <- function(preds, measures, sample_lookup = NULL, grou
     }
   }
 
+  # Stack one table's per-method rows into the benchmark table's shape:
+  # display label in `method`, readable metric names, numbers rounded to 4
+  # decimals; NULL when there are no rows.
   tidy <- function(df) {
     if (!length(df)) return(NULL)
     df <- dplyr::bind_rows(df)
@@ -220,6 +263,7 @@ summarise_prediction_set <- function(preds, measures, sample_lookup = NULL, grou
     dplyr::relocate(df, method, learner_id)
   }
 
+  # The interval table gets the same method labels and metric names.
   ci_df <- if (length(ci_rows)) dplyr::bind_rows(ci_rows) else NULL
   if (!is.null(ci_df)) {
     ci_df$method <- recode_method_labels(ci_df$learner_id)
@@ -241,37 +285,31 @@ summarise_prediction_set <- function(preds, measures, sample_lookup = NULL, grou
 # ── Per-class recall ──────────────────────────────────────────────────────────
 
 # Per-class recall, one column per method, plus what each class is mistaken for.
-#
-# Why this table exists: balanced accuracy IS the mean of the per-class recalls,
-# so the single number hides which classes a model actually gets. On an
-# unbalanced problem two learners can sit within a point of each other on plain
-# accuracy while one of them never gets the smallest class right - it has
-# learned to answer with the majority class, which is nearly free accuracy. This
-# table shows that directly, and the confusion column says where the misses
-# went, which is usually the biologically interesting part (a fermented food
+# Why: balanced accuracy IS the mean of the per-class recalls, so the single
+# number hides which classes a model gets. On unbalanced data a model can score
+# well on plain accuracy by answering with the majority class and never get the
+# smallest class right; this table shows it. The confusion column says where
+# the misses went, often the biologically interesting part (a fermented food
 # called by its unfermented neighbour, say).
-#
-# Input:  samples          - a per-sample prediction table with columns method,
-#                            truth and response: summarise_prediction_set()$samples,
-#                            or the External Test chunk's table. Rows without a
-#                            truth label (prediction-only samples, controls) are
-#                            dropped, so the external set can be passed whole.
+# Input:  samples          - per-sample predictions with columns method, truth
+#                            and response: summarise_prediction_set()$samples
+#                            (steps 14, 15) or step 18's external predictions.
+#                            Rows without a truth label or answer are dropped.
 #         reference_method - the method the `confused_with` column describes.
-#                            Default: the method with the highest mean recall,
-#                            i.e. the best on this set by balanced accuracy.
+#                            Default: the highest mean recall, i.e. the best on
+#                            this set by balanced accuracy.
 #         n_confusions     - how many wrong classes to name per row.
-# Output: data.frame(class, n, one recall column per method named as the tables
-#         label it, confused_with), ordered by the reference method's recall so
-#         the classes it fails on are last, then a final "mean (= balanced
-#         accuracy)" row.
-#
-#         That mean is computed on the POOLED predictions of this set. The
-#         benchmark table averages the per-fold balanced accuracies instead, so
-#         the two differ when the folds hold unequal numbers of samples; both
-#         are right, they answer slightly different questions.
-#
-#         Written to metrics/per_class_recall_<set>.csv by the notebook.
+# Output: data.frame(class, n, one recall column per method (display label),
+#         confused_with), the classes the reference method fails on last, then
+#         a row "mean (= balanced accuracy)"; NULL when there is nothing to
+#         count. That mean is over the POOLED predictions of the set; the
+#         benchmark table averages per-fold balanced accuracies, so the two
+#         differ when a class has more samples in some folds than in others
+#         (under LODO each held-out group has its own mix of classes). Steps
+#         14, 15 and 18 write it to metrics/per_class_recall_oof.csv,
+#         _test.csv and _external.csv.
 per_class_recall_table <- function(samples, reference_method = NULL, n_confusions = 2L) {
+  # Nothing to count without rows or without the three columns.
   needed <- c("method", "truth", "response")
   if (is.null(samples) || !nrow(samples) || !all(needed %in% names(samples))) return(NULL)
 
@@ -306,6 +344,8 @@ per_class_recall_table <- function(samples, reference_method = NULL, n_confusion
     reference_method <- methods[which.max(colMeans(recall, na.rm = TRUE))]
   }
 
+  # Per class: the reference method's wrong answers, the most frequent first
+  # ("-" when it never misses the class).
   confused <- vapply(classes, function(cl) {
     rows <- method == reference_method & truth == cl & response != cl
     if (!any(rows)) return("-")
@@ -313,6 +353,8 @@ per_class_recall_table <- function(samples, reference_method = NULL, n_confusion
     paste(names(wrong)[seq_len(min(n_confusions, length(wrong)))], collapse = ", ")
   }, character(1))
 
+  # The table: class, its size, one recall column per method (display
+  # label, 3 decimals), the confusions.
   out <- data.frame(class = classes, n = as.integer(n_class),
                     stringsAsFactors = FALSE, check.names = FALSE)
   for (m in methods) out[[recode_method_labels(m)]] <- round(recall[classes, m], 3)
@@ -322,6 +364,8 @@ per_class_recall_table <- function(samples, reference_method = NULL, n_confusion
   out <- out[order(-recall[classes, reference_method]), , drop = FALSE]
   rownames(out) <- NULL
 
+  # Last row: each method's mean recall over the classes, i.e. its balanced
+  # accuracy on this set; n is the total number of samples.
   mean_row <- out[1, , drop = FALSE]
   mean_row$class <- "mean (= balanced accuracy)"
   mean_row$n <- sum(out$n)
@@ -340,14 +384,20 @@ per_class_recall_table <- function(samples, reference_method = NULL, n_confusion
 # under LODO), reported as such and not as a standard error – folds share
 # training data, so cross-validation has no unbiased variance estimate
 # (Bengio & Grandvalet 2004).
-# Input:  fold_metrics – the Benchmark chunk's labelled per-fold table
-#                        (method, iteration, metric columns with readable
-#                        names, plus bookkeeping columns).
-# Output: long data.frame(method, metric, mean, sd, n_folds).
+# Input:  fold_metrics – step 14's labelled per-fold table (method, iteration,
+#                        metric columns with readable names, plus bookkeeping
+#                        columns; metrics/fold_metrics.csv).
+# Output: long data.frame(method, metric, mean, sd, n_folds). Step 14 keeps it
+#         as bench_spread (metrics/benchmark_metrics_spread.csv);
+#         plot_dumbbell() draws its SD as error bars (steps 16, 18).
 fold_metric_spread <- function(fold_metrics) {
+  # The metrics are the numeric columns that are not bookkeeping (fold
+  # number, sample counts, ...); text columns are left out by is.numeric.
   bookkeeping <- c("method", "learner_id", "task_id", "resampling_id", "iteration",
                    "n_test", "class_counts", "heldout_group", "heldout_dataset")
   metric_cols <- setdiff(names(fold_metrics)[vapply(fold_metrics, is.numeric, logical(1))], bookkeeping)
+  # One row per method x metric x fold, then per method and metric: mean, SD
+  # and the number of folds with a value.
   long <- tidyr::pivot_longer(fold_metrics[, c("method", metric_cols)], -method,
                               names_to = "metric", values_to = "value")
   dplyr::summarise(
@@ -362,11 +412,13 @@ fold_metric_spread <- function(fold_metrics) {
 
 # ── Curves ────────────────────────────────────────────────────────────────────
 
-# ROC curve points of one prediction (binary tasks).
+# ROC curve points of one prediction (binary tasks), for roc_curves_by_fold().
 # Input:  pred, positive_class. Output: data.frame(fpr, tpr) from (0,0) to
 # (1,1), samples ranked by P(positive). Tied probabilities keep their row
 # order, so a block of ties is drawn as a staircase, not the diagonal chord.
+# A prediction holding only one class gives the diagonal.
 roc_curve_points <- function(pred, positive_class) {
+  # Rank the samples by their probability of the positive class, highest first.
   dt <- data.table::as.data.table(pred)
   p <- dt[[paste0("prob.", positive_class)]]
   y <- dt$truth == positive_class
@@ -374,19 +426,25 @@ roc_curve_points <- function(pred, positive_class) {
   y <- y[ord]
   n_pos <- sum(y); n_neg <- sum(!y)
   if (n_pos == 0 || n_neg == 0) return(data.frame(fpr = c(0, 1), tpr = c(0, 1)))
+  # Down the ranking, each positive moves the curve up (true positive rate),
+  # each negative to the right (false positive rate).
   data.frame(fpr = c(0, cumsum(!y) / n_neg), tpr = c(0, cumsum(y) / n_pos))
 }
 
 # ROC points per outer fold plus the pooled folds, for one method.
+# Input:  outer_results (run_outer_evaluation(), step 14), learner_id,
+#         positive_class.
 # Output: data.frame(fold, fpr, tpr) with fold = "pooled" for the pooled set;
-# the notebook draws the folds in grey behind the pooled curve.
+# step 14 draws the folds in grey behind the pooled curve (binary tasks).
 roc_curves_by_fold <- function(outer_results, learner_id, positive_class) {
+  # One curve per outer fold of this method, named by its fold number.
   rows <- which(outer_results$learner_id == learner_id)
   per_fold <- lapply(rows, function(i) {
     pts <- roc_curve_points(outer_results$prediction[[i]], positive_class)
     pts$fold <- as.character(outer_results$iteration[[i]])
     pts
   })
+  # And one for all folds pooled (pool_outer_predictions()).
   pooled <- roc_curve_points(pool_outer_predictions(outer_results, learner_id), positive_class)
   pooled$fold <- "pooled"
   out <- dplyr::bind_rows(c(per_fold, list(pooled)))
@@ -395,16 +453,21 @@ roc_curves_by_fold <- function(outer_results, learner_id, positive_class) {
 
 # Calibration (reliability) curve points: predicted probability binned, and
 # the observed fraction of positives in each bin. A well-calibrated model
-# lies on the diagonal; the Platt correction in the Benchmark chunk is a fit
-# to exactly this relationship.
-# Input:  pred, positive_class, bins (equal-width on [0, 1]).
+# lies on the diagonal; the Platt correction of step 14
+# (preprocessing.calibration: platt) is a fit to exactly this relationship.
+# Input:  pred (step 14: the best model's out-of-fold prediction),
+#         positive_class, bins (equal-width on [0, 1]; step 14 uses 10).
 # Output: data.frame(bin, p_mean, obs_frac, n) for the non-empty bins.
 calibration_curve_points <- function(pred, positive_class, bins = 10L) {
+  # Each sample's P(positive), whether it is positive (1/0), and its bin
+  # (1 to bins; P = 1 goes in the last bin).
   dt <- data.table::as.data.table(pred)
   p <- dt[[paste0("prob.", positive_class)]]
   y <- as.numeric(dt$truth == positive_class)
   edges <- seq(0, 1, length.out = bins + 1)
   bin <- pmin(pmax(findInterval(p, edges, rightmost.closed = TRUE), 1L), bins)
+  # Per bin: mean predicted probability, observed fraction of positives,
+  # number of samples.
   out <- dplyr::summarise(
     dplyr::group_by(data.frame(bin = bin, p = p, y = y), bin),
     p_mean = mean(p), obs_frac = mean(y), n = dplyr::n(), .groups = "drop"
@@ -416,23 +479,28 @@ calibration_curve_points <- function(pred, positive_class, bins = 10L) {
 # ── Plots ─────────────────────────────────────────────────────────────────────
 
 # Right / wrong per true class, one facet row per method. Works for any
-# prediction set.
+# prediction set; steps 14 (out-of-fold) and 15 (internal test) show and save
+# it as the figures out_of_fold_by_class and internal_test_by_class.
 # Input:  samples – the stacked per-sample table (summarise_prediction_set()$samples,
 #                   columns method, truth, match); class_levels – class order;
 #         title.
 # Output: a ggplot; bars are percent of each true class's samples.
 plot_prediction_by_class <- function(samples, class_levels, title) {
+  # One row per sample: method label, true class (in class order), right or
+  # wrong.
   method_label <- recode_method_labels(samples$method)
   plot_df <- data.frame(
     method = method_label,
     truth = factor(as.character(samples$truth), levels = class_levels),
     match = factor(ifelse(samples$match, "TRUE", "FALSE"), levels = c("TRUE", "FALSE"))
   )
+  # Right and wrong counts per method and class, as percent of the class.
   plot_df <- dplyr::count(plot_df, method, truth, match, name = "n")
   plot_df <- dplyr::mutate(dplyr::group_by(plot_df, method, truth),
                            pct = 100 * n / sum(n), label = paste0(round(pct, 1), "%"))
   plot_df <- dplyr::ungroup(plot_df)
 
+  # Stacked bars (blue = right, red = wrong) with the percentages written in.
   ggplot2::ggplot(plot_df, ggplot2::aes(x = truth, y = pct, fill = match)) +
     ggplot2::geom_col(width = 0.9) +
     ggplot2::geom_text(ggplot2::aes(label = label), position = ggplot2::position_stack(vjust = 0.5),
@@ -452,16 +520,20 @@ plot_prediction_by_class <- function(samples, class_levels, title) {
 # Two dots per metric and method: the benchmark mean over the outer folds (bar:
 # +/- 1 SD across folds) and the test-set value (bar: bootstrap 95 % interval).
 # A short segment means the test value agrees with the resampling estimate, not
-# that either is good; a long one with the test dot to the left is optimism, or
-# a shift between the training and the test population.
-# Input:  bench_df    – benchmark table (method, learner_id, metrics);
-#         fold_spread – fold_metric_spread() output (method, metric, sd);
-#         test_df     – a prediction-set metric table of the same shape;
+# that either is good; a long one with the test dot on the worse side (left;
+# right for logloss and the fairness gaps, where lower is better) is optimism,
+# or a shift between the training and the test population.
+# Input:  bench_df    – benchmark table (step 14: method, learner_id, metrics);
+#         fold_spread – fold_metric_spread() output (bench_spread, step 14);
+#         test_df     – a test-set metric table of the same shape (step 15's
+#                       pred_df, or step 18's external test metrics);
 #         test_ci     – its ci table (method, metric, ci_low, ci_high), or NULL;
 #         test_label  – "Internal test", "External test", ...
 # Output: list(by_method, by_metric): two ggplots, one panel per method and
-#         one panel per metric.
+#         one panel per metric; steps 16 and 18 print both.
 plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_label = "Test") {
+  # The metrics both tables have, in long form: one row per method x metric,
+  # benchmark value in `train`, test value in `test`.
   id_cols <- c("method", "learner_id", "n")
   metric_cols <- setdiff(intersect(names(bench_df), names(test_df)), id_cols)
 
@@ -470,6 +542,8 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
   test_long <- tidyr::pivot_longer(test_df[, c("method", metric_cols)], -method,
                                    names_to = "metric", values_to = "test")
   df <- dplyr::inner_join(bench_long, test_long, by = c("method", "metric"))
+  # The error bars: the SD across folds for the benchmark value and, when
+  # given, the bootstrap interval for the test value.
   df <- dplyr::left_join(df, fold_spread[, c("method", "metric", "sd")], by = c("method", "metric"))
   if (!is.null(test_ci)) {
     df <- dplyr::left_join(df, test_ci[, c("method", "metric", "ci_low", "ci_high")],
@@ -477,9 +551,14 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
   } else {
     df$ci_low <- NA_real_; df$ci_high <- NA_real_
   }
+  # Metric rows in alphabetical order from the top (ggplot draws the first
+  # level at the bottom, hence rev()); the x axis runs from 0 (or lower, when
+  # a value or a bar end is below 0) to 1.
   df$metric <- factor(df$metric, levels = rev(sort(unique(df$metric))))
   x_min <- min(c(df$train - df$sd, df$test, df$ci_low), na.rm = TRUE)
 
+  # The layers both figures share: green bar (+/- 1 SD), magenta bar
+  # (interval), grey line joining the two dots, the two dots.
   base <- function(p, y_var) {
     p +
       ggplot2::geom_segment(ggplot2::aes(x = train - sd, xend = train + sd, yend = .data[[y_var]]),
@@ -499,6 +578,8 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
       ggplot2::theme(plot.title = ggplot2::element_text(face = "bold", hjust = 0.5),
                      legend.position = "bottom")
   }
+  # One panel per method (metrics as rows), then one per metric (methods as
+  # rows).
   by_method <- base(ggplot2::ggplot(df, ggplot2::aes(y = metric)), "metric") +
     ggplot2::facet_wrap(~method, ncol = 1) +
     ggplot2::labs(title = paste("Benchmark vs", tolower(test_label), "by method"), y = "Metric")
@@ -512,55 +593,19 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
 
 # ── The prediction function handed to iml (SHAP, permutation importance) ─────
 
-# Build the function through which iml asks the model for class probabilities.
-#
-# iml treats the model as a black box: it hands over a plain data frame of
-# samples x taxa and wants back a data frame of class probabilities, one row
-# per sample, in the same order. Our model is an mlr3 learner, which predicts
-# on an mlr3 task, so the function rebuilds a task around iml's data: it copies
-# the template row (a row of the training task) once per sample, so that
-# column names, types and factor levels are those of training, writes iml's
-# values into the taxon columns, puts a dummy class into the target column,
-# and makes the task. It would also copy the training task's other column
-# roles (e.g. "group"), but the template holds only the target and the taxa
-# (task_train$data() leaves the other columns out), so there are none to
-# copy; a prediction does not need them.
-#
-# Why a function that builds the function, instead of writing it out in step
-# 19: for permutation importance iml spreads its work over worker R processes
-# (through the future package, which runs R code in parallel), and for SHAP
-# step 19 shares the explained samples out to them (build_explain_sample()
-# below; R learners with more than one thread). Both send them
-# the prediction function, the model and the data, but none of the other
-# objects of the step's workspace: the steps run in R's global environment,
-# and R sends a function written there without that environment's objects
-# (in a worker, the function looks for them in the worker's own global
-# environment, which is empty). When step 19 still wrote the function out
-# itself, the function looked up feature_cols, task_template, the classes
-# and the column roles there, so permutation importance stopped with
-# "object 'feature_cols' not found" whenever it used workers.
-# Made here, the function keeps those four objects with it: they are the
-# arguments of this call, and R sends a function to a worker together with
-# the variables of the call that made it. force() makes R take each
-# argument's value now; otherwise R would only note where to find it, and
-# look for it in the worker, in vain.
-# The probabilities are the same as from the former function in step 19.
-#
-# The function also reports the answers of the majority-class stand-in
-# (preprocessing.learner_fallback). When the stand-in answers a prediction,
-# mlr3 writes a row in the model's log (stand_in_log_messages,
-# R/tabflux_training_helpers.R). In a worker process that log belongs to the
-# worker's copy of the model and never comes back, so the stand-in check of
-# step 19 could not see those answers. Now, after each prediction, the
-# function looks at the rows the prediction added to the log; if the stand-in
-# answered, it sends those rows on as a signal (an R condition of class
-# "tabflux_stand_in_rows", raised with signalCondition()). future hands the
-# signals of its worker processes on to the main R process, and
-# collect_stand_in_rows() below receives them there, from the workers and
-# from the main process alike: step 19 counts the stand-in's answers this
-# way for permutation importance and for SHAP, wherever they ran. A signal
-# nobody waits for does nothing.
-#
+# Build the function through which iml asks the model for class probabilities
+# (step 19, for SHAP and permutation importance).
+# iml treats the model as a black box: it passes a plain data frame (samples x
+# taxa) and wants class probabilities back, one row per sample, in the same
+# order. The built function wraps iml's data in an mlr3 task, predicts, and
+# reports any answer of the stand-in (see the function body).
+# Why a function that builds the function: permutation importance and SHAP can
+# run in worker processes, which receive the prediction function, the model and
+# the data, but none of step 19's other objects (a function written in R's
+# global environment, where the steps run, travels without that
+# environment's objects). A function made here carries the arguments of this
+# call with it; force() takes their values now, not at first use (in the
+# worker, where they could not be found).
 # Input:  feature_cols  - the taxon columns of the training task, in its order
 #                         (task_train$feature_names in step 19);
 #         task_template - a one-row data frame with the target and the taxon
@@ -575,15 +620,14 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
 #                         (stand_in_log_messages, R/tabflux_training_helpers.R);
 #                         an argument, because a worker process has none of
 #                         TabFlux's objects;
-#         log_threshold - which messages mlr3's logger prints; by default
-#                         the threshold of this R session, which step 03 set
-#                         from execution.log_threshold, taken when the
-#                         function is made, so that the worker processes print
-#                         what this session prints (see the function body).
+#         log_threshold - which messages mlr3's logger prints; default: the
+#                         level of this R session (step 03 set it from
+#                         execution.log_threshold), taken when the function
+#                         is made and handed on to the workers.
 # Output: function(model, newdata) returning a data frame of class
-#         probabilities, one row per row of newdata, in the same order, and
-#         signalling the stand-in's answers (above). Step 19 wraps it in
-#         cache_reference_predictions() below and hands it to iml::Predictor.
+#         probabilities, one row per row of newdata, in the same order. Step
+#         19 wraps it in cache_reference_predictions() below and hands it to
+#         iml::Predictor.
 build_predict_probabilities <- function(feature_cols, task_template, class_levels, task_roles,
                                         stand_in_messages,
                                         log_threshold = lgr::get_logger("mlr3")$threshold) {
@@ -595,6 +639,7 @@ build_predict_probabilities <- function(feature_cols, task_template, class_level
   force(log_threshold)
 
   function(model, newdata) {
+    # iml's data, cut to the taxon columns in the training order.
     newdata <- as.data.frame(newdata)[, feature_cols, drop = FALSE]
     # Copy the template row for every new sample so column types and factor
     # levels stay exactly as in training
@@ -605,7 +650,10 @@ build_predict_probabilities <- function(feature_cols, task_template, class_level
       pred_data$target <- factor(rep(class_levels[1], nrow(pred_data)), levels = class_levels)
     }
     pred_task <- mlr3::as_task_classif(pred_data, target = "target")
-    # Restore non-feature roles (group, stratum, etc.) so the learner doesn't complain
+    # Copy the training task's other column roles (group, stratum, ...) for
+    # the columns the template holds. The template holds only the target and
+    # the taxa (task_train$data() leaves the other columns out), so in practice
+    # there are none to copy; a prediction does not need them.
     for (role_name in setdiff(names(task_roles), c("feature", "target"))) {
       role_cols <- setdiff(intersect(task_roles[[role_name]], names(pred_data)), "target")
       if (length(role_cols)) {
@@ -616,19 +664,24 @@ build_predict_probabilities <- function(feature_cols, task_template, class_level
     # the one of this R session (execution.log_threshold): there, mlr3 would
     # print an ERROR block of several lines for every prediction that fails
     # and the stand-in answers, and future would pass them all on into the
-    # report.
-    # mlr3 hands the threshold to its own worker processes; iml does not, so
-    # the function does it. In this R session it changes nothing.
+    # report. mlr3 hands the threshold to its own worker processes; iml does
+    # not, so the function does it. In this R session it changes nothing.
     lgr::get_logger("mlr3")$set_threshold(log_threshold)
     # Where the model's log stands before this prediction (0 rows before its
     # first message), for the stand-in check after it.
     log_rows_before <- if (is.null(model$state$log)) 0L else nrow(model$state$log)
     prediction <- model$predict(pred_task)
 
-    # Did the stand-in answer this prediction? Then send the rows it added to
-    # the log (see above). The same reading of the log as stand_in_calls() in
-    # R/tabflux_training_helpers.R, written out here because a worker process
-    # has none of TabFlux's functions.
+    # Did the stand-in answer this prediction? mlr3 writes each of its answers
+    # as a row in the model's log, but in a worker process that log belongs to
+    # the worker's copy of the model and never comes back. So the rows this
+    # prediction added are read here (as stand_in_calls() in
+    # R/tabflux_training_helpers.R reads them; written out because a worker
+    # has none of TabFlux's functions) and, if the stand-in answered, sent on
+    # as a signal: an R condition of class "tabflux_stand_in_rows" carrying
+    # the rows. future passes the signals of its workers on to the main R
+    # process, where collect_stand_in_rows() below gathers them. A signal
+    # nobody listens for does nothing.
     log_now <- model$state$log
     if (!is.null(log_now) && nrow(log_now) > log_rows_before) {
       new_rows <- log_now[seq.int(log_rows_before + 1L, nrow(log_now)), ]
@@ -639,11 +692,10 @@ build_predict_probabilities <- function(feature_cols, task_template, class_level
         startsWith(new_messages, stand_in_messages[["missing"]])
       if (any(stand_in_answered)) {
         # withRestarts() offers a way to silence the signal where it is raised
-        # (a "muffle" restart, as R's warnings offer). future takes it: it keeps
-        # the signal and passes it on to the main R process when it collects
-        # the work. Without it, a signal raised while future runs in the main R
-        # process itself would reach collect_stand_in_rows() twice, once
-        # directly and once from future.
+        # (a "muffle" restart, as R's warnings offer). future takes it: it
+        # keeps the signal and passes it on to the main R process when it
+        # collects the work. Without it, a signal raised while future runs in
+        # the main R process itself would reach collect_stand_in_rows() twice.
         withRestarts(
           signalCondition(structure(
             class = c("tabflux_stand_in_rows", "condition"),
@@ -657,31 +709,26 @@ build_predict_probabilities <- function(feature_cols, task_template, class_level
 
     # iml expects one row of probabilities per row of newdata, in the same
     # order. mlr3 numbers the rows of pred_task 1, 2, ... (its row ids) and
-    # usually returns them in that order, but not when the majority-class
-    # stand-in answered for the samples the learner returned without
-    # probabilities (preprocessing.learner_fallback): mlr3 then puts the
-    # stand-in's rows last. Matching by row id puts every row back in its
-    # place, so the importance pairs each sample with its own prediction.
+    # usually returns them in that order, but not when the stand-in answered
+    # for the samples the learner returned without probabilities: mlr3 then
+    # puts the stand-in's rows last. Matching by row id puts every row back in
+    # its place, so the importance pairs each sample with its own prediction.
     sample_order <- match(pred_task$row_ids, prediction$row_ids)
     as.data.frame(prediction$prob[sample_order, , drop = FALSE])
   }
 }
 
 
-# Run iml's permutation importance (step 19: FeatureImp$new(...)), or step
-# 19's SHAP (the stored prediction, then the explained samples), and gather,
-# while it runs, the stand-in answers that the prediction function of
-# build_predict_probabilities() above reports, from the worker processes and
-# from this R process.
-#
-# How: withCallingHandlers() runs `expr` with a listener for those signals
-# (conditions of class "tabflux_stand_in_rows"). The listener keeps the log
-# rows each signal carries and lets the prediction go on. R evaluates an
-# argument only when it is first used, so `expr` runs inside
-# withCallingHandlers(), with the listener on for every prediction it makes.
-# The rows are kept in an environment, which the listener can add to (a list
-# changed inside the listener would be a copy, lost when it returns).
-#
+# Run a piece of step 19's work and gather, while it runs, the stand-in
+# answers that the prediction function of build_predict_probabilities() above
+# signals, from the worker processes and from this R process alike. The work
+# is iml's permutation importance (FeatureImp$new(...)), SHAP's stored
+# prediction, or the explained samples.
+# How: withCallingHandlers() runs `expr` with a listener for conditions of
+# class "tabflux_stand_in_rows"; the listener keeps the log rows each one
+# carries and lets the prediction go on. R evaluates an argument only when it
+# is first used, so `expr` runs inside withCallingHandlers(), with the
+# listener on for every prediction it makes.
 # Input:  expr - the call to run, e.g. FeatureImp$new(predictor, ...), or
 #                future.apply::future_lapply() or lapply() over the SHAP
 #                samples.
@@ -691,6 +738,8 @@ build_predict_probabilities <- function(feature_cols, task_template, class_level
 #         no rows when the stand-in did not answer. Step 19 hands log to
 #         report_importance_stand_in() (R/tabflux_training_helpers.R).
 collect_stand_in_rows <- function(expr) {
+  # The rows go into an environment, which the listener can add to (a list
+  # changed inside the listener would be a copy, lost when it returns).
   gathered <- new.env(parent = emptyenv())
   gathered$rows <- list()
   value <- withCallingHandlers(
@@ -707,26 +756,23 @@ collect_stand_in_rows <- function(expr) {
 
 # Wrap the prediction function handed to iml so that the predictions on the
 # table iml explains are made once and then reused.
-#
 # Why: for every explained sample, iml's Shapley$new() asks the model for two
-# predictions that it uses only to label its printout, never to compute the
-# Shapley values: the prediction for that one sample, and the predictions for
-# the whole background table (all training rows). Only the third call, on the
-# made-up rows where some taxa are swapped in from other samples, feeds the
-# values. With TabPFN every call starts a fresh R process (the learner runs
-# encapsulated, see prepare_method_learner()), about 10 s each, so these two
-# repeated calls took two thirds of the SHAP step: 52 min for 100 samples in
-# the MetaFlux demo. The background table never changes and each explained
-# sample is one of its rows, so a single prediction of that table answers all
-# of them. Calls on any other data (the made-up rows, permutation importance's
-# shuffled copies) go to the model exactly as before, so the Shapley values
+# predictions it uses only to label its printout, never to compute the
+# Shapley values: that one sample, and the whole background table (all
+# training rows). Only the third request, on made-up rows where some taxa are
+# swapped in from other samples, feeds the values. With TabPFN every call
+# starts a fresh R process (the learner runs encapsulated, see
+# prepare_method_learner()) and takes about 10 s, so two of the three calls
+# per sample would go to the printout. The background table never changes and
+# each explained sample is one of its rows, so one prediction of the table
+# answers them all. Any other data (the made-up rows, permutation
+# importance's shuffled copies) still goes to the model, so the Shapley values
 # and the importance scores do not change.
-#
 # Input:  predict_fun – function(model, newdata) returning a data frame of class
-#                       probabilities, one row per row of newdata (the function
-#                       the importance chunk builds for iml::Predictor);
+#                       probabilities, one row per row of newdata (made by
+#                       build_predict_probabilities() in step 19);
 #         reference   – data frame of the rows iml explains and samples from
-#                       (temp_tab in the importance chunk, features only).
+#                       (temp_tab in step 19: the training rows, taxa only).
 # Output: a function(model, newdata) with the same contract. It predicts the
 #         reference once, the first time it is needed, and then answers
 #           * newdata equal to the whole reference -> the stored table;
@@ -734,9 +780,9 @@ collect_stand_in_rows <- function(expr) {
 #           * anything else                         -> predict_fun(model, newdata).
 #         "Equal" means the same numbers in the same feature columns; a row
 #         that differs in anything goes to the model. attr(., "counter") is an
-#         environment with model_calls and reused_calls, which the importance
-#         chunk prints so the saving is visible. A worker process counts in its
-#         own copy of it, so each explained sample reports what it cost
+#         environment with model_calls and reused_calls, which step 19 prints
+#         so the saving is visible. A worker process counts in its own copy of
+#         it, so each explained sample reports what it cost
 #         (build_explain_sample() below) and step 19 adds that up.
 #         attr(., "reference_predictions") is the function that makes (once)
 #         and returns the stored table; read it through
@@ -747,10 +793,13 @@ cache_reference_predictions <- function(predict_fun, reference) {
   # look up predict_probabilities in step 19's workspace, which iml's worker
   # processes do not have (see build_predict_probabilities() above).
   force(predict_fun)
+  # The reference as a plain number matrix, for fast comparison with iml's data.
   reference <- as.data.frame(reference)
   feature_cols <- names(reference)
   reference_matrix <- unname(as.matrix(reference))
 
+  # Counts and the stored table live in an environment, so that every call
+  # of the returned function updates the same copy.
   counter <- new.env(parent = emptyenv())
   counter$model_calls <- 0L
   counter$reused_calls <- 0L
@@ -766,6 +815,7 @@ cache_reference_predictions <- function(predict_fun, reference) {
   }
 
   function_with_cache <- function(model, newdata) {
+    # iml's data in the reference's column order, as a plain number matrix.
     newdata <- as.data.frame(newdata)[, feature_cols, drop = FALSE]
     new_matrix <- unname(as.matrix(newdata))
 
@@ -794,6 +844,7 @@ cache_reference_predictions <- function(predict_fun, reference) {
     as.data.frame(predict_fun(model, newdata))
   }
 
+  # The counter and the store, for step 19 and stored_reference_prediction().
   attr(function_with_cache, "counter") <- counter
   attr(function_with_cache, "reference_predictions") <- reference_predictions
   function_with_cache
@@ -801,8 +852,7 @@ cache_reference_predictions <- function(predict_fun, reference) {
 
 # The model's stored predictions on the reference table, made now if they are
 # not there yet.
-#
-# Why the importance chunk calls this before the SHAP loop: (1) the stored
+# Why step 19 calls this before it explains the first sample: (1) the stored
 # table is otherwise made inside the first explained sample's Shapley call
 # (with worker processes, inside the first call of each worker), between
 # that sample's seed and its random draws, so the first sample would draw
@@ -821,44 +871,17 @@ stored_reference_prediction <- function(predict_with_cache, model) {
 # ── SHAP, one explained sample at a time, in any R process ──────────────────
 
 # Build the function that computes the Shapley values of one explained sample.
-#
 # Step 19 explains the samples one after another in its own R session, or,
-# for the R learners with execution.num_threads above 1, shares them out to
-# worker processes (future.apply::future_lapply()). Both ways call the
-# function made here, so a sample's values do not depend on where it is
-# explained.
-#
+# for the R learners, shares them out to worker processes
+# (future.apply::future_lapply()) when more than one worker is possible
+# (importance_worker_count()) and the workers can receive the function made
+# here under execution.future_globals_max_gb (shap_fits_in_workers()). Both
+# ways call that same function, so a sample's values do not depend on where
+# it is explained (tests/test_prediction_helpers.R checks this).
 # Why a function that builds the function: as for build_predict_probabilities()
-# above, R sends a function written in step 19 (in R's global environment) to
-# a worker without the objects of that environment, and the worker would not
-# find the predictor, the table or the seed. Made here, the function keeps the
-# arguments of this call with it; force() makes R take their values now.
-#
-# What the built function does for the sample at position i of the table:
-#   1. notes where the model-call counter of predict_with_cache stands (see 4);
-#   2. starts R's random-number generator from the sample's own seed: the run
-#      seed + 400 + the sample's task row id, with the generator kind named
-#      (Mersenne-Twister, Inversion, Rejection). Whatever generator the R
-#      process had before (future gives each sample in a worker a random
-#      stream of its own), the sample then draws the same numbers;
-#   3. iml's Shapley$new() computes the sample's Shapley values: it draws
-#      which samples to mix in and the order of the taxa, and asks the model
-#      for the probabilities of the made-up rows (one model call). Its two
-#      other requests, the sample itself and the whole table, are answered
-#      from the stored prediction (cache_reference_predictions() above), which
-#      step 19 makes before the first sample (stored_reference_prediction()):
-#      made inside a sample's call, it would fall between that sample's seed
-#      and its draws, and ranger, for one, draws a random number for every
-#      prediction;
-#   4. returns the values with the sample's position (column sample_id), and
-#      the model calls and repeated requests the sample cost, read from the
-#      counter of predict_with_cache. A worker process counts in its own copy
-#      of that counter, which stays in the worker; returned with each
-#      sample, the counts reach step 19 from wherever the sample ran.
-# The same steps as the loop step 19 had before, sample for sample, so the
-# values are the same as that loop's, number for number
-# (tests/test_prediction_helpers.R).
-#
+# above, a worker gets none of step 19's objects (the predictor, the table,
+# the seed). Made here, the function keeps the arguments of this call with
+# it; force() makes R take their values now.
 # Input:  predictor          - step 19's iml Predictor (temp_pred), whose
 #                              prediction function is predict_with_cache;
 #         explained_data     - the table the samples come from, one row per
@@ -888,12 +911,24 @@ build_explain_sample <- function(predictor, explained_data, task_row_ids, sample
   force(predict_with_cache)
 
   function(i) {
+    # Where the model-call counter of predict_with_cache stands before this
+    # sample (for the counts returned at the end).
     counter <- attr(predict_with_cache, "counter")
     model_calls_before <- counter$model_calls
     reused_calls_before <- counter$reused_calls
 
+    # The sample's own seed: the run seed + 400 + its task row id, with the
+    # generator kind named. Whatever generator the R process had before
+    # (future gives each sample in a worker a random stream of its own), the
+    # sample then draws the same numbers.
     set.seed(seed + 400L + task_row_ids[i],
              kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+    # iml draws which samples to mix in and the order of the taxa, and asks
+    # the model for the made-up rows (one model call). Its two other requests
+    # (this sample, the whole table) come from the stored prediction, which
+    # step 19 makes before the first sample (stored_reference_prediction()):
+    # made in here, it would fall between the seed and the draws, and ranger,
+    # for one, draws a random number at every prediction.
     shapley <- iml::Shapley$new(
       predictor,
       x.interest = explained_data[i, , drop = FALSE],
@@ -901,6 +936,9 @@ build_explain_sample <- function(predictor, explained_data, task_row_ids, sample
     )
     sample_results <- dplyr::mutate(shapley$results, sample_id = i)
 
+    # The values, and what this sample cost. A worker process counts in its
+    # own copy of the counter, which stays in the worker; returned with each
+    # sample, the counts reach step 19 from wherever the sample ran.
     list(
       results      = sample_results,
       model_calls  = counter$model_calls - model_calls_before,
@@ -913,7 +951,6 @@ build_explain_sample <- function(predictor, explained_data, task_row_ids, sample
 # ── Worker processes for the feature importance (step 19) ───────────────────
 
 # How many worker processes step 19 starts for the feature importance.
-#
 # execution.num_threads says how many, but never more than the cores this R
 # process may use (parallelly::availableCores(): every core of the machine,
 # unless a container CPU limit, a job scheduler or CPU pinning allows fewer;
@@ -921,12 +958,11 @@ build_explain_sample <- function(predictor, explained_data, task_row_ids, sample
 # than the samples to explain (more would sit idle).
 # Why: more workers than cores do not run faster, and parallelly (the package
 # future starts the workers with) refuses to start more than three times as
-# many workers as cores. Before, only SHAP was kept to the cores: permutation
-# importance started num_threads workers, so a config written for a larger
-# machine (num_threads: 32 in a container limited to 4 CPUs) stopped the run
-# in step 19, its last step. The values do not depend on the number of
-# workers (see the seeds in the perm and SHAP branches of step 19), so the
-# cap changes no number.
+# many workers as cores, which would stop the run in step 19, its last step
+# (e.g. a config written for a larger machine, num_threads: 32 in a container
+# limited to 4 CPUs). The values do not depend on the number of workers (see
+# the seeds in the perm and SHAP branches of step 19), so the cap changes no
+# number.
 # Input:  num_threads     - execution.num_threads, as step 03 set it (a number);
 #         tasks           - how many pieces of work can run side by side: the
 #                           number of samples SHAP explains; Inf (no limit)
@@ -940,11 +976,9 @@ importance_worker_count <- function(num_threads, tasks = Inf,
 }
 
 # Can SHAP's worker processes receive what they need, under the size limit?
-#
-# future sends each worker process what its work needs, and refuses to send
-# more than execution.future_globals_max_gb (step 03 sets it as the R option
-# future.globals.maxSize; 2 GB by default): the run then stopped with an
-# error that names only that R option. Each SHAP worker receives
+# future refuses to send a worker more than execution.future_globals_max_gb
+# (step 03 sets it as the R option future.globals.maxSize; 2 GB by default),
+# with an error that names only that R option. Each SHAP worker receives
 # explain_sample, the function made by build_explain_sample(), which carries
 # the model, the training table and iml's Predictor; with a large model or
 # table this can pass the limit.
@@ -957,11 +991,10 @@ importance_worker_count <- function(num_threads, tasks = Inf,
 # image: refused with a limit of twice the size plus 512 bytes, sent with
 # twice the size plus 1 MB; tests/test_prediction_helpers.R checks this).
 # So the workers get explain_sample only when the limit is more than twice
-# its size plus 1 MB, which leaves room for those few KB. Otherwise
-# step 19 explains the samples one after another in this R session, where
-# nothing is sent: the values are the same (each sample has its own seed,
-# see build_explain_sample()), only slower. A note says so and names the
-# setting to raise.
+# its size plus 1 MB. Otherwise step 19 explains the samples one after
+# another in this R session, where nothing is sent: the same values (each
+# sample has its own seed, see build_explain_sample()), only slower, and a
+# note names the setting to raise.
 # Input:  explain_function - the function made by build_explain_sample();
 #         limit_gb         - execution.future_globals_max_gb (step 03);
 #         method           - the learner, for the note;
@@ -970,14 +1003,16 @@ importance_worker_count <- function(num_threads, tasks = Inf,
 #                            (importance_worker_count()), for the note.
 # Output: TRUE when it fits (step 19 uses the workers), FALSE after the note.
 shap_fits_in_workers <- function(explain_function, limit_gb, method, n_samples, n_workers) {
+  # The function's size as future measures it, in GB.
   size_gb <- parallelly::serializedSize(explain_function) / 1024^3
   needed_gb <- 2 * size_gb + 1 / 1024   # twice the function, plus 1 MB (1/1024 GB) for future's few KB; see above
   if (needed_gb < limit_gb) {
     return(TRUE)
   }
-  # The value to raise the setting to is printed 1% above needed_gb: rounded
-  # to three digits, it is then always above what is needed and never the
-  # same number as the limit printed before it.
+  # Too large: a note, then FALSE (step 19 then explains the samples in
+  # this R session). The value to raise the setting to is printed 1% above
+  # needed_gb: rounded to three significant digits, it is then always above
+  # what is needed and never the same number as the limit printed before it.
   report_note(sprintf(
     "%s, SHAP: each worker process would receive %.3g GB (the model, the training table and the function that explains a sample). future counts that twice against execution.future_globals_max_gb, so step 19 uses the worker processes only when that setting is more than twice as much plus 1 MB; it is %.3g GB. The %d samples are explained one after another in the run's own R process instead of in %d worker processes: the same values, but slower. To use the worker processes, raise execution.future_globals_max_gb to %.3g or more.",
     method, size_gb, limit_gb, n_samples, n_workers, needed_gb * 1.01
@@ -987,65 +1022,22 @@ shap_fits_in_workers <- function(explain_function, limit_gb, method, n_samples, 
 
 # Run one piece of step 19's work in worker processes, then stop them, however
 # the work ends.
-#
-# Step 19 has two kinds of work done in worker processes (background R
-# processes that the future package starts, its "multisession" plan): iml's
-# permutation importance (FeatureImp), and the SHAP samples of the R learners
-# (future.apply::future_lapply() over build_explain_sample()'s function).
-# This function starts the workers, runs the work, and sets the plan back to
-# "sequential" (no worker processes), which stops them. on.exit() runs that
-# last part whenever the function ends: when the work is done, when it stops
-# with an error, and when the user interrupts it (Esc or Ctrl-C; future turns
-# an interrupt into an error). It is set up before the workers start, so a
-# stop while they start is covered too.
-# Before, step 19 started the workers in its own code and stopped them only
-# at its end. When the steps are run by hand
-# (docs/getting-started/interactive.md), a step that stopped with an error,
-# or was interrupted, left the plan on multisession and workers running in
-# the R session (memory, cores); later code then ran with that plan. (In a
-# run of the step runner, the R process ends after a failed step, and its
-# workers with it.)
-#
-# The workers compute on one thread each. rscript_envs has parallelly (the
-# package future starts the workers with) set two environment variables in
-# each worker as it starts (with Sys.setenv()), before the worker loads any
-# of the run's packages:
-#   - OMP_NUM_THREADS = 1: the number of threads for OpenMP, a common way for
-#     compiled code to use several cores. data.table, which mlr3 and iml use
-#     for their tables, reads it when the worker loads data.table, and then
-#     uses one thread. Without it, data.table uses half the machine's cores
-#     in every worker, and many workers then run far more threads than there
-#     are cores: with 32 workers of 16 threads each on a 32-core machine,
-#     step 19 took about three times as long, with the same values;
-#   - OPENBLAS_NUM_THREADS = 1: the same for OpenBLAS, the library for matrix
-#     arithmetic in the container image, but in the workers it comes too
-#     late. R loads OpenBLAS when it starts, and OpenBLAS reads the variable
-#     then, a moment before rscript_envs sets it; so OpenBLAS keeps the
-#     threads it started (one per core). They stay idle unless a model
-#     multiplies large matrices: in a test with 32 workers, workers whose
-#     OpenBLAS ran on one thread (the variable set before they started) were
-#     no faster.
-# This R session keeps its threads, and so do TabPFN, which runs in it, and
-# the tuning workers of steps 13 and 14 (started by train_methods()).
-#
-# When future refuses to send the work to the workers because it is larger
-# than execution.future_globals_max_gb, its error names only the R option
-# future.globals.maxSize. It refuses at one of two checks (see
-# shap_fits_in_workers()): when it collects what to send (the message then
-# names future.globals.maxSize) or as it starts a worker's share of the work
-# ("Will not launch future due to the size of the globals ..."); those two
-# pieces of text identify the refusal. That error is replaced by one that
-# names the config setting, says what to change, and ends with the first
-# sentence of future's message (the sizes; the rest repeats the code sent).
-# Permutation importance cannot run in this R session (see the comment above
-# future::plan() in step 19), so for it the run stops there, before any
-# taxon is shuffled; SHAP checks the size first (shap_fits_in_workers()) and
-# falls back to this R session. Every other error passes through unchanged.
-#
+# Step 19 has two kinds of work done in worker processes (future's
+# "multisession" plan): iml's permutation importance (FeatureImp), and the
+# SHAP samples of the R learners (future.apply::future_lapply() over
+# build_explain_sample()'s function). This function starts the workers, runs
+# the work, and sets the plan back to "sequential" (no worker processes),
+# which stops them.
+# Why always stop them: when the steps are run by hand
+# (docs/getting-started/interactive.md), a step that stopped with an error or
+# was interrupted would otherwise leave the plan on multisession and workers
+# running in the R session (memory, cores), and later code would run with
+# that plan. (In a run of the step runner, the R process ends after a failed
+# step, and its workers with it.)
 # Input:  workers - how many worker processes: a number, or I(1) for a single
-#                   one (future would do the work of a plain 1 in this R
-#                   session, see the comment above future::plan() in step
-#                   19);
+#                   one (with a plain 1, future would do the work in this
+#                   R session; see the comment above future::plan() in
+#                   step 19);
 #         code    - the work, e.g. collect_stand_in_rows(FeatureImp$new(...)).
 #                   R evaluates an argument only when it is first used: here
 #                   inside tryCatch() on the last lines, after the workers
@@ -1054,9 +1046,41 @@ shap_fits_in_workers <- function(explain_function, limit_gb, method, n_samples, 
 #                   "ranger, permutation importance".
 # Output: what code returns. Used by step 19, in its perm and SHAP branches.
 with_importance_workers <- function(workers, code, what = "feature importance") {
+  # Back to "sequential" whenever this function ends: work done, an error,
+  # or a user interrupt (Esc or Ctrl-C; future turns it into an error). Set
+  # before the workers start, so a stop while they start is covered too.
   on.exit(future::plan(future::sequential), add = TRUE)
+  # Start the workers, one thread each: rscript_envs has parallelly (the
+  # package future starts the workers with) set two environment variables
+  # in each worker as it starts, before it loads any of the run's packages:
+  #   - OMP_NUM_THREADS = 1: the thread count for OpenMP, a common way for
+  #     compiled code to use several cores. data.table, which mlr3 and iml
+  #     use for their tables, reads it when loaded and then uses one thread.
+  #     Without it, data.table uses half the machine's cores in every worker,
+  #     and many workers run far more threads than there are cores (32
+  #     workers of 16 threads on a 32-core machine: step 19 took about three
+  #     times as long, with the same values);
+  #   - OPENBLAS_NUM_THREADS = 1: the same for OpenBLAS, the library for
+  #     matrix arithmetic in the container image, but it comes too late: R
+  #     loads OpenBLAS at start-up, a moment before rscript_envs sets it, so
+  #     OpenBLAS keeps its threads (one per core). They stay idle unless a
+  #     model multiplies large matrices (in a test with 32 workers, setting
+  #     it before they started made them no faster).
+  # This R session keeps its threads, and so do TabPFN, which runs in it, and
+  # the tuning workers of steps 13 and 14 (started by train_methods()).
   future::plan(future::multisession, workers = workers,
                rscript_envs = c(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1"))
+  # Run the work. future refuses to send work larger than
+  # execution.future_globals_max_gb, at one of two checks (see
+  # shap_fits_in_workers()): when it collects what to send (its message
+  # names the R option future.globals.maxSize) or as it starts a worker's
+  # share ("Will not launch future due to the size of the globals ...").
+  # Those two pieces of text identify the refusal, which is replaced by an
+  # error that names the config setting and what to change. Permutation
+  # importance cannot run in this R session (see the comment above
+  # future::plan() in step 19), so the run stops here, before any taxon is
+  # shuffled; SHAP checks the size first (shap_fits_in_workers()) and falls
+  # back to this R session. Every other error passes through unchanged.
   tryCatch(code, error = function(e) {
     future_message <- conditionMessage(e)
     refused_for_size <- grepl("future.globals.maxSize", future_message, fixed = TRUE) ||
@@ -1064,6 +1088,8 @@ with_importance_workers <- function(workers, code, what = "feature importance") 
     if (!refused_for_size) {
       stop(e)   # any other error: as it came
     }
+    # The new error gives the limit in GB and ends with the first sentence of
+    # future's message (the sizes; the rest repeats the code sent).
     first_sentence <- strsplit(future_message, ". ", fixed = TRUE)[[1]][1]
     limit_gb <- getOption("future.globals.maxSize") / 1024^3
     stop(sprintf(
@@ -1074,12 +1100,11 @@ with_importance_workers <- function(workers, code, what = "feature importance") 
 }
 
 
-# ── Saved SHAP values: reuse only what this render would compute anyway ─────
+# ── Saved SHAP values: reuse only what this run would compute anyway ────────
 
 # What identifies the model SHAP explains, beyond its predictions: its settings
-# and the versions of the R packages mlr3 lists for it. Saved with the SHAP
-# values.
-#
+# and the versions of the R packages mlr3 lists for it. Step 19 saves it with
+# the SHAP values (in shap_inputs, as model_identity).
 # Why: the model's probabilities on its own training samples (reference_prob,
 # see saved_shap_matches() below) tell most refit models apart, but not models
 # that predict every training sample with certainty. A kknn with k = 1 always
@@ -1093,15 +1118,15 @@ with_importance_workers <- function(workers, code, what = "feature importance") 
 # Output: list(settings, packages):
 #           settings – the model's settings that are plain values (numbers,
 #                      text, TRUE/FALSE), sorted by name. Settings that are
-#                      objects or functions are left out: for mlp the
+#                      objects or functions are left out (for mlp the
 #                      activation function, its arguments and the two lists of
 #                      scores it reports; for the pipeline steps the functions
-#                      that convert columns and the rules that pick the
-#                      columns. Most of them never compare as equal after
-#                      being saved and read back, and none of them changes
-#                      unless the code changes. (mlp's optimiser and loss are
-#                      not settings but part of the learner; their numbers,
-#                      such as opt.lr, are settings and are kept.)
+#                      that convert columns and the rules that pick them):
+#                      most never compare as equal after being saved and read
+#                      back, and none changes unless the code changes. mlp's
+#                      optimiser and loss are part of the learner, not
+#                      settings; their numbers, such as opt.lr, are settings
+#                      and are kept.
 #           packages – the versions of the R packages mlr3 lists for the model
 #                      (model$packages), plus those of its filter steps, which
 #                      mlr3 does not list (mlr3filters, and FSelectorRcpp for
@@ -1112,6 +1137,7 @@ with_importance_workers <- function(workers, code, what = "feature importance") 
 #                      instead: it rarely predicts a training sample with
 #                      certainty.
 shap_model_identity <- function(model) {
+  # Plain settings only (is.atomic: numbers, text, TRUE/FALSE), in name order.
   all_settings <- model$param_set$values
   plain_settings <- Filter(is.atomic, all_settings)
   plain_settings <- plain_settings[order(names(plain_settings))]
@@ -1129,6 +1155,7 @@ shap_model_identity <- function(model) {
   }
   package_names <- unique(c(model$packages, filter_packages))
 
+  # The installed version of each package; NA when it is not installed.
   package_versions <- vapply(package_names, function(package_name) {
     tryCatch(as.character(utils::packageVersion(package_name)),
              error = function(e) NA_character_)
@@ -1136,13 +1163,12 @@ shap_model_identity <- function(model) {
   list(settings = plain_settings, packages = package_versions)
 }
 
-# Decide whether SHAP values saved in the run folder by an earlier render can
-# be used instead of computing them again.
-#
-# The importance chunk saves, next to the values, what they depend on: the code
-# version, the method, the iml version, the training samples and their
-# classes, the rows explained, the number of draws per Shapley value, the seed
-# and the model's settings and R package versions (all in `inputs`), and the model's
+# Decide whether the SHAP values an earlier run saved in this run folder can
+# be reused instead of computed again.
+# Step 19 saves, next to the values, what they depend on: the code version,
+# the method, the iml version, the training samples and their classes, the
+# rows explained, the number of draws per Shapley value, the seed and the
+# model's settings and R package versions (all in `inputs`), and the model's
 # probabilities on the training samples (`reference_prob`). The probabilities
 # catch what the settings miss: a model refit on other rows or from another
 # seed predicts differently. They cannot tell apart models that predict every
@@ -1151,26 +1177,31 @@ shap_model_identity <- function(model) {
 # the same now.
 # Input:  saved          – list(inputs, reference_prob, shap_all) as read from
 #                          <method>_shap_values.rds, or NULL when there is none;
-#         inputs         – the same list built in this render;
+#         inputs         – the same list built in this run;
 #         reference_prob – the model's probabilities on the background table,
-#                          made in this render (stored_reference_prediction());
+#                          made in this run (stored_reference_prediction());
 #         tolerance      – the largest difference in any probability still
 #                          taken as the same model.
 # Output: TRUE to reuse the saved values, FALSE to compute them.
 # Why a tolerance on the probabilities: an .rds file stores them exactly, and a
 # refit on the same machine repeats them exactly, so on one machine this is in
 # effect an exact match; 1e-6 only forgives differences in the last digits.
-# TabPFN on a GPU computes in half precision (16-bit numbers): if its arithmetic differs at all between two renders (another GPU,
-# the CPU instead of the GPU, or the work split differently when the GPU is
-# nearly full), the difference is larger than 1e-6 and the values are simply
-# computed again. Every other input must be identical.
+# TabPFN on a GPU computes in half precision (16-bit numbers): if its
+# arithmetic differs at all between two runs (another GPU, the CPU instead of
+# the GPU, or the work split differently when the GPU is nearly full), the
+# difference is larger than 1e-6 and the values are simply computed again.
+# Every other input must be identical.
 saved_shap_matches <- function(saved, inputs, reference_prob, tolerance = 1e-6) {
+  # No saved file, or one without the parts to compare: compute.
   if (is.null(saved) || is.null(saved$inputs) || is.null(saved$reference_prob)) {
     return(FALSE)
   }
+  # Any input that differs in any element: compute.
   if (!identical(saved$inputs, inputs)) {
     return(FALSE)
   }
+  # Same classes and number of rows, then the largest difference in any
+  # probability decides.
   old_prob <- as.matrix(as.data.frame(saved$reference_prob))
   new_prob <- as.matrix(as.data.frame(reference_prob))
   same_shape <- identical(dim(old_prob), dim(new_prob)) &&

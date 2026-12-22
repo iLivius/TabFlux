@@ -1,47 +1,57 @@
-# TabFlux in one image: R and Python together, GPU-first.
+# TabFlux container image: the build recipe for ghcr.io/ilivius/tabflux:1.7.0.
 #
-# Why one image and not two runtimes: the workflow calls TabPFN from R through
-# reticulate, so splitting them would make a user reproduce the handshake
-# between an R container and a local Conda environment. Everything needed is
-# here, and nothing is taken from the host except the kernel and, optionally,
-# the NVIDIA driver.
-#
-# Why rocker/r-ver: it pins R and points install.packages() at Posit's package
-# manager, which serves PRECOMPILED Linux binaries for CRAN. No compiler
-# roulette, no dependency on libraries that happen to sit on the build machine
-# — the failure mode that makes R environments hard to reproduce.
-#
-# GPU: PyTorch wheels carry their own CUDA libraries, so no CUDA base image is
-# needed; `docker run --gpus all` injects the driver. Without a GPU the same
-# image still runs on CPU, several times slower (about 30x at full cFMD size).
+# Why one image: the workflow calls TabPFN, a Python model, from R through
+# reticulate (the R package that runs Python). The image holds both sides,
+# R 4.5.3 with its packages and Python with PyTorch and TabPFN, plus Quarto and
+# the TabFlux code (about 12 GB unpacked, mostly PyTorch and its CUDA
+# libraries), so no user has to connect an R setup to a separate Python one.
+# Fixed versions: R, Quarto and every R and Python package (see each block), so
+# a rebuild installs the same software. Not pinned: the Ubuntu packages
+# (system libraries and Python itself), installed as they are on build day.
+# GPU: PyTorch brings its own CUDA libraries, so the base image needs none;
+# the host needs only the NVIDIA driver and the NVIDIA container toolkit for
+# `docker run --gpus all`. On CPU (no --gpus) TabPFN is 5 to 30 times slower,
+# more on bigger tables (timings: docs/getting-started/installation.md).
+# Used by: .github/workflows/ci.yml (builds it for the tests and the cFMD smoke
+# run, publishes it on a version tag) and .devcontainer/ (starts from it).
 #
 # Build:  docker build -t ghcr.io/ilivius/tabflux:1.7.0 .
-#         (the same name as the published image, so every documented command
-#         works on a local build too)
+#         (the published name, so every documented command runs this local
+#         build unchanged)
 # Run:    mkdir -p out ~/.cache/tabpfn
 #         docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 #           -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
 #           ghcr.io/ilivius/tabflux:1.7.0
-#         mkdir first: Docker would create a missing mount folder owned by root.
-#         --user runs the container as you, so what it writes is yours.
-#         -e TABPFN_TOKEN passes the Prior Labs API key from the host shell
-#         (export it there once); the cache mount keeps the downloaded TabPFN
-#         weights between runs, and out/ receives the report and tables.
+#         This runs the cFMD demo; other runs are shown above CMD, at the end.
+#         mkdir first, or Docker creates the mount folders owned by root;
+#         --user makes the files in out/ yours; -e TABPFN_TOKEN passes the Prior
+#         Labs API key exported in your shell (export TABPFN_TOKEN=... once);
+#         the cache mount keeps TabPFN's weights; out/ receives the report, the
+#         run folder and the cFMD download.
+
+# Base image: rocker/r-ver fixes R (4.5.3, on Ubuntu 24.04 "noble") and points
+# install.packages() at Posit's package manager, which serves CRAN packages
+# precompiled for that Ubuntu release. They then arrive ready to use instead
+# of being compiled against whatever libraries the build machine happens to
+# have, a common reason why R environments cannot be reproduced.
 FROM rocker/r-ver:4.5.3
 
-# Snapshot date of the binary CRAN repository: pinning it means a rebuild in a
-# year installs the same package versions as today.
+# CRAN snapshot date: Posit's repository as it was on that day. The R packages
+# block below makes it R's CRAN repository, so a rebuild at any later date
+# installs the same package versions.
 ARG CRAN_SNAPSHOT=2026-09-15
 ENV CRAN=https://packagemanager.posit.co/cran/__linux__/noble/${CRAN_SNAPSHOT}
 
-# System libraries the R packages link against, plus Python and Quarto's needs.
-# Installed from the distribution, so they match the base image by construction.
+# System libraries the R packages link against, Python 3, and the tools cmake,
+# pandoc, git and curl (curl downloads Quarto below). From Ubuntu's archive, so
+# they fit the base image; their versions are not pinned. The package lists
+# are deleted afterwards to keep the image smaller.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      # python3-dev is not optional: reticulate binds R to a SHARED libpython,
-      # and that shared object ships in the -dev package. Without it the image
-      # builds fine and then fails at run time with "reticulate can only bind to
-      # copies of Python built with '--enable-shared'", which is misleading —
-      # this Python is built that way, the library file is simply absent.
+      # python3-dev brings the shared Python library (libpython3.x.so) that
+      # reticulate binds R to; the python3 program itself does not use it.
+      # Without it the image builds, then fails at run time with "reticulate
+      # can only bind to copies of Python built with '--enable-shared'":
+      # misleading, as this Python is built that way and only the file is missing.
       python3 python3-pip python3-venv python3-dev \
       libxml2-dev libcurl4-openssl-dev libssl-dev libgit2-dev \
       libfontconfig1-dev libharfbuzz-dev libfribidi-dev \
@@ -49,95 +59,109 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libglpk-dev libgsl-dev libuv1-dev libsodium-dev cmake pandoc git curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
-# Python side: TabPFN 3.5 with a CUDA-capable PyTorch, in a virtual environment
-# that reticulate is pointed at. No Conda. Every Python package has a fixed
-# version: torch and tabpfn are named below, and conda/python_constraints.txt
-# fixes the versions of the packages they pull in (numpy, scikit-learn, the
-# CUDA libraries and the rest), as they were in the 1.6.0 image. That file
-# installs nothing by itself (pip's -c option): torch and tabpfn decide which
-# packages come in, the file decides their versions.
+# Python side, for TabPFN: a plain virtual environment in /opt/venv (no Conda)
+# with torch, from PyTorch's own package server (its build for CUDA 12.9,
+# cu129), and tabpfn, the package that runs the TabPFN model (TabFlux uses
+# TabPFN 3.5 by default), both at fixed versions. conda/python_constraints.txt
+# fixes the version of every package they pull in (numpy, scikit-learn, the
+# CUDA libraries and the rest); with pip's -c option the file sets versions
+# and installs nothing by itself. When torch or tabpfn changes here,
+# regenerate that file as its header says.
 ENV VIRTUAL_ENV=/opt/venv
 RUN python3 -m venv $VIRTUAL_ENV
-# TABPFN_PYTHON is what TabFlux's own runtime resolution reads; RETICULATE_PYTHON
-# covers anything that talks to reticulate directly. Both point at the venv, so
-# a config that leaves runtime.tabpfn.python empty works here AND on a
-# workstation, where the conda environment named in the config answers instead.
+# PATH makes `python` and `pip` the venv's own. Step 02
+# (scripts/steps/02_methods_and_libraries.R) and the wrapper
+# (scripts/run_multi_tax_levels.R) look for TabPFN's Python in TABPFN_PYTHON
+# when the config leaves runtime.tabpfn.python empty; RETICULATE_PYTHON serves
+# R code that starts reticulate directly. On a workstation without these
+# variables, the conda environment in runtime.tabpfn.env_name is used instead.
 ENV PATH="$VIRTUAL_ENV/bin:$PATH" RETICULATE_PYTHON=$VIRTUAL_ENV/bin/python TABPFN_PYTHON=$VIRTUAL_ENV/bin/python
 COPY conda/python_constraints.txt /tmp/python_constraints.txt
 RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cu129 \
       -c /tmp/python_constraints.txt torch==2.9.1 tabpfn==9.0.0 \
  && rm /tmp/python_constraints.txt
 
-# R side: every CRAN package from the pinned binary repository; the eight
-# mlr-org packages that are not on CRAN are explained further down.
-# The R torch backend (libtorch + Lantern) for the `mlp` learner. CUDA=cpu picks
-# the CPU build: ~740 MB against several GB, and it cannot collide with the CUDA
-# runtime the Python side loads for TabPFN. The two still must not share an R
-# session, which step 02 refuses when the config picks both.
+# R torch backend (libtorch and its R bridge, Lantern) for the `mlp` learner.
+# INSTALL_R_TORCH=1 makes conda/install_r_packages.R (run below) download it;
+# CUDA=cpu makes the torch package take the CPU build: ~740 MB instead of
+# several GB, and no second CUDA runtime beside the one PyTorch loads for
+# TabPFN. The MLP trains on CPU anyway (R/tabflux_training_helpers.R). mlp and
+# TabPFN still cannot run in one R session: step 02 stops a config with both.
 ENV CUDA=cpu INSTALL_R_TORCH=1
 
+# R packages: conda/install_r_packages.R installs every package the workflow
+# uses. The echo line writes the CRAN snapshot into R's start-up file
+# (Rprofile.site) as R's CRAN repository; Ncpus makes R install packages on
+# all cores in parallel. The install script keeps a repository that is already
+# set, so CRAN packages come as binaries from the snapshot. stopifnot() stops
+# the build unless the echo line took effect: R's CRAN address must contain
+# "packagemanager", which rocker's own setting (Posit's p3m.dev address) lacks.
 COPY conda/install_r_packages.R /tmp/install_r_packages.R
-# The repository is set here and the install script honours it (see the note
-# in that file): CRAN packages arrive as binaries from the dated snapshot, so a
-# rebuild later resolves them to the same versions. The exception is
-# mlr3extralearners (the TabPFN wrapper) and seven packages it needs that are
-# not on CRAN. PIN_MLR3EXTRALEARNERS=1 makes the install script compile these
-# eight from source, each downloaded from GitHub at the fixed commit listed in
-# that script (the code the 1.6.0 image had), so they do not change either.
-# Verified below: the build stops if the repository is not the pinned binary one.
+# mlr3extralearners (the package with the TabPFN learner) and seven mlr-org
+# packages it needs are not on CRAN. PIN_MLR3EXTRALEARNERS=1 makes the install
+# script build these eight from their source code on GitHub, each at the fixed
+# commit listed in the script, so they stay as fixed as the CRAN packages.
 ENV PIN_MLR3EXTRALEARNERS=1
 RUN echo "options(repos = c(CRAN = '${CRAN}'), Ncpus = parallel::detectCores())" >> /usr/local/lib/R/etc/Rprofile.site \
  && Rscript -e "stopifnot(grepl('packagemanager', getOption('repos')[['CRAN']]))" \
             -e "source('/tmp/install_r_packages.R')" \
  && rm /tmp/install_r_packages.R
 
-# Quarto, which turns the report template (analysis/tabflux.qmd) into the HTML
-# report.
+# Quarto turns the report template (analysis/tabflux.qmd) into the HTML report.
+# It is the linux-amd64 package: the image is built for x86-64 Linux only.
 ARG QUARTO_VERSION=1.8.27
 RUN curl -fsSL -o /tmp/quarto.deb "https://github.com/quarto-dev/quarto-cli/releases/download/v${QUARTO_VERSION}/quarto-${QUARTO_VERSION}-linux-amd64.deb" \
  && dpkg -i /tmp/quarto.deb && rm /tmp/quarto.deb
 
-# The workflow itself. Your own tables are never copied in: they are mounted.
-# The cFMD runs download a public cFMD release at run time; the amplicon
-# demo's input tables are copied with tests/, below.
+# The TabFlux code, in /work, the project root inside the image. Your own
+# tables are not copied in (.dockerignore leaves input/ out of the build): they
+# are mounted at run time. The cFMD configs download a public cFMD release at
+# run time; the amplicon demo's tables ship in tests/data/metaflux_PRJNA562911/.
 WORKDIR /work
 COPY analysis/ analysis/
 COPY R/ R/
 COPY scripts/ scripts/
 COPY tests/ tests/
 COPY conda/ conda/
-# The four shipped configs: the template for your own data, the cFMD demo (the
-# default command below), the full cFMD category run and the amplicon demo,
-# whose input tables ship in tests/data/metaflux_PRJNA562911/ (copied above
-# with tests/). The three demo runs work without mounting a config.
+# The four shipped configs: config.yaml (template for your own data),
+# config_cfmd_demo.yaml (the default run, see CMD), config_cfmd_category.yaml
+# (the cFMD case study) and config_metaflux_demo.yaml (the amplicon demo). The
+# three demo runs need no mounted config. The licence, notice, README,
+# changelog and citation files come along.
 COPY config.yaml config_cfmd_demo.yaml config_cfmd_category.yaml config_metaflux_demo.yaml LICENSE NOTICE README.md CHANGELOG.md CITATION.cff ./
 
-# TabPFN weights land here; mount a volume to keep them across runs.
+# TabPFN stores its downloaded model weights here; the run command mounts a
+# host folder at this path, so the download happens only once.
 ENV TABPFN_MODEL_CACHE_DIR=/work/.cache/tabpfn
-# A container never has a browser. With this set, the TabPFN package does not
-# try to open one for the licence acceptance: it relies on TABPFN_TOKEN and,
-# when that is missing, stops at once with a message naming it. Set here, so
-# no run command has to pass it.
+# A container has no browser. With TABPFN_NO_BROWSER=1 the tabpfn package does
+# not try to open one for the licence acceptance: it relies on TABPFN_TOKEN
+# and, when that is missing, stops at once with a message naming it.
 ENV TABPFN_NO_BROWSER=1
-# input/ stays empty on purpose — your own tables are mounted there — but it must
-# exist: the multi-rank wrapper recognises a project root by the presence of
-# config.yaml, R/, analysis/ AND input/, and refuses to start without it.
+# The mount points (out/, input/) and the weight cache. input/ stays empty in
+# the image but must exist: the wrapper takes the folder holding config.yaml,
+# R/, input/ and analysis/ as the project root, and stops if it finds none.
 RUN mkdir -p /work/.cache/tabpfn /work/out /work/input
 
-# Let the container run as the calling user (docker run --user "$(id -u):$(id -g)"),
-# so the files in out/ belong to them instead of root. Quarto writes the report
-# next to the report template (analysis/) and TabPFN caches under HOME, so both
-# must be writable by anyone; HOME points at /tmp because an arbitrary uid has
-# no home directory here.
+# Runs as any user: docker run --user "$(id -u):$(id -g)" makes the files in
+# out/ belong to the caller, not to root. Every folder written at run time is
+# therefore writable by all users: out/, the TabPFN cache, analysis/ (Quarto
+# writes the report next to the template; the wrapper then moves it to out/)
+# and input/ (a cFMD config that keeps the default input.cfmd.cache_dir,
+# input/cfmd_cache, stores its cFMD download there). HOME is /tmp, writable by
+# all, because an arbitrary user ID has no home folder here and TabPFN caches
+# under HOME.
 RUN chmod -R a+rwX /work/analysis /work/out /work/input /work/.cache
 ENV HOME=/tmp
 
-# Name the image after TabFlux. Without these lines it inherits the labels of
-# the base image (rocker/r-ver: its title, authors, licence and source), and
-# GitHub's package page shows rocker's description as TabFlux's own. They sit
-# at the end so that changing them never invalidates the cached build steps.
-# TABFLUX_REVISION is the git commit the image was built from: CI passes it,
-# a local build says "local-build".
+# Image labels (the standard org.opencontainers.image.* names), shown on
+# GitHub's package page and by `docker inspect`. Without them the image keeps
+# the base image's labels (rocker's title, authors, licence and source), and
+# GitHub shows rocker's description as TabFlux's. They come last, so editing
+# them never invalidates the cached build steps above. Update the version
+# label with each release.
+# TABFLUX_REVISION: the git commit the image is built from. The publish job in
+# .github/workflows/ci.yml passes it; other builds get "local-build" unless they
+# pass --build-arg TABFLUX_REVISION=<commit>.
 ARG TABFLUX_REVISION=local-build
 LABEL org.opencontainers.image.title="TabFlux" \
       org.opencontainers.image.description="Machine-learning classification of microbial community profiles, with grouped and nested evaluation: classic learners and TabPFN, in R/mlr3 and Quarto." \
@@ -150,19 +174,21 @@ LABEL org.opencontainers.image.title="TabFlux" \
       org.opencontainers.image.vendor="AIT Austrian Institute of Technology" \
       org.opencontainers.image.base.name="docker.io/rocker/r-ver:4.5.3"
 
-# Default: the public cFMD demo. To run your own data, mount your input files
-# and config over the image's copies (relative config paths resolve against
-# /work) and set output.dir: "/work/out" in that config:
+# Default command: the wrapper runs the public cFMD demo (config_cfmd_demo.yaml).
+# Another run: put its command after the image name in the header's run command.
+#
+# Your own data: mount input/ and your config over the image's copies, and set
+# output.dir: "/work/out" in that config. Relative paths in the config resolve
+# against /work. Left empty, output.dir is /work itself, the image's own folder:
+# with --user the run stops at once (step 03: /work is not writable for you);
+# without --user the results stay in the container and --rm deletes them.
 #   mkdir -p out ~/.cache/tabpfn
 #   docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 #     -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
 #     -v "$PWD/input:/work/input:ro" -v "$PWD/config.yaml:/work/config.yaml:ro" \
 #     ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config.yaml
-# The full cFMD category run and the amplicon demo are shipped too, so they need
-# no config mount; for the amplicon demo, end the command with
-# config_metaflux_demo.yaml instead:
-#   mkdir -p out ~/.cache/tabpfn
-#   docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
-#     -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-#     ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
+# The cFMD case study and the amplicon demo ship with the image, so they need no
+# config mount: end the header's run command with
+#   Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
+# or with config_metaflux_demo.yaml in place of the case-study config.
 CMD ["Rscript", "scripts/run_multi_tax_levels.R", "config_cfmd_demo.yaml"]

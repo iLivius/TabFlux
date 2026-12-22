@@ -1,33 +1,43 @@
-# Report figures: saving them at presentation quality, and the per-class
-# SHAP figure.
-#
-# Part 1 - saving. The figures inside the HTML report are sized for the
-# report: fine to read on screen, too small and too coarse to drop into a
-# slide or a manuscript. save_report_figure() writes the same plot again,
-# larger and at print resolution, into a figures/ folder next to the run's
-# metrics/, in two formats:
-#
-#   PNG  raster, 300 dpi - for slides, posters and anything that wants pixels;
-#   SVG  vector          - for a manuscript figure, because it can be scaled or
-#                          edited (fonts, colours, panel order) in Inkscape or
-#                          Illustrator without going blurry.
-#
-# Part 2 - which taxa drive each class. shap_class_summary() condenses the
-# per-sample SHAP values of the final model into one row per taxon x class, and
-# plot_shap_by_class() draws the strongest taxa of each class from that table.
-# See the comment above shap_class_summary() for why the figure shows mean |phi|
-# and a correlation-based direction instead of the signed mean.
-# label_features() puts readable names on the axes of this figure and of the
-# notebook's importance bar charts (at ASV level: ID + last two named ranks).
-#
-# Sourced by analysis/tabflux.qmd; tested by tests/test_figure_helpers.R and
-# tests/test_summary_helpers.R. The saving helpers fail softly: a run
-# without ggplot2 or svglite loses the exported copies, never the analysis.
+# =============================================================================
+# Figure helpers: reusable copies of the result figures, and the per-class
+# SHAP figure (R/tabflux_figure_helpers.R)
+# =============================================================================
+# Why: the report's own figure files have numbered names and one size
+#   (report_parts/<step>/fig_01.png, ..., 10 x 7 in). For slides and
+#   manuscripts, the main result figures are also written to figures/ in the
+#   run folder (next to metrics/), under stable descriptive names, in two
+#   formats: PNG at 300 dpi (slides, posters) and SVG (vector: it scales, and
+#   fonts, colours and panels can be edited in Inkscape or Illustrator without
+#   blurring). The second part answers "which taxa drive each class?" from the
+#   SHAP values of the best model (per sample, how far each taxon moved each
+#   class's predicted probability): strength = mean absolute SHAP value,
+#   direction = sign of the rank correlation between the taxon's value and
+#   its SHAP value, because the signed mean cancels out (see "Per-class SHAP
+#   figure" below).
+# Used by: step 02 (scripts/steps/02_methods_and_libraries.R) sources this
+#   file; steps 14, 15 and 19 export their main result figures with
+#   show_and_save_figure() (names in docs/reference/output.md; step 14's
+#   other figures stay in the report only); step 19 also calls
+#   shap_class_summary(), plot_shap_by_class() and label_features(). Tested by
+#   tests/test_figure_helpers.R, and by tests/test_summary_helpers.R for
+#   save_report_figure().
+# Main functions:
+#   show_and_save_figure() - print a figure into the report and export it;
+#   save_report_figure()   - write the PNG and SVG copies to figures/;
+#   shap_class_summary()   - SHAP values -> one row per taxon x class;
+#   plot_shap_by_class()   - bars of the strongest taxa of each class;
+#   label_features()       - model column names -> readable taxon labels.
+# Needs: report_note() (R/tabflux_config_helpers.R, sourced before this file
+#   in step 02), dplyr, ggplot2, and svglite for the SVG copies. An export
+#   never stops the run: a copy that cannot be written is skipped.
+# =============================================================================
 
 
-# Create (once) the figures/ folder of a run and return its path.
-# Input:  save_dir - the run folder (the same one metrics/ lives in).
-# Output: the path, invisibly. Safe to call repeatedly.
+# The figures/ folder of a run: created on first use, its path returned.
+# Input:  save_dir - the run folder (set in step 03; metrics/ lives there too).
+# Output: the folder's path, returned invisibly (not printed at the console
+#         or into the report). Safe to call repeatedly.
+# Used by save_report_figure() below.
 tabflux_figure_dir <- function(save_dir) {
   path <- file.path(save_dir, "figures")
   if (!dir.exists(path)) dir.create(path, recursive = TRUE, showWarnings = FALSE)
@@ -35,24 +45,36 @@ tabflux_figure_dir <- function(save_dir) {
 }
 
 
-# Write one ggplot as PNG + SVG at presentation size.
+# Write one ggplot to figures/ as PNG + SVG: the reusable copy of a report
+# figure.
 #
-# Input:  plot     - a ggplot object (anything ggplot2::ggsave accepts);
+# Input:  plot     - a ggplot object (anything ggplot2::ggsave() accepts);
+#                    NULL (e.g. plot_shap_by_class() with nothing to draw)
+#                    writes nothing;
 #         name     - file stem, no extension. Keep it descriptive and stable:
-#                    these names are what a user cites in a slide deck, and the
-#                    documentation links to them by name;
+#                    users cite these names in slides, and the documentation
+#                    lists them by name;
 #         save_dir - the run folder; the files land in its figures/ subfolder;
 #         width, height - inches. The defaults suit a 16:9 slide;
-#         dpi      - raster resolution for the PNG. 300 is print quality.
-# Output: character vector of the files written (invisibly). Failures are
-#         reported as a message and never stop the run: an exported copy is a
-#         convenience, and losing it must not cost a four-hour analysis.
+#         dpi      - resolution of the PNG. 300 is print quality.
+# Output: the paths of the files written, invisibly. Without ggplot2 nothing
+#         is written, without svglite only the PNG. A failed write is skipped,
+#         with a note (report_note()) when neither file could be written: an
+#         exported copy is a convenience and must never stop a long run.
+# Called by show_and_save_figure() below.
 save_report_figure <- function(plot, name, save_dir, width = 10, height = 6.5, dpi = 300) {
   if (is.null(plot) || !requireNamespace("ggplot2", quietly = TRUE)) return(invisible(character(0)))
   dir_path <- tabflux_figure_dir(save_dir)
+  # File path without extension. Each run of characters other than letters,
+  # digits, ".", "_" and "-" becomes one "_" ("my figure/name" ->
+  # my_figure_name): a plain file name, and a "/" cannot point into a
+  # subfolder or outside figures/.
   stem <- file.path(dir_path, gsub("[^A-Za-z0-9._-]+", "_", name))
   written <- character(0)
 
+  # The PNG copy (both copies get a white background, bg). ggsave()'s messages
+  # and warnings are muted and an error is caught by try(), so a failed
+  # export never stops the step.
   ok <- try(suppressMessages(suppressWarnings(
     ggplot2::ggsave(paste0(stem, ".png"), plot, width = width, height = height, dpi = dpi, bg = "white")
   )), silent = TRUE)
@@ -66,15 +88,20 @@ save_report_figure <- function(plot, name, save_dir, width = 10, height = 6.5, d
     if (!inherits(ok, "try-error")) written <- c(written, paste0(stem, ".svg"))
   }
 
+  # Neither copy written: a note (in the report during a run), not an error.
   if (!length(written)) report_note("Could not export the figure '", name, "'; the report copy is unaffected.")
   invisible(written)
 }
 
 
-# Print a plot into the report AND export it, in one call.
-# Saves writing `print(p)` and `save_report_figure(p, ...)` side by side at every
-# figure, which is how one of the two ends up forgotten.
-# Input/Output: as save_report_figure(); the plot is printed as a side effect.
+# Print a figure into the report and export it, in one call.
+# One call instead of print(p) next to save_report_figure(p, ...) at every
+# figure, so the export cannot be forgotten.
+# Input/Output: as save_report_figure(). Printing puts the figure in the
+#   report (on screen when the steps are run by hand).
+# Used by step 14 (per_group_balanced_accuracy, out_of_fold_by_class,
+# calibration_curve), step 15 (internal_test_by_class) and step 19
+# (importance_<method>, importance_by_class).
 show_and_save_figure <- function(plot, name, save_dir, width = 10, height = 6.5, dpi = 300) {
   print(plot)
   save_report_figure(plot, name, save_dir, width = width, height = height, dpi = dpi)
@@ -86,15 +113,19 @@ show_and_save_figure <- function(plot, name, save_dir, width = 10, height = 6.5,
 # What a SHAP value is here: phi = how far one taxon's value in one sample
 # moved the model's predicted probability of one class away from the model's
 # average prediction (positive = towards that class, negative = away from it).
-# The notebook computes one phi per sample x taxon x class for the final model.
+# Step 19 computes one phi per explained sample x taxon x class for the best
+# model (explained samples = its training samples, all or a random subset).
 #
 # Why the figure does not plot the signed mean of phi. SHAP values are measured
 # against the average prediction, so over the explained samples a taxon's
 # pushes up (in samples where it is abundant) and down (in samples where it is
 # rare or absent) largely cancel. The signed mean then sits near zero even for
-# a taxon the model leans on heavily, and hides it. On the cFMD category run,
-# S. thermophilus on dairy has a signed mean of -0.001 but a mean |phi| of
-# 0.114, the strongest taxon of the run.
+# a taxon the model leans on heavily, which hides it, and its sign is not a
+# reliable direction. In the cFMD case study (config_cfmd_category.yaml),
+# S. thermophilus for dairy, the strongest taxon of the run, has a mean |phi|
+# of about 0.11 and a signed mean within 0.01 of zero; L. cremoris for dairy
+# has a negative signed mean although samples with more of it get a higher
+# P(dairy).
 #
 # So each taxon x class is described by two separate numbers:
 #   strength  = mean |phi|: how far the taxon moves P(class), up or down;
@@ -106,9 +137,10 @@ show_and_save_figure <- function(plot, name, save_dir, width = 10, height = 6.5,
 #               P(class).
 
 # The three direction labels and their bar colours, kept in one place so the
-# summary table and the figure always use the same wording. Blue and red stay
-# distinguishable for the common forms of colour blindness; grey marks taxa
-# whose direction cannot be measured.
+# summary table (column direction) and the figure always use the same wording.
+# Blue and red stay distinguishable for the common forms of colour blindness;
+# grey marks taxa whose direction cannot be measured.
+# Used by shap_class_summary() (labels) and plot_shap_by_class() (colours).
 shap_direction_colours <- c(
   "more of it: higher P(class)" = "#1f78b4",
   "more of it: lower P(class)"  = "#e31a1c",
@@ -117,17 +149,21 @@ shap_direction_colours <- c(
 
 
 # Spearman correlation between a taxon's value and its phi, for one taxon x
-# class. Used only by shap_class_summary() below.
+# class: the direction in shap_class_summary() below, its only caller.
 # Input:  value - the taxon's value the model saw, one per explained sample;
 #         phi   - the matching SHAP values.
 # Output: one number between -1 and 1, or NA when fewer than two samples have
 #         both numbers, or when either of them is the same in every sample (a
-#         taxon absent from all explained samples, or a phi that never moves):
-#         a correlation is undefined then, and there is no direction to report.
+#         phi that never moves, or a taxon absent from all explained samples,
+#         whose value is then constant under every normalisation but
+#         tss_clr): a correlation is undefined then, and there is no direction
+#         to report.
 shap_direction_rho <- function(value, phi) {
+  # Keep the samples where both numbers are known (drops NA, NaN and Inf).
   both_known <- is.finite(value) & is.finite(phi)
   value <- value[both_known]
   phi <- phi[both_known]
+  # Too few samples, or nothing varies: no correlation, so no direction.
   if (length(value) < 2) return(NA_real_)
   if (stats::var(value) == 0 || stats::var(phi) == 0) return(NA_real_)
   stats::cor(value, phi, method = "spearman")
@@ -136,19 +172,22 @@ shap_direction_rho <- function(value, phi) {
 
 # Condense per-sample SHAP values into one row per taxon x class.
 #
-# Input:  shap_long - one row per sample x taxon x class, with the columns
-#           feature      taxon (model feature) name;
+# Input:  shap_long - one row per explained sample x taxon x class, with the
+#         columns
+#           feature      taxon (model column) name;
 #           class        target class the phi refers to;
 #           phi          SHAP value (change in predicted probability);
 #           value_model  the taxon's value the model saw in that sample, after
-#                        the run's normalisation (e.g. CLR).
-#         The notebook builds this table as shap_export, the same table it
-#         writes to metrics/shap_values.csv, so a finished run can also be
-#         re-summarised from that file.
+#                        the run's normalisation (preprocessing.normalization,
+#                        e.g. tss_log).
+#         Step 19 passes shap_export, the table it also writes to
+#         metrics/shap_values.csv, so a finished run can be re-summarised
+#         from that file.
 # What it does: groups the rows by taxon and class and computes, per group,
 #         the signed mean, the mean absolute value and the Spearman direction
 #         (see the section comment above), then turns the direction into one of
-#         the three labels of shap_direction_colours.
+#         the three labels of shap_direction_colours. Stops with an error when
+#         a needed column is missing.
 # Output: data frame, one row per taxon x class, sorted by class and then by
 #         strength (strongest taxon first), with the columns
 #           feature, class,
@@ -156,9 +195,11 @@ shap_direction_rho <- function(value, phi) {
 #           mean_abs_phi   strength,
 #           direction_rho  Spearman correlation, NA when there is no variation,
 #           direction      text label.
-#         The notebook writes it to metrics/shap_class_contributions.csv and
-#         passes it to plot_shap_by_class().
+#         Step 19 writes it to metrics/shap_class_contributions.csv and passes
+#         it to plot_shap_by_class().
 shap_class_summary <- function(shap_long) {
+  # A table that lacks one of the four columns stops here, naming the missing
+  # ones, rather than with an unclear error inside dplyr.
   needed_cols <- c("feature", "class", "phi", "value_model")
   missing_cols <- setdiff(needed_cols, names(shap_long))
   if (length(missing_cols) > 0) {
@@ -198,10 +239,11 @@ shap_class_summary <- function(shap_long) {
 
 # Turn model column names into the labels the figures show.
 #
-# Why: the models see sanitised column names ("ASV.2743823e7602",
-# "Duganella.other"; sanitize_feature_names() in the notebook). The figures
-# show the label made in the "import" chunk instead: the original taxon name,
-# and at ASV level the ID with the last two named ranks of its taxonomy
+# Why: the models see sanitised column names, i.e. made into valid R names by
+# sanitize_feature_names() (defined in step 03, run in step 05):
+# "ASV.2743823e7602", "Duganella.other". The figures show the label step 05
+# stores in feature_name_map instead: the original taxon name, and at ASV
+# level the ID with the last two named ranks of its taxonomy
 # ("ASV_2743823e7602 (o__Hyphomicrobiales--other; f__Rhizobiaceae)").
 # Input:  features - model column names;
 #         labels   - named character vector, label per model name (built from
@@ -209,11 +251,12 @@ shap_class_summary <- function(shap_long) {
 #                    feature_label), or NULL.
 # Output: the labels, same order as features. A feature with no label, or
 #         labels = NULL, keeps its own name, so a figure never shows "NA".
-# Used by plot_shap_by_class() below and by the importance bar charts of the
-# notebook's Feature Importance chunk.
+# Used by plot_shap_by_class() below and by the importance bar charts of
+# step 19 (scripts/steps/19_feature_importance.R).
 label_features <- function(features, labels = NULL) {
   features <- as.character(features)
   if (is.null(labels)) return(features)
+  # Look each name up; a name missing from labels gives NA and keeps itself.
   found <- unname(labels[features])
   ifelse(is.na(found), features, found)
 }
@@ -229,7 +272,8 @@ label_features <- function(features, labels = NULL) {
 #         positive_class - binary targets only: the class whose panel is drawn.
 #                          With two classes the phi of one class is the mirror
 #                          image of the other's, so one panel says it all; the
-#                          configured positive class keeps the figure pointing
+#                          run's positive class (dataset.positive_class, or the
+#                          smaller class; step 06) keeps the figure pointing
 #                          the same way as the metrics. NULL, "" or a name that
 #                          is not a class fall back to the alphabetically first
 #                          class;
@@ -244,11 +288,12 @@ label_features <- function(features, labels = NULL) {
 #         shows only the taxon's label, looked up from that bar label.
 #         The x axis is shared by all panels, so bar lengths compare across
 #         classes as well as within one.
-# Output: a ggplot object, or NULL (with a message) when the table is empty.
-#         The notebook prints and saves it as "importance_by_class" with
-#         show_and_save_figure().
+# Output: a ggplot object, or NULL (with a note, report_note()) when the table
+#         is empty. Step 19 prints and saves it as "importance_by_class" with
+#         show_and_save_figure(), 11 in wide and taller for each row of panels.
 plot_shap_by_class <- function(summary, method_label, top_n = NULL, positive_class = NULL,
                                feature_labels = NULL) {
+  # No SHAP rows: a note instead of an empty figure.
   if (is.null(summary) || nrow(summary) == 0) {
     report_note("plot_shap_by_class(): no SHAP values to draw.")
     return(NULL)
@@ -258,7 +303,8 @@ plot_shap_by_class <- function(summary, method_label, top_n = NULL, positive_cla
   classes <- sort(unique(as.character(summary$class)))
   is_binary <- length(classes) == 2L
   if (is_binary) {
-    # isTRUE() is FALSE for NULL, NA and "", so all three fall back to classes[1].
+    # isTRUE() is FALSE for NULL, NA and "", so all three fall back to
+    # classes[1], the alphabetically first class.
     if (isTRUE(positive_class %in% classes)) {
       panel_classes <- positive_class
     } else {
@@ -293,6 +339,8 @@ plot_shap_by_class <- function(summary, method_label, top_n = NULL, positive_cla
                                   as.character(top_rows$bar_id))
   axis_label <- function(bar_ids) unname(taxon_of_bar[bar_ids])
 
+  # The subtitle says how to read bar length and colour, so the figure reads
+  # on its own, also as an exported copy in a slide.
   plot_title <- paste0("Most influential taxa per class, ", method_label, " model")
   plot_subtitle <- paste0(
     "Bar length: mean |SHAP value|, how far the taxon moves P(class) on average, up or down.\n",
@@ -300,6 +348,8 @@ plot_shap_by_class <- function(summary, method_label, top_n = NULL, positive_cla
     "grey = no variation."
   )
 
+  # One bar per taxon x class, one panel per class, two panels per row.
+  # "free_y" gives each panel only its own taxa; the x axis stays shared.
   ggplot2::ggplot(top_rows, ggplot2::aes(x = mean_abs_phi, y = bar_id, fill = direction)) +
     ggplot2::geom_col(width = 0.7) +
     ggplot2::facet_wrap(~ class, ncol = 2, scales = "free_y") +

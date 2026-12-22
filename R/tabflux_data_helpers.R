@@ -1,55 +1,68 @@
-# Helpers for preparing abundance tables before modeling: stable feature IDs,
-# taxonomic aggregation, per-sample normalization, and alignment of a new
-# dataset (e.g. an external test set) to the training feature space.
-#
-# Every function here is stateless: nothing is estimated on one set of samples
-# and re-applied to another, so each sample is transformed on its own. The same
-# code path therefore works for the training data, an external test set and any
-# single sample that arrives later, and test samples cannot leak into training.
-#
-# Sourced by analysis/tabflux.qmd alongside the other R/tabflux_*_helpers.R files.
-# Where each function is used in the notebook (chunk names in quotes):
-#   "import"        – build_feature_matrix() calls taxon_assignments_at_rank()
-#                     + aggregate_counts_by_taxon() when a rank is requested,
-#                     or looks_like_sequences() + sequence_based_feature_ids()
-#                     at ASV level. Same helper for the external test set.
-#                     At ASV level it also keeps one taxonomy string per ASV
-#                     (taxonomy_string_per_feature()), which
-#                     feature_labels_with_taxonomy() turns into the figure
-#                     labels ("ASV_... (f__...; g__...)").
-#   "normalize"     – find_empty_samples() as a guard, then
-#                     normalize_abundance() on the training table.
-#   "external test" – align_features_to_reference(), then normalize_abundance()
-#                     with the same method/pseudocount as training.
-# tests/test_data_helpers.R exercises every function with tiny toy tables.
+# =============================================================================
+# Data helpers: from count tables to model features (R/tabflux_data_helpers.R)
+# =============================================================================
+# Why: a classifier needs one samples x features table in which each column
+#   names the same taxon or ASV in every dataset, and in which differences in
+#   sequencing depth are removed. These functions build that table from the
+#   input counts and taxonomy: stable ASV names, taxon names at one rank,
+#   counts summed per taxon, per-sample depth correction, and the matching of
+#   a new dataset to the training features.
+#   Design choice: no number is estimated from a set of samples. Each sample
+#   is transformed from its own reads only (the pseudocount is a fixed
+#   constant), so training data, an external test set and any later sample go
+#   through the same code, and test samples cannot leak into training.
+# Used by: step 02 (scripts/steps/02_methods_and_libraries.R) sources it.
+#   - step 05 (05_import_data.R): build_feature_matrix(), defined there and
+#     reused by step 18, calls the ID, taxonomy and aggregation functions; the
+#     step then makes the ASV figure labels;
+#   - step 08 (08_normalize_abundances.R): checks for empty samples, then
+#     normalizes the training table;
+#   - step 18 (18_external_test.R): build_feature_matrix() again for the
+#     external test set, then alignment and normalization.
+#   Tests: Rscript tests/test_data_helpers.R (from the repository root).
+# Main functions:
+#   sequence_based_feature_ids()   ASV sequences -> stable IDs "ASV_<12 hex>"
+#   looks_like_sequences()         are the feature names DNA sequences?
+#   taxon_assignments_at_rank()    taxa table -> one taxon name per feature
+#   aggregate_counts_by_taxon()    feature counts -> taxon counts at one rank
+#   taxonomy_string_per_feature()  taxa table -> one taxonomy string per ASV
+#   feature_labels_with_taxonomy() ASV figure labels "<ID> (<last two ranks>)"
+#   find_empty_samples()           samples with zero reads (step 08's guard)
+#   normalize_abundance()          raw counts -> depth-corrected values
+#   align_features_to_reference()  new dataset -> the training feature columns
+# Terms: ASV = amplicon sequence variant, one exact DNA sequence from a
+#   denoiser such as DADA2. Rank prefix = the "g__" in "g__Bacillus", which
+#   says which rank a taxonomy field holds.
+#   cFMD = the curated Food Metagenomic Data, public food metagenomes
+#   profiled with MetaPhlAn 4 into SGBs (species-level genome bins).
+# Packages: base R, plus digest for the md5 hashes (called as digest::digest()).
+# =============================================================================
 
 
 # ── Stable feature identifiers ────────────────────────────────────────────────
 
-# Turn ASV nucleotide sequences into short, deterministic feature IDs.
+# Turn ASV sequences into short IDs that are the same in every dataset.
 #
-# Why: IDs like "ASV_12" are numbered per dataset in input order, so the same
-# name means a different organism in two independently processed datasets and
-# joining on it silently matches unrelated features. The sequence is the only
-# identity an ASV has, but too long for a column name.
+# Why: IDs like "ASV_12" are numbered per dataset in input order, so one name
+# means different organisms in two datasets, and a join on it silently matches
+# unrelated features. The sequence is the ASV's real identity but too long for
+# a column name, so it is replaced by its md5 hash: a fixed-length fingerprint
+# that is always the same for the same text and almost never shared by two
+# different texts. Sequences are upper-cased and trimmed first ("acgt" and
+# "ACGT " give one ID).
 #
-# A hash (md5 here) is a fixed-length fingerprint computed from the text: the
-# same sequence always gives the same fingerprint, and two different sequences
-# almost never share one. So the ID is short and comes out the same in any
-# dataset, with no coordination between them. Sequences are upper-cased and
-# trimmed first, so "acgt" and "ACGT " give one ID.
-#
-# Input:  character vector of DNA sequences (one per feature), from the
-#         'sequence' column of the taxa table or from feature names that are
-#         themselves sequences (DADA2 style).
-# Output: character vector like "ASV_3f9c1a8b0e2d" (12 hex chars of the md5).
-#         12 hex chars = 48 bits: chance of any collision among ~400k sequences
-#         is < 0.1%, and uniqueness is asserted anyway. These become the column
-#         names of the modeling matrix (after sanitize_feature_names() in the
-#         notebook) and are what an ASV-level external test set is aligned on.
+# Input:  one DNA sequence per feature: the taxa table's 'sequence' column, or
+#         feature names that are sequences (see looks_like_sequences()).
+# Output: IDs like "ASV_3f9c1a8b0e2d": the first 12 hex characters of the md5
+#         (48 bits; under 0.1% chance of any collision among ~400k sequences,
+#         and a duplicate ID stops the run below anyway).
+# Called by build_feature_matrix() at ASV level: step 05 for the training data,
+# step 18 for the external test set, which is matched to training on these IDs.
 sequence_based_feature_ids <- function(sequences, prefix = "ASV_", n_chars = 12L) {
   sequences <- toupper(trimws(as.character(sequences)))
 
+  # md5 of the sequence text itself (serialize = FALSE), so any md5 tool gives
+  # the same hash outside R too.
   hashes <- vapply(
     sequences,
     function(s) digest::digest(s, algo = "md5", serialize = FALSE),
@@ -77,30 +90,30 @@ sequence_based_feature_ids <- function(sequences, prefix = "ASV_", n_chars = 12L
   ids
 }
 
-# Decide whether feature names are nucleotide sequences (canonical DADA2 output
-# uses the sequence itself as the name) rather than short IDs like "ASV_12".
+# Decide whether feature names are DNA sequences (canonical DADA2 output names
+# each ASV by its sequence) rather than short IDs like "ASV_12".
 #
-# Input:  the feature_id column of the counts table.
-# Output: one TRUE/FALSE for the whole vector — every name must be at least
-#         min_length letters long and contain only A/C/G/T/U/N (either case).
-#         50 is well below any real amplicon length, well above any ID.
-# Used by build_feature_matrix() ("import" chunk) when the taxa table has no
-# 'sequence' column, to decide whether the names can be hashed into stable IDs
-# or must stay dataset-local labels.
+# Input:  the feature IDs of the counts table (its first column).
+# Output: one TRUE/FALSE for the whole vector: TRUE only when every name is at
+#         least min_length characters of A/C/G/T/U/N (either case). 50 is well
+#         below any real amplicon length and well above any ID.
+# Called by build_feature_matrix() at ASV level when there is no 'sequence'
+# column to hash: TRUE -> the names are hashed into stable IDs
+# (sequence_based_feature_ids()); FALSE -> the input names are kept as they are.
 looks_like_sequences <- function(x, min_length = 50L) {
   x <- as.character(x)
   all(nchar(x) >= min_length & grepl("^[ACGTUNacgtun]+$", x))
 }
 
 
-# ── Taxonomic aggregation ─────────────────────────────────────────────────────
+# ── Taxon names at one rank ───────────────────────────────────────────────────
 
 # Position of each rank in a semicolon-delimited taxonomy string WITHOUT rank
 # prefixes ("Bacteria;Pseudomonadota;Gammaproteobacteria;...").
 # Field 1 is called "kingdom" here although SILVA labels it Domain
-# (Bacteria/Archaea); the position is what matters. The names double as the
-# accepted rank keys (dataset.tax_level minus "asv"), which both taxon_*
-# functions below validate against.
+# (Bacteria/Archaea); only the position matters. The names are also the rank
+# keys the two taxon_*() functions below accept; the config's dataset.tax_level
+# offers phylum to species of them (checked in step 03).
 taxonomy_rank_positions <- c(
   kingdom = 1L, phylum = 2L, class = 3L, order = 4L,
   family = 5L, genus = 6L, species = 7L
@@ -111,37 +124,39 @@ taxonomy_rank_positions <- c(
 # MetaFlux, UNITE and Kraken2-based tables write them.
 # Why prefixes beat positions: reference databases do not agree on how many
 # ranks sit above the genus. SILVA 144 adds a kingdom after the domain
-# (d__;k__;p__;...), PR2 has supergroup, division and subdivision
-# (d__;sg__;dv__;sbd__;c__;...), and the gyrB reference starts with a bare gene
-# tag ("gyrB" or "other"). Counted by position, the sixth field of those strings
-# is the family or the order, not the genus. A prefix names its rank wherever
-# the field sits.
-# Only the ranks TabFlux can model are listed. Other prefixes (PR2's sg__, dv__,
-# sbd__; MetaPhlAn's t__) and unprefixed fields (the gyrB gene tag) are never
-# looked up. The kingdom also accepts the domain (d__): see taxonomy_field().
+# (d__;k__;p__;..., as in the amplicon demo), PR2 has supergroup, division and
+# subdivision (d__;sg__;dv__;sbd__;c__;...), and the gyrB reference starts with
+# a bare gene tag ("gyrB" or "other"). Counted by position, the sixth field of
+# those strings is the family or the order, not the genus. A prefix names its
+# rank wherever the field sits.
+# Only these seven ranks are looked up. Other prefixes (PR2's sg__, dv__, sbd__;
+# MetaPhlAn's t__) and unprefixed fields (the gyrB gene tag) are never looked
+# up as a rank (the ASV figure labels may still show them). The kingdom also
+# accepts the domain (d__): see taxonomy_field().
 taxonomy_rank_prefixes <- c(
   kingdom = "k__", phylum = "p__", class = "c__", order = "o__",
   family = "f__", genus = "g__", species = "s__"
 )
 
-# Turn placeholder taxon labels into NA and strip QIIME rank prefixes.
+# Turn placeholder taxon labels into NA and strip one-letter rank prefixes.
 #
-# Why: "uncultured", "unassigned" or a bare "g__" are not taxa — they mean the
+# Why: "uncultured", "unassigned" or a bare "g__" are not taxa: they mean the
 # classifier could not name the organism. Kept as names, every unnamed genus in
-# the dataset would pool into one fake taxon "uncultured". They become NA here,
-# which the aggregation step drops and reports. Real prefixed names
-# ("g__Bacillus") keep the name itself.
+# the dataset would pool into one fake taxon "uncultured". As NA they are
+# dropped (and counted) by aggregate_counts_by_taxon(). A real prefixed name
+# keeps the name itself ("g__Bacillus" -> "Bacillus").
 #
-# Input:  character vector of labels — one rank column of the taxa table, or
-#         one field of a taxonomy string.
+# Input:  labels: one rank column of the taxa table, or fields of taxonomy
+#         strings.
 # Output: same length; NA for placeholders, otherwise the cleaned name.
-# Called only from taxonomy_field() and taxon_assignments_at_rank().
-# Placeholders are matched case-insensitively; extend the list if a new
-# classifier or database introduces another "no name" label.
+# Called by taxonomy_field(), taxon_assignments_at_rank() and
+# feature_labels_with_taxonomy(). Placeholders are matched ignoring case;
+# extend the list if a classifier or database uses another "no name" label.
 clean_taxon_labels <- function(x) {
   x <- trimws(as.character(x))
   # QIIME-style prefixes: "g__Bacillus" -> "Bacillus"; a bare "g__" -> "".
   x <- sub("^[a-zA-Z]__", "", x)
+  # Placeholder = empty (e.g. what a bare prefix leaves) or a "no name" word.
   placeholder <- !nzchar(x) | tolower(x) %in% c(
     "na", "nan", "null", "none", "unknown", "unclassified", "unassigned",
     "uncultured", "unidentified", "metagenome", "uncultured bacterium",
@@ -154,35 +169,32 @@ clean_taxon_labels <- function(x) {
 # Build species names from the genus and the species cell.
 #
 # Why: tools disagree on what the species cell holds.
-#   * The epithet only ("niveus"), as DADA2's addSpecies writes it and as the
-#     cFMD loader stores it. The same epithet recurs in unrelated genera, so it
-#     is paired with the genus: "Streptomyces niveus". Merging on the bare
-#     epithet would pool unrelated organisms.
+#   * The epithet only ("niveus"), as DADA2's addSpecies and the cFMD loader
+#     (R/tabflux_cfmd_helpers.R) write it. The same epithet recurs in unrelated
+#     genera, so it is paired with the genus: "Streptomyces niveus".
 #   * The whole name ("Candida_haemuloni", "Bacteroides fragilis"), as MetaFlux,
-#     UNITE, GTDB and Kraken2 write it. It is kept as it is: pairing it with the
-#     genus again would give "Candida Candida_haemuloni".
-# A cell holds the whole name when it starts with the genus followed by a space
-# or an underscore. The comparison is case-sensitive, so the genus "Bacillus"
-# never matches an epithet that happens to begin with "bacillus". Two
-# decorations are ignored for this comparison only (the names themselves are
-# never changed):
+#     UNITE, GTDB and Kraken2 write it. It is kept as it is: pairing it again
+#     would give "Candida Candida_haemuloni".
+# The cell holds the whole name when it starts with the genus plus a space or
+# an underscore. The test is case-sensitive, so the genus "Bacillus" never
+# matches an epithet that begins with "bacillus". Two decorations are ignored
+# for the test only (the names themselves are never changed):
 #   * SILVA 144's "--other" after a genus ("a clade that does not contain the
 #     type of the genus"): MetaFlux writes g__Lactobacillus--other next to
 #     s__Lactobacillus iners;
 #   * a leading "Candidatus " (provisional names), which NCBI and Kraken2 put
 #     on the species but not always on the genus: g__Filomicrobium next to
 #     s__Candidatus Filomicrobium marinum.
-# Whole names whose first word is another genus (NCBI keeps some species under
-# a former genus: g__Halopseudomonas, s__Pseudomonas denitrificans) are still
-# paired with the genus. The label is longer than needed but still unique, so
-# no two taxa are merged.
+# A whole name under another genus (NCBI keeps some species under a former
+# genus: g__Halopseudomonas, s__Pseudomonas denitrificans) is still paired
+# with the genus: longer than needed, but unique, so no two taxa are merged.
 #
-# Input:  genus, species_cell – character vectors of the same length, already
-#         cleaned by clean_taxon_labels() (NA = unassigned).
-# Output: character vector of species names; NA where the genus or the species
-#         cell is missing (an epithet without its genus names nothing).
-# Called by taxon_from_taxonomy_string() and taxon_assignments_at_rank(), so the
-# two input forms (taxonomy string, rank columns) build species the same way.
+# Input:  genus, species_cell - same length, already cleaned by
+#         clean_taxon_labels() (NA = unassigned).
+# Output: species names; NA where the genus or the species cell is missing (an
+#         epithet without its genus names nothing).
+# Called by taxon_from_taxonomy_string() and taxon_assignments_at_rank(), so
+# both input forms (taxonomy string, rank columns) build species the same way.
 species_from_genus_and_cell <- function(genus, species_cell) {
   genus <- as.character(genus)
   species_cell <- as.character(species_cell)
@@ -203,6 +215,8 @@ species_from_genus_and_cell <- function(genus, species_cell) {
       startsWith(cell_compared, paste0(genus_compared, "_"))
   )
 
+  # "<Genus> <epithet>" by default; a whole name is kept as it is; NA where a
+  # part is missing.
   species <- paste(genus, species_cell)
   species[whole_name] <- species_cell[whole_name]
   species[missing_part] <- NA_character_
@@ -225,8 +239,9 @@ species_from_genus_and_cell <- function(genus, species_cell) {
 # Output: the cleaned field (clean_taxon_labels()), or NA. For "species" this is
 #         the species field as written (epithet or whole name); the caller
 #         combines it with the genus.
-# Called only by taxon_from_taxonomy_string(), once per string.
+# Called only by taxon_from_taxonomy_string(), once per string and rank.
 taxonomy_field <- function(taxonomy_string, rank_key) {
+  # A missing or empty string names no rank.
   if (is.na(taxonomy_string) || !nzchar(taxonomy_string)) return(NA_character_)
   parts <- trimws(strsplit(taxonomy_string, ";", fixed = TRUE)[[1]])
 
@@ -240,17 +255,17 @@ taxonomy_field <- function(taxonomy_string, rank_key) {
     }
     value <- field_with(taxonomy_rank_prefixes[[rank_key]])
     # The kingdom falls back to the domain: SILVA 138, GTDB and PR2 strings
-    # start with d__ and have no k__, and the top rank is what "kingdom" has
-    # always meant in TabFlux (see taxonomy_rank_positions).
+    # start with d__ and have no k__, and "kingdom" means the top rank in
+    # TabFlux (see taxonomy_rank_positions).
     if (rank_key == "kingdom" && is.na(value)) value <- field_with("d__")
     return(value)
   }
 
-  # By position. Fields are indexed strictly by POSITION. Removing empty fields
-  # first would silently shift every deeper rank up one slot whenever a middle
-  # rank is blank (e.g. "Bacteria;;Gammaproteobacteria"), aggregating counts
-  # under the wrong taxon. An empty field at the requested rank simply means
-  # "unassigned there" -> NA. A string too short to reach the rank -> NA.
+  # By position, strictly. Empty fields are NOT removed first: that would shift
+  # every deeper rank up one slot whenever a middle rank is blank (e.g.
+  # "Bacteria;;Gammaproteobacteria") and sum counts under the wrong taxon. An
+  # empty field at the requested rank means "unassigned there" -> NA; so does a
+  # string too short to reach the rank.
   position <- taxonomy_rank_positions[[rank_key]]
   if (length(parts) < position) return(NA_character_)
   clean_taxon_labels(parts[[position]])
@@ -258,18 +273,19 @@ taxonomy_field <- function(taxonomy_string, rank_key) {
 
 # Extract the taxon name at one rank from taxonomy strings.
 #
-# Input:  character vector of semicolon-delimited taxonomy strings, and a rank
-#         key ("kingdom" ... "species"). Each string is read by its rank
-#         prefixes when it has them, otherwise by position (taxonomy_field()).
-# Output: character vector of taxon names; NA where the string does not name
-#         that rank. For "species" the genus and the species field are combined
-#         by species_from_genus_and_cell(): "<Genus> <epithet>" (e.g.
+# Input:  semicolon-delimited taxonomy strings, one per feature, and a rank key
+#         ("kingdom" ... "species"). Each string is read by its rank prefixes
+#         when it has them, otherwise by position (taxonomy_field()).
+# Output: taxon names; NA where a string does not name that rank. For "species"
+#         the genus and species fields are combined by
+#         species_from_genus_and_cell(): "<Genus> <epithet>" (e.g.
 #         "Streptomyces niveus"), or the whole name when the field holds it.
 # Called by taxon_assignments_at_rank() when the taxa table has no column for
 # the REQUESTED rank, even if it has others: a table with a Genus but no Species
-# column comes here at species level. Usually a legacy single-file layout with a
-# trailing 'taxonomy' column (the shape of MetaFlux's asv_table.txt), or a
-# three-file taxa table carrying only that string.
+# column comes here at species level. Typical inputs: the trailing 'taxonomy'
+# column of the single-file layout (MetaFlux's asv_table_seqs.txt, read this
+# way by the amplicon demo), or a three-file taxa table holding only that
+# string.
 taxon_from_taxonomy_string <- function(taxonomy_strings, rank_key) {
   rank_key <- tolower(rank_key)
   # Check the name before looking it up: `[[` on an unknown name aborts with
@@ -292,26 +308,28 @@ taxon_from_taxonomy_string <- function(taxonomy_strings, rank_key) {
   fields_at(rank_key)
 }
 
-# Extract the taxon name at one rank from a taxon table.
+# Extract the taxon name at one rank for every feature of a taxa table.
 #
-# Input:  a data.frame from the three-file input layout. It may carry explicit
-#         rank columns (Kingdom ... Species, as MetaFlux writes them), a
-#         "taxonomy" string column, or both. Rank columns win: they are already
-#         parsed and unambiguous.
-# Output: character vector of taxon names (NA = unassigned at that rank), one
-#         per row of the table. Species is "<Genus> <epithet>", or the whole
-#         name when the Species column already holds it (see
-#         species_from_genus_and_cell()). Row order
-#         must match the counts table; the notebook lines the two up by
-#         feature_id before calling build_feature_matrix(), which passes this
-#         vector straight into aggregate_counts_by_taxon().
+# Input:  taxa_df - the taxa table, one row per feature, in the row order of
+#                   the counts table (steps 05 and 18 line the two up by
+#                   feature ID with match(); in the single-file layout both
+#                   come from one table). It may carry rank columns (Kingdom
+#                   ... Species, as MetaFlux writes them), a 'taxonomy' string
+#                   column, or both. Rank columns win: they are already parsed
+#                   and unambiguous.
+#         rank_key - "kingdom" ... "species" (tax_level_key, set in step 03).
+# Output: one taxon name per row (NA = unassigned at that rank). Species is
+#         "<Genus> <epithet>", or the whole name when the Species column holds
+#         it (species_from_genus_and_cell()).
+# Called by build_feature_matrix() (steps 05 and 18) when counts are summed to
+# a rank; the result goes straight into aggregate_counts_by_taxon().
 taxon_assignments_at_rank <- function(taxa_df, rank_key) {
   rank_key <- tolower(rank_key)
   if (!rank_key %in% names(taxonomy_rank_positions)) {
     stop("Unknown taxonomic rank: ", rank_key)
   }
 
-  # Case-insensitive lookup of the rank columns so "Genus" and "genus" both work.
+  # Case-insensitive lookup of the rank columns: "Genus" and "genus" both work.
   find_col <- function(name) {
     hit <- which(tolower(names(taxa_df)) == tolower(name))
     if (length(hit)) taxa_df[[hit[1]]] else NULL
@@ -336,8 +354,8 @@ taxon_assignments_at_rank <- function(taxa_df, rank_key) {
     return(clean_taxon_labels(rank_col))
   }
 
-  # No rank columns: fall back to parsing the taxonomy string
-  # (which applies clean_taxon_labels to each field itself).
+  # No column for this rank: read it from the taxonomy string instead
+  # (taxonomy_field() cleans each field itself).
   tax_col <- find_col("taxonomy")
   if (is.null(tax_col)) {
     stop("Taxon table has neither a '", rank_key, "' column nor a 'taxonomy' column.")
@@ -354,8 +372,8 @@ taxon_assignments_at_rank <- function(taxa_df, rank_key) {
 # each ASV's taxonomy (feature_labels_with_taxonomy() below), and need one
 # string per ASV to read them from.
 # Input:  the taxa table of the feature rows, as build_feature_matrix()
-#         ("import" chunk) receives it: a 'taxonomy' string column, rank columns
-#         (Kingdom ... Species, as DADA2's assignTaxonomy writes them), or both.
+#         receives it: a 'taxonomy' string column, rank columns (Kingdom ...
+#         Species, as DADA2's assignTaxonomy writes them), or both.
 # Output: character vector, one string per row of the table:
 #           - the 'taxonomy' column as it is, when the table has one. It wins
 #             over the rank columns because it carries the whole lineage, while
@@ -366,7 +384,11 @@ taxon_assignments_at_rank <- function(taxa_df, rank_key) {
 #             given the prefix of its column's rank. A value that already has a
 #             prefix keeps it; an empty or NA cell is left out;
 #           - NULL when the table has neither: there is no taxonomy to show.
-# Called by build_feature_matrix() at ASV level only.
+# Called by build_feature_matrix() at ASV level only. Not for cFMD input: its
+# SGB feature names already carry the genus and species when the lineage names
+# them (e.g. "Lactococcus_lactis__SGB7985"; see cfmd_lineage_to_taxa() in
+# R/tabflux_cfmd_helpers.R). Step 05 passes the result to
+# feature_labels_with_taxonomy().
 taxonomy_string_per_feature <- function(taxa_df) {
   # Case-insensitive column lookup, as in taxon_assignments_at_rank().
   find_col <- function(name) {
@@ -387,6 +409,8 @@ taxonomy_string_per_feature <- function(taxa_df) {
   }
   if (!length(rank_values)) return(NULL)
 
+  # One string per feature row: its non-empty rank values, top rank first,
+  # joined by ";".
   n_rows <- nrow(taxa_df)
   strings <- character(n_rows)
   for (i in seq_len(n_rows)) {
@@ -407,9 +431,10 @@ taxonomy_string_per_feature <- function(taxa_df) {
 #
 # Why: ASV IDs are stable across datasets but unreadable in a figure. The
 # label keeps the ID, so a bar can be traced back to the tables, and adds the
-# deepest two ranks the classifier could name:
+# deepest two ranks the classifier could name. Two ASVs of the amplicon demo,
+# the second named only down to the family:
 #   "ASV_a0b1f105f827 (f__Comamonadaceae; g__Variovorax)"
-#   "ASV_2743823e7602 (o__Hyphomicrobiales--other; f__Rhizobiaceae)"   (named to family only)
+#   "ASV_2743823e7602 (o__Hyphomicrobiales--other; f__Rhizobiaceae)"
 # The deepest named rank differs from ASV to ASV, so the rank prefixes stay:
 # they tell whether the last name is a genus, a family or an order.
 # A field counts as named when clean_taxon_labels() keeps it, the same rule as
@@ -417,15 +442,16 @@ taxonomy_string_per_feature <- function(taxa_df) {
 # placeholders ("g__uncultured", "Unassigned") are skipped. Strings without
 # prefixes show their last two named fields as written ("Luteimonas;
 # terricola").
-# Input:  feature_ids      - the feature names, before sanitize_feature_names();
+# Input:  feature_ids      - the original feature names (before
+#                            sanitize_feature_names() made them column names);
 #         taxonomy_strings - one semicolon-delimited taxonomy per ID, same
 #                            order (from taxonomy_string_per_feature()); NA
 #                            allowed;
 #         n_ranks          - how many of the deepest named ranks to show.
 # Output: character vector of labels, same order as feature_ids;
 #         "<ID> (unclassified)" when a string names no rank at all.
-# Used by the "import" chunk to fill feature_name_map$feature_label, which the
-# importance figures show on their axes.
+# Called by step 05 to fill feature_name_map$feature_label; step 19 puts these
+# labels on the axes of its importance figures.
 feature_labels_with_taxonomy <- function(feature_ids, taxonomy_strings, n_ranks = 2L) {
   feature_ids <- as.character(feature_ids)
   taxonomy_strings <- as.character(taxonomy_strings)
@@ -433,7 +459,7 @@ feature_labels_with_taxonomy <- function(feature_ids, taxonomy_strings, n_ranks 
     stop("feature_labels_with_taxonomy: one taxonomy string is needed per feature ID.")
   }
 
-  # deepest_named(s): the last n_ranks named fields of one string, joined by "; ".
+  # deepest_named(s): the last n_ranks named fields of a string, joined by "; ".
   deepest_named <- function(s) {
     if (is.na(s) || !nzchar(trimws(s))) return("unclassified")
     fields <- trimws(strsplit(s, ";", fixed = TRUE)[[1]])
@@ -447,22 +473,24 @@ feature_labels_with_taxonomy <- function(feature_ids, taxonomy_strings, n_ranks 
   paste0(feature_ids, " (", ranks_shown, ")")
 }
 
+# ── Summing counts per taxon ──────────────────────────────────────────────────
+
 # Sum feature counts into taxon counts at one rank.
 #
-# Input:  counts    – data.frame/matrix, rows = features, cols = samples,
-#                     raw integer counts.
-#         taxon     – character vector, one taxon name per feature row (from
-#                     taxon_assignments_at_rank); NA = unassigned.
-# What it does: drops unassigned features — their reads are lost here, and the
-#         caller reports how many — then sums the counts of all features
-#         sharing a taxon name.
-# Output: list(counts = data.frame rows = taxa, cols = samples;
-#              n_features_used, n_features_dropped)
-#         build_feature_matrix() ("import" chunk) turns `counts` into the
-#         samples x taxa modeling matrix and uses the counters plus the read
-#         totals for the "% of reads retained" message. The external test set
-#         takes the same path, so both tables lose reads to "unassigned at this
-#         rank" in exactly the same way, which keeps the two figures comparable.
+# Input:  counts - data.frame/matrix, rows = features, cols = samples, raw
+#                  counts (the input counts table);
+#         taxon  - one taxon name per feature row (from
+#                  taxon_assignments_at_rank()); NA = unassigned.
+# What it does: drops unassigned features (their reads are lost at this rank;
+#         the caller reports how many), then sums the counts of all features
+#         with the same taxon name.
+# Output: list(counts = data.frame, rows = taxa, cols = samples;
+#              n_features_used, n_features_dropped).
+# Called by build_feature_matrix(), which turns `counts` into the samples x
+# taxa table and reports "N of M features assigned; X% of reads retained". The
+# external test set (step 18) takes the same path, so both tables lose the
+# reads unassigned at this rank in the same way and their shares of reads
+# kept can be compared.
 aggregate_counts_by_taxon <- function(counts, taxon) {
   counts <- as.data.frame(counts)
   taxon <- as.character(taxon)
@@ -470,6 +498,7 @@ aggregate_counts_by_taxon <- function(counts, taxon) {
     stop("aggregate_counts_by_taxon: 'taxon' must have one entry per feature row.")
   }
 
+  # Drop the features unassigned at this rank, counting them for the caller.
   keep <- !is.na(taxon)
   n_dropped <- sum(!keep)
   counts <- counts[keep, , drop = FALSE]
@@ -496,71 +525,69 @@ aggregate_counts_by_taxon <- function(counts, taxon) {
 
 # Report samples whose total read count is zero.
 # Such a sample carries no community information: its relative abundance would
-# be 0/0. The notebook drops these with a message before calling
-# normalize_abundance(), which refuses them outright.
+# be 0/0, and normalize_abundance() refuses it. Step 06 drops these samples
+# with a note, but before its feature cap (preprocessing.feat_to_keep). Step 08
+# calls this function as a guard just before normalizing and stops the run if
+# one got through: steps run out of order, or feat_to_keep < 1 removed every
+# taxon a sample had reads in.
 #
 # Input:  data.frame/matrix, rows = samples, cols = features, raw counts
-#         (feature columns only — no Sample/target/group/pta columns).
-# Output: character vector, the row names of the offending samples (empty when
-#         none) — row POSITIONS ("1", "5") when the table has no row names, as
-#         in the "normalize" chunk.
-# Used in the "normalize" chunk as a guard that only fires if chunks were run
-# out of order; the "pre-process" chunk already removes such samples.
+#         (feature columns only: no Sample/target/group/pta columns).
+# Output: the row names of the empty samples (empty when none). A data.frame
+#         without row names, as step 08 passes, gives row POSITIONS ("1",
+#         "5") instead of sample IDs.
 find_empty_samples <- function(abundance) {
   totals <- rowSums(as.matrix(abundance))
   rownames(abundance)[totals == 0]
 }
 
-# Normalize raw counts for sequencing depth, one sample at a time.
+# Correct raw counts for sequencing depth, one sample at a time.
 #
-# Input:  abundance – data.frame/matrix, rows = samples, cols = features,
-#                     raw counts (the aggregated table from the import step).
-#         method    – "none"    keep raw counts (no depth correction)
-#                     "tss"     total-sum scaling: divide each sample's counts
-#                               by that sample's total = relative abundance
-#                     "tss_log" log10(relative abundance + pseudocount)  [default]
-#                     "tss_clr" centred log-ratio on the relative abundances
-#         pseudocount – small constant added before logs so zeros are defined.
-#                     On the *proportion* scale, and fixed rather than estimated
-#                     from the data: a data-derived value would depend on which
-#                     samples are present and break the stateless rule above.
-#         totals    – what each sample's counts are divided by. NULL (default)
-#                     = the row sums: the sample's reads in this table, i.e. at
-#                     the modelled level (config preprocessing.relative_to:
-#                     "level"). With relative_to: "all_reads" the notebook
-#                     passes one number per sample: every read of the sample,
-#                     counted before the aggregation to a rank dropped the reads
-#                     not named there. The proportions then sum to the share of
-#                     reads kept instead of to 1, so a sample that lost most of
-#                     its reads to "not named at this rank" no longer has every
-#                     remaining taxon inflated. Still one number per sample,
-#                     taken from that sample alone, so the stateless rule holds.
+# Why: read depth varies many-fold between samples and systematically between
+# studies, so a model on raw counts can tell studies apart by depth instead of
+# by biology. Every method except "none" first divides each sample's counts by
+# its total (TSS, total-sum scaling), which gives relative abundances and
+# removes depth exactly. A log then makes a doubling the same step for rare and
+# abundant taxa. CLR (centred log-ratio) also subtracts the sample's mean
+# log-abundance, giving log-ratios to that sample's "average taxon": the usual
+# transform for sequencing data, which is compositional (the total is set by
+# depth, not by the community, so only ratios between taxa carry information).
+# CLR is taken on the proportions: on sparse raw counts the pseudocount would
+# dominate the mean log-abundance and most of the depth effect would survive.
 #
-# Why TSS always comes first: dividing by the sample total removes sequencing
-# depth exactly. Logs afterwards make a doubling the same size step for rare and
-# abundant taxa alike. CLR (on the proportions) also subtracts each sample's
-# mean log-abundance, giving log-ratios to that sample's "average taxon" — the
-# usual transform for sequencing data, which is compositional: the total is set
-# by depth, not by the community, so only ratios between taxa carry information.
-# CLR on sparse raw *counts* is a trap: the pseudocount then dominates the
-# geometric mean and most of the depth effect survives.
-#
-# Output: list(data = data.frame, same shape and dimnames as the input;
-#              library_sizes = named numeric, what each sample was divided by
-#              (its reads in the table, or the given totals): kept for QC and
-#              for the SHAP export, which shows count / library size).
-#
-# Called twice in the notebook with the same method/pseudocount (both from
-# config preprocessing.*): "normalize" chunk on the training table (the result
-# replaces the raw counts in `tab`; library_sizes feed the depth report and the
-# per-group depth comparison), and "external test" chunk on the aligned test
-# counts. Method and pseudocount also go to normalization.json so a future
-# sample can be transformed identically.
+# Input:  abundance   - rows = samples, cols = features, raw counts.
+#         method      - config preprocessing.normalization:
+#                       "none"    raw counts, no depth correction
+#                       "tss"     relative abundance
+#                       "tss_log" log10(relative abundance + pseudocount),
+#                                 the default
+#                       "tss_clr" CLR (natural log) of the relative abundances
+#         pseudocount - config preprocessing.pseudocount (default 1e-6): added
+#                       before a log so zeros are defined. On the proportion
+#                       scale and fixed: a value estimated from the data would
+#                       depend on which samples are present.
+#         totals      - what each sample is divided by. NULL (default) = its
+#                       reads in this table, i.e. at the modelled level
+#                       (preprocessing.relative_to: "level"). For "all_reads"
+#                       the caller passes every read of the sample, counted
+#                       before the aggregation to a rank dropped the reads not
+#                       named there. Proportions then sum to the share of reads
+#                       kept, not to 1, so a sample that lost most of its reads
+#                       does not have every remaining taxon inflated. Still one
+#                       number per sample, taken from that sample alone.
+# Output: list(data = data.frame, same shape and names as the input;
+#              library_sizes = what each sample was divided by, in row order).
+# Called by step 08 on the training table: `data` replaces the raw counts in
+# `tab`, from which step 09 builds the modelling task; step 19's SHAP export
+# reports proportion = raw count / library_sizes. Called by step 18 on the
+# aligned external counts, with the same settings. Step 08 also saves the
+# settings in normalization.json, for preparing new data outside TabFlux.
 normalize_abundance <- function(abundance,
                                 method = c("tss_log", "none", "tss", "tss_clr"),
                                 pseudocount = 1e-6,
                                 totals = NULL) {
   method <- match.arg(method)
+  # Counts must be numbers and never negative.
   mat <- as.matrix(abundance)
   if (!is.numeric(mat)) stop("normalize_abundance: abundance table must be numeric.")
   if (any(mat < 0, na.rm = TRUE)) stop("normalize_abundance: negative counts found.")
@@ -583,6 +610,7 @@ normalize_abundance <- function(abundance,
     }
     names(library_sizes) <- rownames(mat)
   }
+  # A zero total would give 0/0 proportions (see find_empty_samples()).
   if (any(library_sizes == 0)) {
     stop("normalize_abundance: sample(s) with zero total reads: ",
          paste(rownames(mat)[library_sizes == 0], collapse = ", "),
@@ -617,16 +645,21 @@ normalize_abundance <- function(abundance,
 
 # ── Aligning new data to the training feature space ───────────────────────────
 
-# Reshape a new dataset (external test set, future samples) onto the feature
-# space the model was trained on.
+# Put a new dataset (external test set, future samples) onto the features the
+# model was trained on.
 #
-# Input:  abundance          – data.frame, rows = samples, cols = features,
-#                              RAW counts, feature names on the same naming
-#                              scheme as the reference (taxon names at the
-#                              modeled rank, or sequence-derived ASV IDs).
-#         reference_features – character vector: every feature of the TRAINING
-#                              data at that rank, before feature selection.
-#
+# Input:  abundance          - data.frame, rows = samples, cols = features, RAW
+#                              counts, named like the training features (taxon
+#                              names at the modelled rank, or sequence-derived
+#                              ASV IDs); step 18 makes it with
+#                              build_feature_matrix().
+#         reference_features - the features of the TRAINING table as step 08
+#                              normalized it: after step 06's feat_to_keep
+#                              pre-filter (all of them at the default 1), before
+#                              feature selection. That is norm_feat_cols (also
+#                              saved as reference_features.csv), turned back
+#                              into original names through feature_name_map
+#                              (step 05).
 # What it does:
 #   * features in the reference but absent here  -> added as zero columns
 #     (the model expects the column; no evidence means a zero count)
@@ -635,35 +668,32 @@ normalize_abundance <- function(abundance,
 #     the normalization denominator)
 #   * columns reordered to match the reference exactly.
 # Alignment runs BEFORE normalization, so TSS/CLR denominators cover the same
-# feature space as in training, and BEFORE subsetting to the selected features,
-# so the denominator does not depend on which features survived selection.
-#
+# features as in training, and BEFORE subsetting to the selected features, so
+# the denominator does not depend on which features survived selection.
 # Output: list(
-#   data                 – aligned raw counts (samples x reference features)
-#   novel_features       – dropped feature names
-#   missing_features     – reference features that were zero-filled
-#   reads_total          – per sample: raw reads before alignment
-#   reads_covered        – per sample: reads falling inside the reference space
-#   pct_reads_covered    – per sample: 100 * covered / total. LOW VALUES ARE A
-#                          WARNING SIGN: the model then sees only part of that
-#                          sample's community and predicts on thin evidence.
-#                          Exported next to the predictions as QC.
+#   data              - aligned raw counts (samples x reference features)
+#   novel_features    - the dropped feature names
+#   missing_features  - the reference features that were zero-filled
+#   reads_total       - per sample: all its reads at the modelled level
+#   reads_covered     - per sample: reads inside the reference features
+#   pct_reads_covered - per sample: 100 * covered / total. A LOW VALUE IS A
+#                       WARNING SIGN: the model sees only part of that
+#                       sample's community and predicts on thin evidence.
 # )
-#
-# Called once, in the notebook "external test" chunk. `abundance` comes from
-# build_feature_matrix() on the test files; `reference_features` are the
-# training feature names saved to reference_features.csv in the "normalize"
-# chunk, translated back to original taxon names through feature_name_map. The
-# aligned counts then get the model's sanitized column names, go through
-# normalize_abundance(), and are predicted; the three read counters go into the
-# per-sample QC table.
+# Called once, in step 18: the aligned counts get the model's column names, go
+# through normalize_abundance() and are predicted. The three read counters
+# become QC columns of external_predictions.csv (reads_at_rank,
+# reads_in_reference, pct_reads_in_reference).
 align_features_to_reference <- function(abundance, reference_features) {
   abundance <- as.data.frame(abundance)
   reference_features <- as.character(reference_features)
 
+  # Features new in this dataset, and training features it lacks.
   novel <- setdiff(names(abundance), reference_features)
   missing <- setdiff(reference_features, names(abundance))
 
+  # Read bookkeeping for the QC: all reads, and the reads in features the
+  # model knows (0 for every sample when nothing is shared).
   reads_total <- rowSums(as.matrix(abundance))
   shared <- intersect(names(abundance), reference_features)
   reads_covered <- if (length(shared)) {
@@ -686,8 +716,9 @@ align_features_to_reference <- function(abundance, reference_features) {
     missing_features = missing,
     reads_total = reads_total,
     reads_covered = reads_covered,
-    # pmax(..., 1) avoids 0/0 for a sample with no reads at all; such samples
-    # get 0% here and are flagged separately by the caller.
+    # pmax(..., 1) avoids 0/0 for a sample with no reads at all: it gets 0%.
+    # Step 18 notes every sample with no reads in the reference features and
+    # leaves it unpredicted.
     pct_reads_covered = 100 * reads_covered / pmax(reads_total, 1)
   )
 }

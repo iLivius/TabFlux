@@ -1,47 +1,62 @@
-# Tests for R/tabflux_runner_helpers.R and scripts/tabflux_run_level.R - plain
-# script, no framework. Run from the repository root:
-#   Rscript tests/test_runner_helpers.R
-#
-# The runner runs the step files of scripts/steps/ the way knitr ran the
-# notebook's chunks, and the report shows their saved output in the markup
-# Quarto writes for a chunk. These tests check, on toy steps in temporary
-# folders:
-#   1. run_step(): text and figures come back in order, split as knitr splits
-#      them; messages and warnings reach the log but not the report; an error
-#      ends the step with ok = FALSE; a warning or an error whose message has
-#      several strings is logged as one string;
-#   2. report_note() prints into the report under the render-like session;
-#   3. run_step() leaves the session as it found it (working folder, graphics
-#      devices, random numbers, global objects, options);
-#   4. save_step_output() writes 3000 x 2100 pixel figures, output.rds and
-#      output.txt, and stops when a figure cannot be copied into the run
-#      folder; a write of output.rds or output.txt stopped halfway leaves no
-#      file cut short and no temporary file (the report then shows the step
-#      as not run yet);
-#   5. show_step_output() writes Quarto's exact markup, including knitr's
-#      end-of-text rule and fence lengths;
-#   6. tabflux_steps, scripts/steps/ and the report's chunks agree, the figure
-#      size matches the report's front matter, and no step file calls a
-#      local_*() function or defer();
+# =============================================================================
+# Tests for the step runner (R/tabflux_runner_helpers.R and
+# scripts/tabflux_run_level.R)
+# =============================================================================
+# Why: the report shows only what the step runner saved. The runner runs each
+#   step file as knitr (the package Quarto runs R code with) runs a chunk (a
+#   block of R code in a Quarto document), records what the step printed and
+#   drew, and saves it in <run folder>/report_parts/<step>/. The report
+#   template writes it back in the markup Quarto writes for a chunk. These
+#   tests check each rule of that chain, mostly on toy steps in temporary
+#   folders, so that a change to the runner that would alter the report, lose
+#   output, or leave a run folder the report cannot read fails here. The eight
+#   sections check:
+#   1. run_step(): text and figures in order, cut where knitr cuts them;
+#      messages and warnings in the log only; an error fails the step;
+#   2. report_note() / report_warning() reach the report only with the
+#      settings R has inside `quarto render` (prepare_render_like_session());
+#   3. run_step() leaves the R session as it found it;
+#   4. save_step_output(): figure size, output.rds, output.txt, and no file
+#      cut short or temporary file left when a save is stopped;
+#   5. show_step_output(): Quarto's exact markup, byte for byte;
+#   6. on the real files: the step list (tabflux_steps), scripts/steps/ and
+#      the report template agree, the figure size matches the template's
+#      front matter (its YAML header), and no step file calls a local_*()
+#      function or defer();
 #   7. same_folder();
-#   8. the entry point, run as a separate R process on a toy project, holds the
-#      outputs until the run folder exists, runs the steps of its own copy
-#      whatever TABFLUX_WORKDIR names, refuses a different run folder, saves a
-#      failed step's output, fails and saves a step whose figure cannot be
-#      written, writes nothing for a failure before the run folder exists (not
-#      even into the folder the wrapper named), leaves no runner objects for
-#      the steps to see, and does not take a folder without
-#      R/tabflux_config_helpers.R (which it loads) for the project.
-# Whether the whole chain gives the same HTML as Quarto rendering the same code
-# is checked by tests/test_runner_fidelity.R.
-source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), write_complete_file()
+#   8. scripts/tabflux_run_level.R as a separate R process on toy projects;
+#      last, prepare_render_like_session() alone in a fresh R process.
+#   tests/test_runner_fidelity.R checks the whole chain against a real Quarto
+#   render.
+# Run from the repository root, in the tabflux-r environment (any R with
+#   evaluate, knitr and yaml; ggplot2 is optional):
+#     Rscript tests/test_runner_helpers.R
+#   or in the image, on the copy of the code built into it (its working folder
+#   /work); to test your checkout instead, add -v "$PWD:/work" after --rm:
+#     docker run --rm ghcr.io/ilivius/tabflux:1.7.0 \
+#       Rscript tests/test_runner_helpers.R
+# Result: one "PASS: <check>" line per check, then "All runner-helper tests
+#   passed.". "SKIP: ..." marks a check this machine cannot run (no ggplot2,
+#   or no symbolic links, i.e. folder shortcuts); the other checks still run.
+#   The first failing check stops the script ("Error in ok(...) : cond is
+#   not TRUE", exit status 1). Every file the tests write goes to R's
+#   temporary folder.
+# =============================================================================
+
+# The code under test, loaded into the global environment. The config helpers
+# come first: they hold report_note() and report_warning(), which toy steps
+# call, and write_complete_file(), which save_step_output() saves with.
+source(file.path("R", "tabflux_config_helpers.R"))
 source(file.path("R", "tabflux_runner_helpers.R"))
+# ok(): one check. Prints "PASS: <label>" when `cond` is TRUE, otherwise stops
+# the script with an error.
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
 
 # ── Small helpers for the tests ───────────────────────────────────────────────
 
-# Write the given lines as a toy step file and return its path. The file name
-# (without .R) is the step name the runner reports.
+# Write `lines` as a toy step file <name>.R in a new temporary folder and
+# return its path. run_step() reports the file name without .R as the step
+# name, so `name` sets the step's folder in report_parts/ too.
 write_step <- function(lines, name = "toy_step") {
   step_file <- file.path(tempfile("steps_"), paste0(name, ".R"))
   dir.create(dirname(step_file))
@@ -49,9 +64,11 @@ write_step <- function(lines, name = "toy_step") {
   step_file
 }
 
-# run_step() also writes every step's output to the console (stderr). The
-# tests send that echo to a file instead, so this script's own output shows
-# only the PASS lines. sink(type = "message") is R's way to redirect stderr.
+# run_step() with its console echo hidden; returns run_step()'s result.
+# run_step() also writes each piece of a step's output to the console
+# (stderr), so a real run can be followed live. Here that echo goes to a
+# throw-away file (sink(type = "message") redirects stderr), so this script
+# prints only its PASS lines.
 run_step_quietly <- function(step_file, analysis_dir) {
   echo_file <- file(tempfile(), open = "wt")
   sink(echo_file, type = "message")
@@ -62,8 +79,10 @@ run_step_quietly <- function(step_file, analysis_dir) {
   run_step(step_file, analysis_dir)
 }
 
-# Exactly what some code prints, as one string (capture.output() would drop
-# the information whether the last line ends with a newline).
+# Exactly what some code prints, as one string, byte for byte. Used to compare
+# show_step_output()'s markup with the expected text (sections 4 and 5).
+# capture.output() is not used: it would hide whether the last line ends with
+# a newline, which the markup checks need to see.
 printed_by <- function(code) {
   out_file <- tempfile()
   sink(out_file)
@@ -71,6 +90,7 @@ printed_by <- function(code) {
   # has started (R evaluates an argument when the function first uses it, not
   # when the function is called), so what that code prints lands in the file.
   tryCatch(force(code), finally = sink())
+  # Nothing printed: an empty string.
   if (file.size(out_file) == 0) {
     return("")
   }
@@ -79,14 +99,16 @@ printed_by <- function(code) {
 
 # Width and height in pixels of a PNG file, read from its header: bytes 17-20
 # hold the width and bytes 21-24 the height, each a 4-byte number written most
-# significant byte first.
+# significant byte first. Checks the figure size in section 4 without a PNG
+# package.
 png_size <- function(png_file) {
   header <- readBin(png_file, "raw", n = 24)
   bytes_to_number <- function(bytes) sum(as.integer(bytes) * 256^(3:0))
   c(bytes_to_number(header[17:20]), bytes_to_number(header[21:24]))
 }
 
-# The text and the type of each report item of a run_step() result.
+# Shortcuts into a run_step() result: item_texts() gives the text of each text
+# item, item_types() the type ("text" or "figure") of each item, in order.
 item_texts <- function(result) {
   text_items <- Filter(function(item) item$type == "text", result$items)
   vapply(text_items, function(item) item$text, character(1))
@@ -95,17 +117,28 @@ item_types <- function(result) {
   vapply(result$items, function(item) item$type, character(1))
 }
 
-# The markup Quarto writes for one text box (see text_box_markup()), written
-# out here independently so the tests pin the exact bytes.
+# The markup Quarto writes for one text box: `text` between two `fence` lines
+# of backticks, inside the ":::" lines Quarto puts around printed output.
+# Typed out here by hand, not built with text_box_markup() (the function that
+# makes the boxes show_step_output() prints): built with it, the expected text
+# would carry any mistake of that function, and the checks could not see it.
 expected_box <- function(text, fence = "```") {
   paste0("::: {.cell-output .cell-output-stdout}\n\n", fence, "\n", text, fence, "\n\n\n:::\n\n")
 }
 
+# A stand-in for analysis/, the folder run_step() runs each step in (sections
+# 1 to 5). The figure checks of section 1 need ggplot2; without it, one SKIP
+# line replaces them.
 analysis_dir <- normalizePath(tempfile("analysis_"), mustWork = FALSE)
 dir.create(analysis_dir)
 has_ggplot2 <- requireNamespace("ggplot2", quietly = TRUE)
 
 # ── 1. run_step(): items in order, split as knitr splits them ─────────────────
+# A toy step that prints text, with a message and a warning between printed
+# lines, and (with ggplot2) draws two figures. Printed text and figures must
+# come back as report items in the order they came, cut where evaluate (the
+# package knitr records output with) cuts them; messages and warnings must go
+# to the step's log only, never into the report.
 toy_lines <- c(
   'cat("one\\n")',
   'cat("two\\n")',
@@ -121,8 +154,10 @@ toy_lines <- c(
   '}'
 )
 if (has_ggplot2) {
-  # Two different plots: evaluate (like knitr) records a plot printed twice in
-  # a row only once.
+  # Two different plots, so that the checks do not depend on how evaluate
+  # handles a plot shown twice: it keeps one figure for plot(1:3) drawn twice,
+  # but two for the same ggplot shown twice. The first is a bare ggplot
+  # object, which evaluate prints; the second is printed with print().
   toy_lines <- c(toy_lines,
     'bare_plot <- ggplot2::ggplot(data.frame(x = 1:3, y = 1:3), ggplot2::aes(x, y)) + ggplot2::geom_point()',
     'bare_plot',
@@ -155,15 +190,18 @@ if (has_ggplot2) {
 ok("started and finished are clock times",
    inherits(result$started, "POSIXct") && result$finished >= result$started)
 
+# An error: the step stops there. Its text before the error is kept, the
+# line after it never runs, and the log ends with "Error: <message>".
 failing <- run_step_quietly(write_step(c('cat("start\\n")', 'stop("boom")', 'cat("never\\n")')), analysis_dir)
 ok("an error gives ok = FALSE with its message", identical(failing$ok, FALSE) && identical(failing$error, "boom"))
 ok("the output before the error is kept, nothing after it",
    identical(item_texts(failing), "start\n") && identical(failing$log, c("start\n", "Error: boom\n")))
 
-# A warning or an error whose message is several strings instead of one, as
-# mlr3misc's warningf() and stopf() make them when a value pasted into the
-# message is a vector. Without condition_text(), such a warning stopped the
-# whole run, and such an error lost its message and the text printed before it.
+# A warning and an error whose message is several strings instead of one, as
+# mlr3misc's warningf() and stopf() (used by the mlr3 packages) make them when
+# a value pasted into the message is a vector. condition_text() joins the
+# strings; without it, such a warning would stop the whole run, and such an
+# error would lose its message and the text printed before it.
 multi_warning_step <- write_step(c(
   'cat("before\\n")',
   'warning(structure(class = c("warning", "condition"), list(message = c("line one", "line two"), call = NULL)))',
@@ -182,24 +220,37 @@ ok("an error whose message has several strings: ok = FALSE, the message as one s
      identical(multi_error$error, "bad value a\nbad value b") &&
      identical(item_texts(multi_error), "before\n"))
 
+# A step file R cannot parse, and a step file that does not exist: each must
+# give a failed step (ok = FALSE, with a message), not stop the runner.
 unparsable <- run_step_quietly(write_step('cat("unclosed"'), analysis_dir)
 ok("a parse error gives ok = FALSE, not a crash", identical(unparsable$ok, FALSE) && nzchar(unparsable$error))
 missing_file <- run_step_quietly(file.path(analysis_dir, "no_such_step.R"), analysis_dir)
 ok("a missing step file gives ok = FALSE, not a crash",
    identical(missing_file$ok, FALSE) && startsWith(missing_file$error, "step file not found"))
 
-# ── 2. report_note() prints into the report under the render-like session ─────
+# ── 2. report_note() prints into the report under render-like settings ────────
+# report_note() and report_warning() (R/tabflux_config_helpers.R) carry
+# TabFlux's own notes and warnings. The report shows only what a step prints
+# and draws, so they must print when the option knitr.in.progress is TRUE,
+# which prepare_render_like_session() sets for a run as `quarto render` does.
+# A toy step calls both, once without and once with those settings.
 note_step <- write_step(c('report_note("Created new directory: ", "out/run")',
                           'report_warning("a class is missing from a fold")'))
+# Without the settings: report_note() raises a message, which reaches the log
+# only.
 plain <- run_step_quietly(note_step, analysis_dir)
 ok("without the render-like session, report_note() is only a message (never in the report)",
    length(item_texts(plain)) == 0 && "Message: Created new directory: out/run\n" %in% plain$log)
-# The five options prepare_render_like_session() sets, read one by one (NULL
-# for an option that is not set), to check that they can all be put back.
+# The current values of the five options prepare_render_like_session() sets,
+# read one by one (NULL for an option that is not set), to check that they
+# can all be put back afterwards.
 render_options_now <- function() {
   lapply(c("knitr.in.progress", "useFancyQuotes", "device", "htmltools.preserve.raw",
            "cli.width"), getOption)
 }
+# With the settings: both functions print, so their text becomes report
+# items, unchanged. The old option values that prepare_render_like_session()
+# returns are then put back with options().
 render_options_before <- render_options_now()
 previous_options <- prepare_render_like_session()
 render_like <- run_step_quietly(note_step, analysis_dir)
@@ -210,9 +261,15 @@ ok("under the render-like session, report_note() and report_warning() give text 
 ok("prepare_render_like_session() returned the old values of its five options, and they are back",
    identical(render_options_now(), render_options_before))
 
-# ── 3. run_step() leaves the session as it found it ───────────────────────────
-# The first evaluate() call of a session sets the option rlang_trace_top_env,
-# as during a render; the steps above have made that call already.
+# ── 3. run_step() leaves the R session as it found it ─────────────────────────
+# The steps share one R process, so run_step() must hand it back as it found
+# it: the caller's working folder again (the step runs in analysis_dir, and a
+# setwd() inside the step lasts only until the step ends), the caller's
+# graphics devices (only the recording device is closed), and no random
+# numbers drawn, global objects added or options changed by run_step()
+# itself; the step's own objects stay. One exception is evaluate's own: its
+# first call in an R session sets the option rlang_trace_top_env, as during a
+# render; sections 1 and 2 have made that call already.
 # The test works in a folder of its own (not analysis_dir) and opens a graphics
 # device of its own first, so that the folder and device checks can fail: a
 # run_step() that never moved into analysis_dir, or that closed every device
@@ -222,13 +279,17 @@ dir.create(callers_folder)
 old_folder <- setwd(callers_folder)
 grDevices::pdf(NULL)   # the test's own device: a PDF device that writes no file
 callers_device <- grDevices::dev.cur()
+# What is there before the step: devices, global objects, options. With
+# .Random.seed (R's record of where the random numbers stand) removed, a
+# runner that drew a random number would make it appear.
 devices_before <- grDevices::dev.list()
 globals_before <- ls(globalenv(), all.names = TRUE)
 options_before <- options()
 if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
   rm(".Random.seed", envir = globalenv())
 }
-# The step moves to tempdir(), a third folder, and draws on the recording device.
+# The step moves to tempdir(), a third folder, and draws on the recording
+# device.
 wandering_step <- write_step(c('folder_seen_by_step <- getwd()',
                                'setwd(tempdir())',
                                'cat("moved away\\n")',
@@ -243,28 +304,40 @@ ok("only the recording device is closed afterwards: the caller's device is still
      identical(grDevices::dev.cur(), callers_device))
 ok("no random numbers: an absent .Random.seed stays absent",
    !exists(".Random.seed", envir = globalenv(), inherits = FALSE))
+# The same step again, after a seed is set: the random-number state must be
+# where it was.
 set.seed(20261203)
 seed_before <- get(".Random.seed", envir = globalenv())
 wandering_again <- run_step_quietly(wandering_step, analysis_dir)
 ok("no random numbers: a set seed keeps its value",
    identical(get(".Random.seed", envir = globalenv()), seed_before))
-# New globals, leaving out the ones this test made itself (set.seed() above
-# made .Random.seed).
+# New global objects, leaving out the ones this test made itself (set.seed()
+# above made .Random.seed). Only the step's own object may remain.
 made_by_this_test <- c("globals_before", "options_before", "wandering_step", "wandering",
                        "seed_before", "wandering_again", ".Random.seed", "made_by_this_test")
 new_globals <- setdiff(ls(globalenv(), all.names = TRUE), c(globals_before, made_by_this_test))
 ok("no new global objects except the step's own", identical(new_globals, "folder_seen_by_step"))
 ok("no option changed", identical(options(), options_before))
+# Close the test's own device and go back to the repository root: sections 6
+# and 8 read scripts/, R/ and analysis/ by relative paths.
 invisible(grDevices::dev.off(callers_device))   # invisible(): no "null device" line in the output
 setwd(old_folder)
 
 # ── 4. save_step_output(): figures, output.rds, output.txt ────────────────────
-# The temporary files write_complete_file() writes before it renames them
-# ("<file>.partial-<process id>-<random part>") still in a step's folder;
-# none may be left after a save, however it ends.
+# save_step_output() fills <run folder>/report_parts/<step>/ with the step's
+# PNG figures, output.rds (what the report shows) and output.txt (the log,
+# for people to read). report_parts/ is all the report reads from a run.
+
+# The temporary files write_complete_file() left in `folder`: it writes
+# output.rds and output.txt as "<file>.partial-<process id>-<random part>"
+# and renames them once complete. None may be left after a save, however it
+# ends.
 temporary_files_in <- function(folder) {
   list.files(folder, pattern = "[.]partial-", all.files = TRUE)
 }
+# A stand-in run folder, and a toy step that prints, draws one plot and
+# prints again. A fig_09.png from an "earlier run" of the step sits in its
+# folder: the save must remove it.
 run_dir <- tempfile("run_")
 dir.create(run_dir)
 figure_step <- write_step(c('cat("text before\\n")', 'plot(1:10)', 'cat("text after\\n")'), "04_figure_step")
@@ -288,8 +361,10 @@ ok("output.txt is the readable log",
    identical(readLines(file.path(step_folder, "output.txt")), c("text before", "[figure 01]", "text after")))
 ok("a save leaves no temporary file in the step's folder", length(temporary_files_in(step_folder)) == 0)
 
-# The way run_level() saves: figures replayed right after the step into a
-# temporary folder, moved into the run folder later. Same file, byte for byte.
+# The way run_level() saves: it draws a step's figures into PNG files right
+# after the step, into a temporary folder (the run folder may not exist yet),
+# and save_step_output() moves them in later. The moved file must be the same,
+# byte for byte, as one saved directly, and no temporary copy may remain.
 temp_folder <- tempfile("replayed_")
 replayed <- replay_step_figures(figure_result, temp_folder)
 other_run_dir <- tempfile("run_")
@@ -317,27 +392,33 @@ ok("save_step_output() stops when a figure cannot be copied, before saving outpu
    startsWith(copy_error, "could not copy the figure") &&
      !file.exists(file.path(run_dir, "report_parts", "04_lost_figure", "output.rds")))
 
-# A write stopped halfway: the user stops the run (Ctrl+C, the Stop button of
+# A save stopped halfway: the user stops the run (Ctrl+C, the Stop button of
 # RStudio or Positron) while save_step_output() writes output.rds or
 # output.txt. Both are written under a temporary name and renamed once
 # complete (write_complete_file()), so the stop must leave no file cut short
 # under the final name, and no temporary file. The stop is simulated as in
 # tests/test_config_helpers.R: a stand-in writer writes the first half of the
 # file, then signals an "interrupt" condition, as R does when the user stops
-# it. The stand-in replaces saveRDS() (or cat()) for one call only: defined in
+# it. The stand-in replaces saveRDS() (or cat()) for one save only: defined in
 # the global environment, where this test sourced the runner helpers, it is
-# the one save_step_output() finds, and it is removed right after. When the
-# two files are written straight under their final names (as before), the
-# half-written file stays there and these tests fail: a cut output.rds then
-# stops show_step_output(), and so the report's render, with R's bare "error
+# the one save_step_output() finds, and it is removed right after. If the two
+# files were written straight under their final names, the half-written file
+# would stay and these checks would fail; a cut output.rds would then stop
+# show_step_output(), and with it the report's render, with R's bare "error
 # reading from connection".
+
+# Signal the condition R raises when the user stops a run.
 signal_interrupt <- function() {
   signalCondition(structure(class = c("interrupt", "condition"), list(message = "", call = NULL)))
 }
+# A toy step that prints 50 lines: the output the two stopped saves below
+# try to write.
 cut_step <- write_step(sprintf('cat("printed line %d\\n")', 1:50), "04_cut_write")
 cut_result <- run_step_quietly(cut_step, analysis_dir)
 
-# output.rds: the stand-in for saveRDS() writes half of the serialized object.
+# output.rds: the stand-in for saveRDS() writes the first half of the object's
+# bytes (serialize() turns an R object into the bytes saveRDS() would write,
+# uncompressed), then signals the stop.
 cut_rds_dir <- tempfile("run_")
 dir.create(cut_rds_dir)
 saveRDS <- function(object, file, ...) {
@@ -361,7 +442,7 @@ ok("... and the report then shows the step as not run yet, instead of stopping o
 
 # output.txt: the stand-in for cat() writes the first half of the log when it
 # writes into output.txt (or its temporary file) and passes every other call
-# on to R's own cat().
+# on to R's own cat(). output.rds, saved before output.txt, must be complete.
 cut_txt_dir <- tempfile("run_")
 dir.create(cut_txt_dir)
 cat <- function(..., file = "", sep = " ", fill = FALSE, labels = NULL, append = FALSE) {
@@ -385,6 +466,14 @@ ok("a write of output.txt stopped halfway leaves no output.txt and no temporary 
      identical(readRDS(file.path(cut_txt_folder, "output.rds"))$items, cut_result$items))
 
 # ── 5. show_step_output(): Quarto's markup ────────────────────────────────────
+# show_step_output() is what the report template calls for each step. Each
+# case calls it for one step name in run_dir (section 4's stand-in run
+# folder) and compares what it prints, byte for byte, with the markup Quarto
+# writes for a chunk ("::: {.cell}" ... ":::" around the output).
+
+# Text boxes: knitr's end-of-text rule (two or more final newlines become one,
+# a missing one is added) and a fence one backtick longer than any run of
+# three or more backticks in the text, so the text cannot close its box.
 text_cases_step <- write_step(c(
   'cat("a ``` b\\n")',            # a run of three backticks: fence of four
   'cat("x ```` y\\n")',           # a run of four: fence of five
@@ -401,10 +490,14 @@ ok("each text item in a box; fences longer than any backtick run; 2+ final newli
                     expected_box("no newline\n"),
                     ":::\n")))
 
+# A step that printed and drew nothing: Quarto writes nothing for such a chunk.
 save_step_output(run_step_quietly(write_step("x <- 1", "05_silent"), analysis_dir), run_dir)
 ok("a step that printed and drew nothing shows nothing at all",
    identical(printed_by(show_step_output(run_dir, "05_silent")), ""))
 
+# A figure (04_figure_step, saved in section 4): written into the HTML as a
+# data URI (the PNG as text, so the report stays one file), shown 1500 pixels
+# wide, between the text printed before and after it.
 figure_markup <- printed_by(show_step_output(run_dir, "04_figure_step"))
 expected_figure <- paste0("::: {.cell-output-display}\n![](",
                           knitr::image_uri(file.path(step_folder, "fig_01.png")),
@@ -414,16 +507,23 @@ ok("a figure is embedded as a data URI, 1500 pixels wide, between the text boxes
              paste0("::: {.cell}\n", expected_box("text before\n"), expected_figure,
                     expected_box("text after\n"), ":::\n")))
 
+# A step with no output.rds (a run that stopped before it).
 ok("a step without saved output shows the 'not run yet' line",
    identical(printed_by(show_step_output(run_dir, "99_not_run")),
              "::: {.cell}\n\n*This step has not been run yet.*\n\n:::\n"))
 
+# The title step prints a YAML block that Quarto must read as part of the
+# document header, so the report shows it with raw = TRUE: as printed, with
+# no box and no frame.
 title_step <- write_step('cat("---\\ntitle: \\"T\\"\\nsubtitle: \\"S\\"\\n---\\n")', "04_report_title")
 save_step_output(run_step_quietly(title_step, analysis_dir), run_dir)
 ok("raw = TRUE prints the text unchanged, with no box",
    identical(printed_by(show_step_output(run_dir, "04_report_title", raw = TRUE)),
              "---\ntitle: \"T\"\nsubtitle: \"S\"\n---\n"))
 
+# A failed step: what it printed, then "*This step stopped with an error:*"
+# and the error message in a box (a box shows the message as it is, where
+# markdown would read characters such as * or _ as formatting).
 broken_step <- write_step(c('cat("partial\\n")', 'stop("it broke")'), "05_broken")
 save_step_output(run_step_quietly(broken_step, analysis_dir), run_dir)
 ok("a failed step shows its items, then the error line and the message in a box",
@@ -432,6 +532,10 @@ ok("a failed step shows its items, then the error line and the message in a box"
                     "*This step stopped with an error:*\n\n", expected_box("it broke\n"), ":::\n")))
 
 # ── 6. tabflux_steps, scripts/steps/, the report and the figure size agree ────
+# These checks read the real files. tabflux_steps, the list run_level() runs,
+# must match the step files in scripts/steps/ and the show_step_output() calls
+# of the report template: a step missing from one of them would never run, or
+# never show in the report.
 step_files <- sub("[.]R$", "", list.files(file.path("scripts", "steps"), pattern = "[.]R$"))
 ok("every listed step has its file in scripts/steps/",
    all(file.exists(file.path("scripts", "steps", paste0(tabflux_steps, ".R")))))
@@ -442,9 +546,10 @@ ok("step names are NN_name, numbered 01 to 19 in run order",
 
 # The step files call no local_*() function (withr, rlang) and no defer():
 # under the runner they stop with an error or undo themselves at once (see
-# "Rules for the step code" in R/tabflux_runner_helpers.R). R's own parser
-# lists the functions each file calls (tokens of type SYMBOL_FUNCTION_CALL), so
-# comments and text in quotes are never mistaken for calls.
+# "Rules for the step code" at the top of R/tabflux_runner_helpers.R). R's own
+# parser lists the functions each file calls (tokens of type
+# SYMBOL_FUNCTION_CALL), so comments and text in quotes are never mistaken for
+# calls.
 functions_called <- character(0)
 for (step in tabflux_steps) {
   parsed_step <- parse(file.path("scripts", "steps", paste0(step, ".R")), keep.source = TRUE)
@@ -452,6 +557,7 @@ for (step in tabflux_steps) {
   functions_called <- c(functions_called, tokens$text[tokens$token == "SYMBOL_FUNCTION_CALL"])
 }
 forbidden_calls <- functions_called[grepl("^local_", functions_called) | functions_called == "defer"]
+# Name the calls found before the check stops the script.
 if (length(forbidden_calls) > 0) cat("Found in the step files:", unique(forbidden_calls), "\n")
 ok("no step file calls a local_*() function or defer()", length(forbidden_calls) == 0)
 
@@ -463,10 +569,15 @@ show_calls <- regmatches(qmd_lines, regexpr('show_step_output\\(run_dir, "[^"]+"
 shown_steps <- sub('^.*"([^"]+)"$', "\\1", show_calls)
 ok("the report calls show_step_output() for exactly these steps, in this order",
    identical(shown_steps, tabflux_steps))
+# raw = TRUE (no box, see section 5) only for the title step's YAML block.
 ok("only the title chunk uses raw = TRUE",
    identical(grep("raw = TRUE", qmd_lines, value = TRUE),
              'show_step_output(run_dir, "04_report_title", raw = TRUE)'))
 
+# tabflux_figure_size (the size run_step() and replay_step_figures() draw at)
+# must match the report template's front matter, the YAML between its first
+# two "---" lines. Quarto doubles fig-dpi for HTML figures (its "retina"
+# factor 2), so fig-dpi 150 there means 300 dpi in the figure files.
 front_matter_end <- which(qmd_lines == "---")[2]
 front_matter <- yaml::yaml.load(paste(qmd_lines[2:(front_matter_end - 1)], collapse = "\n"))
 html_format <- front_matter$format$html
@@ -476,6 +587,10 @@ ok("figure size = the report's fig-width, fig-height and fig-dpi x 2 (Quarto's r
      tabflux_figure_size$dpi == 2 * html_format$`fig-dpi`)
 
 # ── 7. same_folder() ──────────────────────────────────────────────────────────
+# run_level() uses same_folder() to compare the run folder step 03 made with
+# the one the wrapper expects (TABFLUX_RUN_DIR). One folder written two ways
+# must pass; two different folders must fail. Where this machine cannot make
+# a symbolic link (a shortcut to a folder), that check prints SKIP.
 folders <- tempfile("same_")
 dir.create(file.path(folders, "a"), recursive = TRUE)
 dir.create(file.path(folders, "b"))
@@ -491,16 +606,24 @@ if (isTRUE(file.symlink(folder_a, link_to_a))) {
 ok("same_folder(): two different folders fail", !same_folder(folder_a, file.path(folders, "b")))
 
 # ── 8. The entry point on a toy project, in a separate R process ──────────────
-# A throw-away project with the entry point, the two helper files it loads
-# (the runner helpers and R/tabflux_config_helpers.R) and one dummy file per
-# step name. Each dummy prints its name and stops when the variable
-# TOY_FAIL_STEP names it; step 02 draws a figure; step 03 makes the run folder
-# ../out/run_1 (from analysis/) and names it in save_dir, like the real step 03;
-# step 19 writes down the global objects it can see. The step named by
-# flaky_figure_step also draws a figure that works while the step runs but
+# The entry point is scripts/tabflux_run_level.R (the step runner), the script
+# the wrapper starts once per taxonomic level. Here it runs as its own Rscript
+# process, as in a real run, on toy projects. The checks cover where it saves,
+# what a failure leaves behind, and which copy of TabFlux it runs. The last
+# check runs prepare_render_like_session() alone in a fresh R process.
+
+# Build a throw-away project in R's temporary folder and return its root: the
+# entry point, the two helper files it loads (R/tabflux_runner_helpers.R and
+# R/tabflux_config_helpers.R), copied from this repository, and one dummy file
+# per step name. Each dummy prints "this is <step>" and stops when the
+# variable TOY_FAIL_STEP names it. In addition, step 02 draws a figure; step
+# 03 makes the run folder ../out/run_1 (seen from analysis/) and names it in
+# save_dir, like the real step 03; step 19 writes the global objects it can
+# see into globals_seen_by_step_19.txt in the run folder. The step named by
+# `flaky_figure_step` also draws a figure that works while the step runs but
 # fails when it is drawn a second time, i.e. when the runner writes it to its
-# PNG file. (grid calls drawDetails() for each drawing of a grid object; the
-# one defined here counts the drawings in an option.)
+# PNG file (grid calls drawDetails() for each drawing of a grid object; the
+# drawDetails() method that step defines counts the drawings in an option).
 make_toy_project <- function(flaky_figure_step = "") {
   root <- normalizePath(tempfile("toy_project_"), mustWork = FALSE)
   for (folder in c("analysis", "R", file.path("scripts", "steps"), "out")) {
@@ -539,11 +662,17 @@ make_toy_project <- function(flaky_figure_step = "") {
 }
 
 # Start the entry point from the toy project's analysis/ folder, as the wrapper
-# does, with the given environment variables set for that run only. Returns
-# its exit status and everything it printed.
+# does, with these environment variables set for that run only: run_dir ->
+# TABFLUX_RUN_DIR (the run folder the wrapper expects), fail_step ->
+# TOY_FAIL_STEP, workdir -> TABFLUX_WORKDIR ("" leaves a variable empty).
+# Returns list(status = its exit status, console = every line it printed).
 run_entry_point <- function(root, run_dir = "", fail_step = "", workdir = "") {
   # TABFLUX_WORKDIR is empty unless a test names a folder (workdir), so that a
-  # project named by the environment this test runs in plays no part.
+  # value set in the shell or with Sys.setenv() plays no part. Not kept out: a
+  # TABFLUX_WORKDIR line in ~/.Renviron, which the new R process reads at
+  # start-up and which replaces the empty value. If it names a complete copy
+  # of TabFlux, the check below of a copy without R/tabflux_config_helpers.R
+  # runs that copy's steps instead and fails.
   variables <- c(TABFLUX_WORKDIR = workdir, TABFLUX_RUN_DIR = run_dir, TOY_FAIL_STEP = fail_step)
   previous_values <- Sys.getenv(names(variables), unset = NA)
   do.call(Sys.setenv, as.list(variables))
@@ -573,8 +702,10 @@ run_entry_point <- function(root, run_dir = "", fail_step = "", workdir = "") {
   list(status = status, console = console)
 }
 
-# A full run, with the run folder the wrapper expects and a stale report_parts/
-# folder from an "earlier run" in it.
+# A full run. TABFLUX_RUN_DIR names the folder step 03 makes, as the wrapper
+# does, and that folder already holds a report_parts/ folder from an "earlier
+# run", which the entry point must remove. Steps 01 and 02 run before step 03
+# has named the run folder; their outputs must be saved once it has.
 toy_root <- make_toy_project()
 toy_run_dir <- file.path(toy_root, "out", "run_1")
 dir.create(file.path(toy_run_dir, "report_parts", "99_from_an_earlier_run"), recursive = TRUE)
@@ -597,9 +728,9 @@ ok("entry point: the steps see no runner objects in the global environment, only
    identical(readLines(file.path(toy_run_dir, "globals_seen_by_step_19.txt")), "save_dir"))
 
 # TABFLUX_WORKDIR naming another copy of TabFlux, as a line left in a .Renviron
-# file can do (R reads that file at start-up and it replaces the wrapper's
-# value). The entry point must still run the steps of its own copy: the run
-# folder appears in its own project, not in the other one.
+# file can do (R reads that file at start-up, and its value replaces the
+# wrapper's). The entry point must still run the steps of its own copy: the
+# run folder appears in its own toy project, not in the other one.
 own_root <- make_toy_project()
 other_root <- make_toy_project()
 own_copy_run <- run_entry_point(own_root, workdir = other_root)
@@ -609,10 +740,10 @@ ok("entry point: the steps come from the entry point's own copy, whatever TABFLU
      !dir.exists(file.path(other_root, "out", "run_1")))
 
 # A copy without R/tabflux_config_helpers.R. The entry point loads that file
-# (the runner saves each step's output with its write_complete_file()), so
-# such a folder is not taken for the project: the entry point says it cannot
-# find the TabFlux folder, as for any incomplete copy, instead of stopping on
-# R's "cannot open file" error, and runs no step.
+# (the runner saves each step's output with its write_complete_file()), so it
+# must not take such a copy for the TabFlux folder: it prints "Could not find
+# the TabFlux folder", as for any incomplete copy, instead of stopping on R's
+# "cannot open file" error, and runs no step.
 no_config_root <- make_toy_project()
 unlink(file.path(no_config_root, "R", "tabflux_config_helpers.R"))
 no_config_run <- run_entry_point(no_config_root)
@@ -621,7 +752,11 @@ ok("entry point: a folder without R/tabflux_config_helpers.R is not taken for th
      any(grepl("Could not find the TabFlux folder", no_config_run$console, fixed = TRUE)) &&
      !dir.exists(file.path(no_config_root, "out", "run_1")))
 
-# A run folder that is not the one the wrapper expects.
+# TABFLUX_RUN_DIR names a different folder from the one step 03 makes
+# (../out/run_1). The entry point must stop, print both paths, and save
+# nothing into run_1, the folder the wrapper did not expect, so the report
+# and the wrapper (which reads metrics/performance_metrics_long.csv from the
+# folder it named) never read the wrong folder.
 mismatch_root <- make_toy_project()
 elsewhere <- file.path(mismatch_root, "out", "somewhere_else")
 dir.create(elsewhere)
@@ -633,7 +768,8 @@ ok("entry point: a different TABFLUX_RUN_DIR stops the run, printing both folder
 ok("entry point: nothing is saved into the unexpected folder",
    !dir.exists(file.path(mismatch_root, "out", "run_1", "report_parts")))
 
-# A step failing after the run folder exists.
+# Step 05 fails, after step 03 has made the run folder: exit status 1, the
+# console names the step, and its output.txt holds its text and the error.
 late_root <- make_toy_project()
 late_failure <- run_entry_point(late_root, fail_step = "05_import_data")
 late_parts <- file.path(late_root, "out", "run_1", "report_parts")
@@ -679,8 +815,10 @@ ok("entry point: a failure before the run folder exists exits with status 1 and 
      !dir.exists(early_run_dir) &&
      length(list.files(file.path(early_root, "out"), recursive = TRUE, include.dirs = TRUE)) == 0)
 
-# The render-like session draws no random numbers and loads knitr, in a fresh
-# R process (in this one, earlier tests have loaded packages already).
+# prepare_render_like_session() in a fresh R process (in this one, earlier
+# sections have already loaded knitr, and section 3 set a seed): it must draw
+# no random numbers, load knitr and set knitr.in.progress. The child script
+# prints the three answers on one line.
 session_check <- tempfile(fileext = ".R")
 writeLines(c(sprintf('source("%s")', normalizePath(file.path("R", "tabflux_runner_helpers.R"))),
              "prepare_render_like_session()",
@@ -690,4 +828,5 @@ session_answer <- system2(file.path(R.home("bin"), "Rscript"), session_check, st
 ok("prepare_render_like_session(): no .Random.seed, knitr loaded, knitr.in.progress TRUE",
    identical(session_answer, "FALSE TRUE TRUE"))
 
+# Reached only when no check has stopped the script.
 cat("\nAll runner-helper tests passed.\n")

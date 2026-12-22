@@ -1,74 +1,96 @@
-// Development container for TabFlux: open this repository in VS Code (or
-// Positron), run "Dev Containers: Reopen in Container", and the editor works
-// inside the TabFlux image - the same R, packages, Quarto, TabPFN and CUDA the
-// pipeline uses. Step-by-step use: docs/getting-started/interactive.md.
+// TabFlux development container (.devcontainer/devcontainer.json)
+//
+// What: opens this repository in VS Code inside the TabFlux image. The editor
+//   window stays on your computer; R and its packages, Quarto, TabPFN and the
+//   GPU run in the container, the same software as a `docker run` of the image.
+// When: to run the step files in scripts/steps/ by hand and inspect every
+//   object in R. Positron's dev container support (experimental; setting
+//   dev.containers.enable) reads the same file.
+// How: F1 -> "Dev Containers: Reopen in Container" builds the image from
+//   .devcontainer/Dockerfile and starts it; details in
+//   docs/getting-started/interactive.md ("Step by step"). A change to this
+//   file, or to a host variable it reads, takes effect after F1 -> "Dev
+//   Containers: Rebuild Container".
 {
+  // Shown in the status bar: "Dev Container: TabFlux".
   "name": "TabFlux",
 
-  // The TabFlux image plus an ordinary user (see Dockerfile next to this file).
+  // The TabFlux image plus an ordinary user (Dockerfile next to this file).
+  // This tag overrides the Dockerfile's default. It follows the release:
+  // update it, and the Dockerfile's, with every version bump.
   "build": {
     "dockerfile": "Dockerfile",
     "args": { "TABFLUX_IMAGE": "ghcr.io/ilivius/tabflux:1.7.0" }
   },
 
-  // Mount the checkout at /work, where the image keeps its own copy of the code.
-  // Edits then take effect at once, step 01 finds the project root from the
-  // R session's working directory (/work), and the paths the configs use
-  // resolve into the checkout: /work/out (runs, cFMD download) and /work/input
-  // are both git-ignored.
+  // Mount the checkout at /work, over the image's own copy of the code, so
+  // edits take effect at once. The R terminal starts in /work, where step 01
+  // finds the project (config.yaml, R/ and input/). The demo configs write to
+  // /work/out (run folders, the cFMD download), which is out/ of the checkout;
+  // out/ and the contents of input/ are git-ignored.
   "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind",
   "workspaceFolder": "/work",
 
-  // Use the NVIDIA GPU when the host has one (NVIDIA Container Toolkit
-  // installed); without it the container still starts and TabPFN runs on CPU.
+  // Use the NVIDIA GPU when the host has one, with the NVIDIA Container
+  // Toolkit. Without it the container still starts, and TabPFN runs on the
+  // CPU, several times slower.
   "hostRequirements": { "gpu": "optional" },
 
-  // TabPFN keeps its model weights and the Prior Labs licence token in
-  // ~/.cache/tabpfn. Mounting the host's folder there means one download, and
-  // one licence acceptance, shared by the container, docker run and conda runs.
-  // initializeCommand runs on the host, as you, before the container starts. It
-  // creates that folder (a bind mount needs an existing source) and out/ in the
-  // checkout: if Docker created out/ for a `docker run -v "$PWD/out:/work/out"`,
-  // it would belong to root and the container user could not write to it.
+  // Share the host's TabPFN cache, ~/.cache/tabpfn (model weights and the
+  // Prior Labs API key in auth_token): the weights download once, for this
+  // container, docker run and conda runs alike.
+  // initializeCommand runs on the host, as you, before the container starts.
+  // It creates that folder (the source of a bind mount must exist) and out/
+  // in the checkout. out/ must belong to you: Docker would create a missing
+  // out/ as root for a `docker run -v "$PWD/out:/work/out"`, and the
+  // container user could not write to it.
   "initializeCommand": ["mkdir", "-p", "${localEnv:HOME}/.cache/tabpfn", "${localWorkspaceFolder}/out"],
   "mounts": [
     "source=${localEnv:HOME}/.cache/tabpfn,target=/home/tabflux/.cache/tabpfn,type=bind"
   ],
 
   "containerEnv": {
-    // The image sets HOME=/tmp for anonymous `docker run --user` runs; the
-    // editor user has a real home, which holds the TabPFN cache mount.
+    // The image sets HOME=/tmp, for `docker run --user` with any UID; the
+    // container user has a real home, which holds the TabPFN cache mount.
     "HOME": "/home/tabflux",
-    // Weights in the mounted cache, not in /work/.cache (the image default),
-    // which would now be inside the checkout.
+    // TabPFN weights go to the mounted host cache. The image's default,
+    // /work/.cache/tabpfn, would here be inside the checkout.
     "TABPFN_MODEL_CACHE_DIR": "/home/tabflux/.cache/tabpfn",
-    // Passed through from the host when set there. TABPFN_TOKEN is needed
-    // only for the first 3.5 weights download, if no licence token is cached
-    // yet; GITHUB_TOKEN raises the GitHub API limit of the cFMD listing.
+    // Taken from the host when set there. TABPFN_TOKEN, the Prior Labs API
+    // key, is needed only for the first download of the TabPFN weights, and
+    // only when no key is stored in the cache. GITHUB_TOKEN raises GitHub's
+    // API limit (60 calls per hour without it) for the cFMD release listing
+    // in step 03.
     "TABPFN_TOKEN": "${localEnv:TABPFN_TOKEN}",
     "GITHUB_TOKEN": "${localEnv:GITHUB_TOKEN}"
   },
 
-  // Everything in the container runs as that user; VS Code maps its UID/GID to
-  // yours so files written into the checkout are owned by you.
+  // Everything in the container runs as tabflux, the user the Dockerfile adds.
+  // On a Linux host VS Code changes its UID and GID to yours, so files written
+  // into the checkout belong to you.
   "remoteUser": "tabflux",
   "containerUser": "tabflux",
   "updateRemoteUserUID": true,
 
   "customizations": {
     "vscode": {
-      // Installed inside the container: Quarto (cell toolbar, Run Cell, render)
-      // and the R extension (the "R Interactive" terminal that runs R cells,
-      // the plot and data viewers).
+      // Installed inside the container. R extension: the "R Interactive"
+      // terminal (F1 -> "R: Create R Terminal") where the steps run, and the
+      // plot and data viewers. Quarto extension: for the report template,
+      // analysis/tabflux.qmd; it computes nothing, and a render shows a run
+      // folder the step runner saved (docs: "Rebuild the report").
       "extensions": ["quarto.quarto", "REditorSupport.r"],
       "settings": {
+        // The image's R, for the R terminal (rterm) and for the extension's
+        // own background R processes (rpath).
         "r.rterm.linux": "/usr/local/bin/R",
         "r.rpath.linux": "/usr/local/bin/R",
         // The image has no languageserver package: autocompletion and hover
         // help are off, and the extension does not ask to install it.
         "r.lsp.enabled": false,
-        // Plots appear as images in a VS Code tab (the R session watcher);
-        // the httpgd viewer is not installed.
+        // Plots open as images in a VS Code tab and View(x) as a table,
+        // through the R session watcher, in the terminal that "R: Create R
+        // Terminal" opens. The httpgd viewer is not installed.
         "r.plot.useHttpgd": false,
         "r.sessionWatcher": true,
         // Run folders and the cFMD download under out/ change constantly

@@ -1,45 +1,63 @@
-# Helpers for the outer evaluation loop: how the test folds are
-# made, and the loop that scores every learner on every fold.
-#
-# Vocabulary, shared with the `evaluation` block of config.yaml:
-#   outer resampling – the folds whose scores are REPORTED; a fold's test part
-#                      is never used for learning.
-#   inner resampling – resampling inside a fold's training part, used to tune
-#                      hyperparameters (see train_methods()).
-#   nested           – TRUE: selection and tuning repeated inside every outer
-#                      fold, on its training part only; the honest estimate
-#                      (Varma & Simon 2006). FALSE: both run once on all
-#                      training data, folds only refit and score those settings
-#                      — fast, mildly optimistic.
-#   test split       – samples reserved before any of the above
-#                      (evaluation.test_split). Not an outer fold: outer folds
-#                      come from the training part only, and these samples are
-#                      scored once by the final models in the Prediction
-#                      section, like an external test set.
-#   outer = "lodo"   – leave-one-out over the groups in dataset.group.
-#
-# Every design runs through the same loop, so the report looks the same.
-# Sourced by analysis/tabflux.qmd: the "task" chunk (build_test_split,
-# build_outer_resampling, describe_outer_folds) and the "benchmarking" chunk
-# (run_outer_evaluation). train_methods() and select_features() are in the
-# training and selection helpers.
+# =============================================================================
+# Evaluation helpers (R/tabflux_evaluation_helpers.R)
+# =============================================================================
+# Why: a score means something only on samples the model never learned from,
+#   and learners compare fairly only on the same splits. These functions set
+#   the evaluation design (internal test set, outer folds, inner tuning folds)
+#   and run the outer loop that scores every learner on every outer fold.
+#   With dataset.group set, every split keeps whole groups (studies, sites)
+#   on one side, so the scores measure how well a model carries over to
+#   groups it has not seen. Nested and non-nested runs share one hand-written
+#   loop instead of mlr3's benchmark(), so their results have the same shape.
+#   Each fold saves its results in the run folder: a rerun reuses them, and
+#   stops when they were made with other folds, the other design or other
+#   inner folds.
+# Used by: step 09 (build_test_split(), build_outer_resampling(),
+#   build_inner_resampling(), describe_outer_folds()), step 14
+#   (run_outer_evaluation()) and train_methods() in
+#   R/tabflux_training_helpers.R (fit_inner_folds_to_groups(),
+#   check_saved_inner_folds()); sourced in step 02.
+# Main functions:
+#   build_test_split()          - reserve the internal test set, or none
+#   build_outer_resampling()    - draw the outer folds once, on task_train
+#   build_inner_resampling()    - the tuning folds evaluation.inner names
+#   fit_inner_folds_to_groups() - never more inner folds than groups
+#   describe_outer_folds()      - the fold table step 09 prints
+#   run_outer_evaluation()      - per fold: select and tune, or refit; predict
+#   check_saved_inner_folds()   - stop reuse of a tuning whose inner folds
+#                                 were drawn another way
+# Terms (as in the evaluation block of config.yaml):
+#   outer folds - splits of the training data whose test parts give the
+#                 REPORTED scores; a test part never trains its fold's models.
+#   inner folds - splits of a training part, used only to tune (rank a
+#                 learner's settings, e.g. kknn's number of neighbours); their
+#                 scores pick a setting and are never the performance estimate.
+#   nested      - TRUE: feature selection and tuning are repeated inside every
+#                 outer fold, on its training part only: the honest estimate
+#                 (Varma & Simon 2006). FALSE: both run once on all training
+#                 data and the folds only refit and score: fast, mildly
+#                 optimistic.
+#   test split  - samples reserved before all of the above
+#                 (evaluation.test_split); not an outer fold, scored once by
+#                 the final models in step 15 (Prediction).
+#   lodo        - leave-one-dataset-out: one outer fold per group (needs
+#                 dataset.group).
+# =============================================================================
 
 
-# Reserve an internal test set from the full task (config evaluation.test_split).
-#
-# Input:  task       – the full modelling task, roles already set. A "group"
-#                      role (dataset.group) keeps whole groups on one side of
-#                      the split; without it the target carries a "stratum"
-#                      role and the class ratio is kept equal in both parts.
-#                      Either/or: mlr3 cannot combine grouping and stratifying.
-#         test_split – fraction of samples to reserve, 0 = none. 0.5 or more is
-#                      refused: nobody means to reserve as much test data as
-#                      training data.
-#         seed       – repeatable split; offset so it does not reuse the
-#                      tuning draws.
-# Output: NULL if test_split is 0, else list(train_ids, test_ids) of task row
-#         ids. The task chunk filters task_train / task_test from them;
-#         everything that learns sees train_ids only.
+# Reserve the internal test set (evaluation.test_split) before anything
+# learns. Called by step 09 on the full task.
+# Input:  task       - the full task, roles set by step 09. With a "group" role
+#                      (dataset.group) whole groups go to one side; without
+#                      it the target's "stratum" role keeps the class ratio
+#                      equal in both parts (mlr3 cannot do both).
+#         test_split - the fraction to reserve; 0 = none. 0.5 or more is
+#                      refused (as much test data as training data, or more).
+#         seed       - the run seed (execution.seed); set.seed(seed + 2000)
+#                      before the draw, so the same seed gives the same split.
+# Output: NULL for 0, else list(train_ids, test_ids) of task row ids. Step 09
+#         builds task_train and task_test from them; only train_ids reach
+#         selection, tuning, the outer folds and the final models.
 build_test_split <- function(task, test_split, seed) {
   test_split <- as.numeric(test_split)
   if (is.na(test_split) || test_split < 0 || test_split >= 0.5) {
@@ -48,41 +66,48 @@ build_test_split <- function(task, test_split, seed) {
   }
   if (test_split == 0) return(NULL)
   set.seed(as.integer(seed) + 2000L)
+  # One random split (mlr3's "holdout"); ratio = the share kept for training.
   split <- rsmp("holdout", ratio = 1 - test_split)
   split$instantiate(task)
   list(train_ids = split$train_set(1), test_ids = split$test_set(1))
 }
 
 
-# Build and instantiate the outer resampling from the config.
-#
-# Input:  outer          – "subsampling" | "cv" | "repeated_cv" | "loo" | "lodo"
-#         outer_folds, outer_repeats – from the config. subsampling draws
+# Build the outer folds from the evaluation.* settings and draw them, once.
+# Called by step 09 right after set.seed(seed + 300), so the same seed gives
+# the same folds; step 14 runs every learner on them.
+# Input:  outer          - evaluation.outer: "subsampling", "cv",
+#                          "repeated_cv", "loo" or "lodo";
+#         outer_folds, outer_repeats - evaluation.outer_folds and
+#                          evaluation.outer_repeats. subsampling draws
 #                          outer_repeats random splits, each testing
-#                          1/outer_folds of the samples (10 folds -> 10 %),
-#                          so one fold count serves every strategy.
-#         min_count      – size of the rarest class (get_training_task_stats);
-#                          caps the folds so each can hold both classes.
-#         task           – the TRAINING task (task_train: all of it, or what is
-#                          left after build_test_split). With a group role set
-#                          (dataset.group) every strategy works on WHOLE groups:
-#                          subsampling, cv and repeated_cv put whole groups in
-#                          a fold, loo = one group per fold.
-# Output: an instantiated mlr3 Resampling; $train_set(i) / $test_set(i) give
-#         each fold's row ids. Instantiated once, so every learner sees the
-#         same folds.
+#                          1/outer_folds of the samples (10 -> 10 %), so one
+#                          fold count serves every strategy;
+#         min_count      - size of the rarest class in task (step 09);
+#         task           - the TRAINING task (task_train, step 09: all
+#                          samples, or those build_test_split() left). With a
+#                          group role (dataset.group) every strategy splits
+#                          whole groups: cv, repeated_cv and subsampling put
+#                          whole groups in a fold, loo holds out one group per
+#                          fold. Without it, the target's stratum role keeps
+#                          the class ratio of cv, repeated_cv and subsampling
+#                          folds.
+# Output: an mlr3 Resampling with its folds drawn; $train_set(i) and
+#         $test_set(i) give each fold's task row ids.
 build_outer_resampling <- function(outer, outer_folds, outer_repeats, min_count, task) {
   outer <- tolower(outer)
   has_groups <- length(task$col_roles$group) > 0
   n_groups <- if (has_groups) length(unique(task$groups$group)) else NA_integer_
 
-  # Fold cap: never more folds than the rarest class can populate (plain
-  # samples) or than there are groups (grouped task); never fewer than 2.
+  # Fold cap: never more folds than the rarest class can fill (no groups) or
+  # than there are groups (grouped task); never fewer than 2.
   cap_folds <- function(k) {
     limit <- if (has_groups) n_groups else as.integer(min_count)
     max(2L, min(as.integer(k), limit))
   }
 
+  # One mlr3 resampling per evaluation.outer value. "lodo" is "loo" on a
+  # grouped task, so it needs dataset.group.
   resampling <- switch(
     outer,
     subsampling = rsmp("subsampling", repeats = as.integer(outer_repeats),
@@ -99,19 +124,35 @@ build_outer_resampling <- function(outer, outer_folds, outer_repeats, min_count,
     stop("evaluation.outer must be one of: subsampling, cv, repeated_cv, loo, lodo (got '",
          outer, "').")
   )
+  # A note in the report when the cap lowered the fold count of cv or
+  # repeated_cv. (For subsampling the cap raises the share tested per split
+  # instead, without a note.)
   if (outer %in% c("cv", "repeated_cv") && cap_folds(outer_folds) < as.integer(outer_folds)) {
     report_note(sprintf("Outer folds reduced from %d to %d (rarest class / number of groups).",
                     as.integer(outer_folds), cap_folds(outer_folds)))
   }
 
+  # Draw the folds now, once: every learner meets the same folds.
   resampling$instantiate(task)
   resampling
 }
 
-# Build the inner (tuning) resampling when the config names one explicitly;
-# "auto" is handled in train_methods() via choose_tuning_resampling(). Folds
-# are capped by the rarest class, or by the number of groups when grouped.
-# Grouped tasks stay grouped: mlr3 keeps whole groups in the inner splits too.
+# The inner (tuning) resampling that evaluation.inner names: cv, repeated_cv
+# or loo. Step 09 calls it only when evaluation.inner is not "auto"; for
+# "auto", train_methods() picks per learner (inner_resampling_for_method()
+# and choose_tuning_resampling(), R/tabflux_training_helpers.R).
+# The folds are not drawn here: each tuning draws its own, on its own
+# training part. The fold count is capped by the rarest class, or by the
+# number of groups when the task is grouped (mlr3 keeps whole groups in the
+# inner folds too).
+# Input:  inner          - evaluation.inner: "cv", "repeated_cv" or "loo";
+#         inner_folds, inner_repeats - evaluation.inner_folds and
+#                          evaluation.inner_repeats;
+#         min_count      - size of the rarest class in task (step 09);
+#         task           - task_train (step 09); with dataset.group, its
+#                          number of groups is the cap.
+# Output: an mlr3 Resampling, step 09's inner_resampling -> step 13 (final
+#         models) and step 14 (nested outer folds).
 build_inner_resampling <- function(inner, inner_folds, inner_repeats, min_count, task) {
   inner <- tolower(inner)
   has_groups <- length(task$col_roles$group) > 0
@@ -127,61 +168,42 @@ build_inner_resampling <- function(inner, inner_folds, inner_repeats, min_count,
 }
 
 # Lower the number of inner (tuning) folds to the number of groups in the
-# training part they are drawn on, before they are drawn.
+# training part they are about to be drawn on; stop when it keeps a single
+# group.
 #
-# Why: with dataset.group set, every inner fold holds out whole groups. The
-# fold count of cv and repeated_cv is set before the training part is known:
-# build_inner_resampling() above (evaluation.inner set) caps it at the groups
-# of the whole training data, once, in step 09; choose_tuning_resampling()
-# (evaluation.inner: auto, R/tabflux_training_helpers.R) takes
-# evaluation.inner_folds folds when the data have more than
-# max(inner_folds, 10) groups. The training part tuned on can keep fewer
-# groups than that: the training part of a nested outer fold lacks the groups
-# the fold holds out (8 of 9 groups under lodo), and that of the final models
-# lacks the groups evaluation.test_split reserved. With more folds than
-# groups, a fold gets no group at all, and mlr3 stops the run on that empty
-# fold with an error that does not say why: "DataBackend did not return the
-# queried rows correctly ... The resampling was probably instantiated on a
-# different task" for cv, "Assertion on 'truth' failed: Must have length >=
-# 1" for repeated_cv. With as many folds as groups, each fold holds out one
-# group. Feature selection caps its own folds the same way in its simple mode
+# Why: with dataset.group set, each inner fold holds out whole groups, but
+# the fold count is set before the training part is known: by
+# build_inner_resampling() (step 09, from the groups of all training data)
+# or, for evaluation.inner "auto", by choose_tuning_resampling() (k-fold
+# with evaluation.inner_folds folds above max(inner_folds, 10) groups in the
+# data). A training part can keep fewer groups: a nested outer fold's lacks
+# the groups the fold holds out (8 of 9 groups left under lodo), the final
+# models' lacks those evaluation.test_split reserved. A fold left with no
+# group makes mlr3 stop with an error that does not say why ("DataBackend
+# did not return the queried rows correctly ..." for cv, "Assertion on
+# 'truth' failed: Must have length >= 1" for repeated_cv). With as many
+# folds as groups, each fold holds out one group; loo already does. Feature
+# selection caps its folds the same way in its simple mode
 # (select_features(), R/tabflux_selection_helpers.R); its ensemble mode
-# (training parts of 10 samples or fewer) keeps 5 folds inside each 80%
-# subsample of the groups, which needs 6 or more groups. loo holds out one
-# group per fold, so it never has more folds than groups.
-# No scheme works on a training part with a single group: the inner fold that
-# holds it out leaves no sample to fit on, and mlr3 stops with "No
-# observations". That happens when the data hold a single group (dataset.group
-# names a column with one value), or when an outer fold of a nested run
-# (evaluation.outer: lodo over two groups) or evaluation.test_split leaves a
-# single group for training; the run then stops here, with a message that
-# says why and what to change. With preprocessing.selecting: true, feature
-# selection runs on that training part first and stops the same way, with
-# the same advice (select_features()).
-# Draws no random numbers, and changes only the fold count of folds not drawn
-# yet: a tuning whose training part has enough groups gets exactly the folds
-# it got before.
+# (training parts of 10 samples or fewer) draws 5 folds inside each 80 %
+# subsample of the groups, so it needs 6 or more groups.
+# Draws no random numbers: a training part with enough groups keeps exactly
+# the folds it would get without this function.
 #
-# Input:  resampling - the inner resampling one learner is tuned with
-#                      (inner_resampling_for_method(), training helpers),
-#                      folds not drawn yet; one whose folds are already
-#                      drawn is returned as it is;
-#         task       - the training part the folds are drawn on (task_train
-#                      in train_methods(), the fold's training part in
-#                      run_outer_evaluation());
+# Input:  resampling - the learner's inner resampling, folds not drawn yet
+#                      (inner_resampling_for_method(), training helpers); one
+#                      whose folds are drawn is returned as it is;
+#         task       - the training part the folds will be drawn on;
 #         method     - the learner's short name, for the note;
-#         dir        - the folder of the tuning: an outer fold's folder puts
-#                      the fold into the note, "kknn, outer fold 2, tuning"
-#                      (stand_in_label(), training helpers).
-# Output: the resampling, with as many folds as the training part has groups
-#         when it had more (a note, report_note(), says so); otherwise the
-#         resampling unchanged. Stops when a grouped training part keeps a
-#         single group. Called by train_methods() for every learner, before
-#         it reads a saved tuning or draws the folds of a new one, and by
-#         run_outer_evaluation() for a nested fold it skips because its
-#         predictions are saved, so that the report gives the note again;
-#         both then compare a saved tuning with the result
-#         (check_saved_inner_folds(), below).
+#         dir        - the tuning's folder; an outer fold's folder puts the
+#                      fold into the note ("kknn, outer fold 2, tuning";
+#                      stand_in_label(), training helpers).
+# Output: the resampling, with as many folds as groups (and a note,
+#         report_note()) when it had more; otherwise unchanged. Called by
+#         train_methods() for every learner, before it reads a saved tuning
+#         or draws new folds, and by run_outer_evaluation() for a nested fold
+#         it skips on a rerun, so the note appears again; both then compare
+#         a saved tuning with the result (check_saved_inner_folds(), below).
 fit_inner_folds_to_groups <- function(resampling, task, method, dir) {
   # Nothing to fit: no grouping column, folds already drawn, or no folds at
   # all ("insample", TabPFN's single fit on the training rows).
@@ -192,13 +214,14 @@ fit_inner_folds_to_groups <- function(resampling, task, method, dir) {
   n_groups <- length(unique(task$groups$group))
   label <- stand_in_label(dir, "tuning")
   if (n_groups < 2) {
-    # What leaves a single group, and so what to change, depends on where the
-    # tuning runs: in an outer fold's folder, the outer folds; in the run
-    # folder (the final models), the data themselves (one group in all, with
-    # evaluation.test_split 0) or the internal test set. The final models are
-    # tuned first (step 13), so data with a single group stop there, before
-    # any outer fold (in step 11 already with feature selection on). The
-    # advice is the same as in select_features().
+    # A single group: the inner fold that holds it out leaves no sample to
+    # fit on, and mlr3 would stop with "No observations". What left one
+    # group, and so the advice, depends on where the tuning runs: in an
+    # outer fold's folder, the outer folds (e.g. lodo over two groups); in
+    # the run folder (the final models), the data or evaluation.test_split.
+    # The final models are tuned first (step 13), so data with a single
+    # group stop there, before any outer fold, or in step 11 already with
+    # feature selection on (select_features() stops with the same advice).
     in_outer_fold <- grepl("^outer_fold_[0-9]+$", basename(dir))
     advice <- if (in_outer_fold) {
       paste("The outer fold leaves a single group for training (for example evaluation.outer: lodo over",
@@ -218,17 +241,24 @@ fit_inner_folds_to_groups <- function(resampling, task, method, dir) {
 
   report_note(sprintf("%s, %s: inner folds reduced from %d to %d (number of groups in the training part).",
                       method, label, as.integer(folds), n_groups))
-  # A deep copy: a plain $clone() shares the settings (param_set) with the
-  # resampling handed in, which step 09 made once for every learner and
-  # fold, so the lower count would carry over to them.
+  # A deep copy: a plain $clone() would share the settings (param_set) with
+  # the resampling handed in and, with evaluation.inner set, with step 09's
+  # one inner resampling for every learner and fold: the lower count would
+  # carry over to them.
   fitted <- resampling$clone(deep = TRUE)
   fitted$param_set$values$folds <- n_groups
   fitted
 }
 
-# One row per outer fold: how many samples train and test it, and which
-# group(s) the test part holds (under LODO: the held-out group). Printed in
-# the task chunk so the design is visible before anything runs.
+# The fold table of the report: one row per outer fold with its numbers of
+# training and test samples and the group(s) its test part holds (under
+# lodo, the held-out group). Step 09 prints it, so the design is visible
+# before anything is fitted.
+# Input:  resampling   - the drawn outer folds (build_outer_resampling());
+#         group_lookup - task row id (as text) -> group, from step 09; NULL
+#                        without dataset.group (heldout_group is then NA).
+# Output: data.frame(iteration, n_train, n_test, heldout_group); several
+#         groups in one test part are joined with ";".
 describe_outer_folds <- function(resampling, group_lookup = NULL) {
   rows <- lapply(seq_len(resampling$iters), function(i) {
     test_ids <- resampling$test_set(i)
@@ -245,118 +275,117 @@ describe_outer_folds <- function(resampling, group_lookup = NULL) {
   do.call(rbind, rows)
 }
 
-# The outer evaluation loop.
+# The outer evaluation loop: score every learner on every outer fold.
+# For each fold:
+#   nested = TRUE : select features (with selecting; select_features(),
+#                   R/tabflux_selection_helpers.R) and tune every learner
+#                   (train_methods(), R/tabflux_training_helpers.R) on the
+#                   fold's training part only, refit the chosen settings
+#                   there, predict the test part;
+#   nested = FALSE: refit each final model (learners_best, its taxa selected
+#                   and settings tuned once on all training data) on the
+#                   fold's training part, cut to those taxa, predict the
+#                   test part.
+# Each fold saves into <save_dir>/outer_fold_NN/: predictions_<method>.rds,
+# stand_in.csv (did the majority-class stand-in answer), design.csv (the
+# evaluation.nested value) and, nested, each learner's tuning files. A rerun
+# skips a fold whose predictions are all saved, so a stopped run resumes
+# where it stopped; in a nested fold cut off halfway, the learners that
+# had finished are refit from their saved models, not tuned again. It stops
+# rather than reuse results made for other samples, by the other design or
+# with other inner folds (the checks below).
+# With preprocessing.learner_fallback on, the majority-class stand-in (a
+# model that ignores the taxa) answers for a learner whose fit or prediction
+# failed, and the run goes on ("The majority-class stand-in",
+# R/tabflux_training_helpers.R); stand_in.csv records whether it did.
 #
-# For every outer fold:
-#   nested = TRUE : select features on the fold's training part, tune every
-#                   learner there (train_methods, own inner resampling), refit
-#                   the chosen settings on the whole training part, predict the
-#                   fold's test part.
-#   nested = FALSE: refit learners_best (tuned once on all training data) on
-#                   the fold's training part, keeping only the taxa already
-#                   selected, then predict its test part. Written out rather
-#                   than left to mlr3's benchmark(), so both modes share one
-#                   code path.
-# Each fold writes its tuning files and predictions to
-# <save_dir>/outer_fold_<i>/, with design.csv, the record of the design
-# (evaluation.nested) the predictions were made with. A rerun skips folds
-# whose predictions are on disk, so a crashed overnight run resumes where it
-# stopped; in a nested fold cut off halfway, the learners that had finished
-# are fitted again from their saved models, not tuned again. It stops with a
-# message if a fold's saved predictions or tuning were made for other samples
-# than the fold uses now (a run folder from an earlier version, or rendered
-# before a change that moves samples between the folds), if the saved
-# predictions were made by the other design (saved_fold_design(), below),
-# and if a nested fold's saved tuning used other inner folds than this run
-# would draw (check_saved_inner_folds(), below; train_methods() checks a
-# tuning it reuses the same way).
-# With preprocessing.learner_fallback, the majority-class stand-in can answer
-# for a learner whose fit or prediction failed (see "The majority-class
-# stand-in", R/tabflux_training_helpers.R). After each fold's predictions, every
-# learner's log is checked: an answer is warned about and recorded in the
-# fold's stand_in.csv, before the predictions are saved. A resumed fold reads
-# that record back with its predictions (saved_fold_stand_in(), below).
-# A nested fold skipped on a rerun also repeats the warning about inner folds
-# without a class (report_inner_folds_without_class(),
-# R/tabflux_training_helpers.R), from its saved tunings, and the note on
-# inner folds lowered to the number of groups in its training part
-# (fit_inner_folds_to_groups(), above).
-# With preprocessing.smote: smote or adasyn, a note says where the class
-# balancing lowers K because a training part keeps too few samples of the
-# smaller class: for a nested fold in the note on its tuning, otherwise once
-# per learner and fold (outer_fold_k_note_text(), training helpers).
-#
-# Input:  task            – the FULL task (all candidate taxa), the one the
-#                           outer resampling was instantiated on
-#         outer_resampling – from build_outer_resampling()
-#         methods         – named list of methods (config methods.pick)
-#         nested, selecting – config flags
-#         learners_best   – tuned learners (nested = FALSE only)
-#         selected_feats  – taxa kept by the final selection (nested = FALSE
-#                           only; NULL = all taxa)
-#         train_args      – fully named list of the arguments train_methods()
-#                           needs beyond task/save_dir/assign_env (learners,
-#                           preprocessing_pipe, preproc_params, tab, ...)
-#         fs_args         – list(seed, num_threads, prior_correction) for
-#                           select_features(); seed also seeds every fold
-#                           (seed + 1000 x fold) and, from there, every
-#                           learner in it (set_learner_seed())
-#         save_dir        – run folder; per-fold subfolders are created in it
+# Input:  task             - task_train_base (step 09): a copy of task_train
+#                            made before feature selection, so it holds every
+#                            candidate taxon and the samples the outer folds
+#                            were drawn on;
+#         outer_resampling - the drawn folds (build_outer_resampling());
+#         methods          - named list, names = the learners of
+#                            methods.pick (step 02);
+#         nested, selecting - evaluation.nested, preprocessing.selecting;
+#         learners_best    - the final models refit by step 14 (used with
+#                            nested = FALSE);
+#         selected_feats   - taxa kept by step 11 (nested = FALSE; NULL = all
+#                            taxa);
+#         train_args       - fully named list of the other arguments of
+#                            train_methods() (learners, preprocessing_pipe,
+#                            tab, inner_resampling, learner_fallback, ...),
+#                            never one of the seven the loop sets per fold
+#                            (task_train, save_dir, assign_env, min_count,
+#                            num_feat, num_obs, seed): a name given twice
+#                            stops the call. The loop reads some of them too;
+#         fs_args          - list(seed, num_threads, prior_correction) for
+#                            select_features(); its seed also gives fold i
+#                            its stage seed, seed + 1000 x i;
+#         save_dir         - the run folder;
+#         prior_correction - evaluation.prior_correction (see the block on it
+#                            below).
 # Output: list(
-#   results   – data.table, one row per learner x fold: learner_id, task_id,
+#   results   - data.table, one row per learner x fold: learner_id, task_id,
 #               resampling_id, iteration, prediction (list column of mlr3
-#               Prediction objects), resampling (list column). Same columns as
-#               as.data.table(<BenchmarkResult>), so the scoring helpers and
-#               the benchmark chunk consume it unchanged.
-#   fold_info – data.frame: iteration, n_train, n_test, n_features,
-#               classes_untrainable (test classes absent from training, ";"-joined)
-#   stand_in  – data.frame, one row per learner x fold: learner_id, iteration,
-#               stand_in = did the majority-class stand-in answer for the
-#               fold's test part? "none", "all samples", "samples without
-#               probabilities", or "not recorded" (a resumed fold whose saved
-#               predictions of that learner were made before these records
-#               existed). Step 14 adds it to metrics/fold_metrics.csv.
+#               Prediction objects), resampling (list column): the columns of
+#               as.data.table(<BenchmarkResult>) that step 14 and the scoring
+#               helpers use (mlr3's table also has uhash, task and learner),
+#               so they read this table like mlr3's own benchmark result;
+#   fold_info - data.frame: iteration, n_train, n_test, n_features (NA for
+#               a fold read back from disk), classes_untrainable (test
+#               classes absent from training, ";"-joined); step 14 prints it;
+#   stand_in  - data.frame, one row per learner x fold: learner_id,
+#               iteration, stand_in = did the majority-class stand-in answer
+#               for the fold's test part? "none", "all samples", "samples
+#               without probabilities", or "not recorded" (saved predictions
+#               without a record). Step 14 adds it to metrics/fold_metrics.csv.
 # )
 run_outer_evaluation <- function(task, outer_resampling, methods, nested, selecting,
                                  learners_best = NULL, selected_feats = NULL,
                                  train_args, fs_args, save_dir,
                                  prior_correction = FALSE) {
+  # Collected over the folds, bound into the three returned tables at the end.
   results <- list()
   fold_info <- list()
   stand_in_rows <- list()
 
   for (i in seq_len(outer_resampling$iters)) {
+    # The fold's folder in the run folder: outer_fold_01, outer_fold_02, ...
     fold_dir <- file.path(save_dir, sprintf("outer_fold_%02d", i))
     dir.create(fold_dir, recursive = TRUE, showWarnings = FALSE)
     cat(sprintf("\n=== Outer fold %d of %d ===\n", i, outer_resampling$iters))
 
-    # The fold's seed, from its index. Selection and tuning draw random
-    # numbers (RFE splits, random forests, Hyperband settings), and none of
-    # them may depend on what earlier folds drew. fold_seed is the stage seed
-    # of this fold's learners: each learner restarts the generator from its
-    # own seed derived from it, before its tuning and before its refit
-    # (learner_seed(), R/tabflux_training_helpers.R), so a learner's fold
-    # result depends neither on the other learners nor on earlier folds.
-    # Feature selection seeds itself (select_features()). The set.seed() here
-    # is a safety net: a random draw added before those seeds would still
-    # repeat on every render. The offset (1000 x the fold number) keeps these
-    # seeds apart from the stage seeds of the other steps.
+    # The fold's stage seed, from execution.seed and the fold number only.
+    # Selection and tuning draw random numbers (the splits of recursive
+    # feature elimination, random forests, the settings the tuner tries), and
+    # none may depend on what earlier folds drew. Each learner restarts the
+    # generator from its own seed derived from fold_seed, before its tuning
+    # and before its refit (learner_seed(), R/tabflux_training_helpers.R), so
+    # its result depends neither on the other learners nor on earlier folds;
+    # feature selection seeds itself (select_features()). This set.seed() is a
+    # safety net: a draw added before those seeds would still repeat on every
+    # run. The offset (1000 x the fold number) keeps each fold's learner
+    # seeds apart from those of the other folds and of the final models
+    # (seed + 200).
     fold_seed <- as.integer(fs_args$seed) + 1000L * i
     set.seed(fold_seed, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
 
+    # The fold's training and test parts, as deep copies: filtering, and
+    # below selecting taxa, change a task in place, and `task` must stay
+    # whole for the next fold.
     fold_train <- task$clone(deep = TRUE)$filter(outer_resampling$train_set(i))
     fold_test  <- task$clone(deep = TRUE)$filter(outer_resampling$test_set(i))
 
-    # A class that is in this fold's test part but not in its training part can
-    # never be predicted here: every such sample is scored wrong and its
-    # near-zero probability blows up the log-loss. It happens when a class lives
-    # in one or two groups and those groups are held out together. Say so
-    # loudly and record it, so a collapsed fold is explained rather than
-    # puzzled over. Some learners cannot be fitted on such a training part at
-    # all (glmnet; svm left with a single class; every learner with
-    # preprocessing.smote: adasyn) and stop the run there with an error that
-    # does not say why: the warning names them and the setting that lets the
-    # run go on (outer_fold_class_warning_text(), R/tabflux_training_helpers.R).
+    # A class in the test part but not in the training part cannot be
+    # predicted in this fold: its samples are all scored wrong, and their
+    # near-zero probabilities inflate the log-loss. It happens when a class
+    # lives in one or two groups that are held out together. Warn, and record
+    # it in fold_info, so a collapsed fold is explained. Some learners cannot
+    # be fitted on such a training part at all (glmnet; svm left with a
+    # single class; any learner with preprocessing.smote: adasyn) and stop
+    # the run with an error that does not say why: the warning names them
+    # and what to change (outer_fold_class_warning_text(),
+    # R/tabflux_training_helpers.R).
     truth_col <- fold_train$target_names
     train_classes <- unique(as.character(fold_train$data(cols = truth_col)[[1]]))
     test_classes  <- unique(as.character(fold_test$data(cols = truth_col)[[1]]))
@@ -370,11 +399,10 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
         preprocessing_pipe = train_args$preprocessing_pipe
       ), call. = FALSE)
     }
-    # A class that keeps a single sample in the fold's training part: glmnet
-    # cannot be fitted there either and stops the run with an error that does
-    # not say why (outer_fold_single_sample_warning_text(), training
-    # helpers). Only when no class is missing: that warning already names
-    # glmnet.
+    # A class with a single sample in the training part: glmnet cannot be
+    # fitted there either and stops with an error that does not say why
+    # (outer_fold_single_sample_warning_text(), training helpers). Checked
+    # only when no class is missing: that warning already names glmnet.
     if (length(untrainable) == 0) {
       single_sample_text <- outer_fold_single_sample_warning_text(
         fold_index = i,
@@ -385,14 +413,15 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       if (!is.null(single_sample_text)) report_warning(single_sample_text, call. = FALSE)
     }
 
-    # With evaluation.nested false, each learner is refitted below on the
-    # fold's training part with the settings chosen on the whole training
-    # data. With preprocessing.smote: smote or adasyn, the chosen K can need
-    # more samples of the smaller class than this training part keeps; the
-    # class balancing then lowers K for that fit (PipeOpSmoteCapped,
-    # R/tabflux_training_helpers.R), and a note says so. Given here, before
-    # the check for saved predictions, so that a rerun that skips the fold
-    # gives it again. (A nested fold gets the note of its own tuning.)
+    # nested = FALSE: each learner is refit below with the settings chosen on
+    # all training data. With preprocessing.smote: smote or adasyn, the
+    # chosen K can need more samples of the smaller class than this training
+    # part keeps; the class balancing then lowers K for that fit
+    # (PipeOpSmoteCapped, PipeOpADASCapped, R/tabflux_training_helpers.R),
+    # and a note says so.
+    # Given here, before the check for saved predictions, so that a rerun
+    # that skips the fold gives it again. (A nested fold gets the note on its
+    # inner folds instead: inner_folds_k_note_text(), training helpers.)
     if (!nested) {
       for (m in names(methods)) {
         k_note <- outer_fold_k_note_text(i, m, learners_best[[m]], fold_train)
@@ -400,17 +429,19 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       }
     }
 
-    # Resume: if every learner's prediction for this fold is on disk, reuse it,
-    # but only if it predicts the samples this fold holds out now. The split
-    # into folds is seeded (seed + 300, notebook), so a re-render with the
-    # same samples and settings gives the same folds. A run folder written by
-    # TabFlux 1.6.0 or earlier drew its folds differently, and so did one
-    # rendered before a change to the seed, the fold settings or the samples:
-    # reusing such a fold would credit one group's scores to another, with no
-    # error. Stop instead and point to a new run folder (deleting only the
-    # fold folders would not do: the run folder's saved final models were
-    # tuned the old way too). The check compares which samples are held out,
-    # not their values: other data on the same samples is not caught.
+    # Resume: when every learner's predictions of this fold are on disk,
+    # reuse them, but only if they predict the samples this fold holds out
+    # now. The folds are seeded (seed + 300, step 09), so a rerun with the
+    # same samples and settings gets the same folds. A run folder written by
+    # TabFlux 1.6.0 or earlier holds other folds, and so does one written
+    # before a change of the seed, the fold settings or the samples: reusing
+    # such a fold would credit one group's scores to another, with no error.
+    # Stop instead and ask for a new run folder (deleting only the fold
+    # folders is not always enough: in a run folder of TabFlux 1.6.0 or
+    # earlier, or after a change of the seed, the test split, the groups or
+    # the samples, the saved final models are out of date too). The check
+    # compares which samples are held out, not their values: other data on
+    # the same samples is not caught.
     pred_files <- file.path(fold_dir, paste0("predictions_", names(methods), ".rds"))
     if (all(file.exists(pred_files))) {
       cat("  predictions found on disk, fold skipped\n")
@@ -423,27 +454,26 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
           stop(moved_fold_message(i, "predictions", fold_dir), call. = FALSE)
         }
       }
-      # Reuse them only if they were made by this run's design: a nested run
-      # selects and tunes inside the fold, a run with evaluation.nested false
-      # refits the final models there. Their predictions differ, and the
-      # fold's number alone does not tell them apart, so a rerun with the
-      # other setting would report the other design's estimate as its own.
-      # The fold's design.csv says which design saved them (written with
-      # them, below); a fold saved before that record existed is judged by
-      # its saved tunings, which only a nested run writes, and stops the run
-      # with either setting when only some learners have one
+      # Reuse them only if this run's design made them: a nested run selects
+      # and tunes inside the fold, a run with evaluation.nested false refits
+      # the final models there. Their predictions differ and the fold number
+      # does not tell them apart, so a rerun with the other setting would
+      # report the other design's estimate as its own. The fold's design.csv
+      # (written with the predictions, below) says which design saved them;
+      # without a readable one, the saved tunings decide
       # (saved_fold_design(), below).
       saved_design <- saved_fold_design(fold_dir, names(methods))
       if (!identical(saved_design$nested, isTRUE(nested))) {
         stop(other_design_message(i, fold_dir, saved_design, isTRUE(nested)), call. = FALSE)
       }
+      # The number of taxa the fold used is not read back: NA in fold_info.
       n_features_used <- NA_integer_
-      # Did the stand-in answer for these saved predictions? Their record was
-      # written with them (below), one row per learner; predictions saved
-      # before these records existed have none, and say so. The answers that
-      # are recorded are warned about again, as for a fold predicted now, so
-      # the report of a resumed run says the same as that of a full run
-      # (report_saved_fold_stand_in(), below).
+      # Did the stand-in answer for these saved predictions? Their record
+      # (stand_in.csv, one row per learner) was written with them, below;
+      # predictions saved without one are flagged "not recorded" and warned
+      # about. Recorded answers are warned about again, so the report of a
+      # resumed run says what a full run says (report_saved_fold_stand_in(),
+      # below).
       stand_in_flags <- saved_fold_stand_in(fold_dir, names(methods))
       not_recorded <- names(stand_in_flags)[stand_in_flags == "not recorded"]
       if (length(not_recorded) > 0) {
@@ -454,28 +484,23 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
                                i, paste(not_recorded, collapse = ", "), fold_folder_name), call. = FALSE)
       }
       report_saved_fold_stand_in(fold_dir, names(methods))
-      # The check for inner folds whose training part lacks a class
-      # (report_inner_folds_without_class(), R/tabflux_training_helpers.R),
-      # repeated for the same reason. train_methods() runs it before each
-      # tuning, and again for a tuning it reads back from disk, but it is not
-      # called for a fold skipped here. So the check runs here, on the task,
-      # the inner folds and the learner kept in each learner's saved tuning
-      # (<method>_tuned_instance.rds in the fold's folder). Only a nested run
-      # tunes inside the folds. A tuning file that is missing or cannot be
-      # read gets a note instead of the check: the saved predictions above do
-      # not need it. A nested run always saves it, so a missing file means it
-      # was deleted (predictions made by a run with evaluation.nested false
-      # stop the run above).
-      # The note on inner folds lowered to the groups of the fold's training
-      # part (fit_inner_folds_to_groups(), above) is given again too, before
-      # that check, as train_methods() gives it: from the inner resampling
-      # this run gives each learner on that training part
-      # (inner_resampling_for_method(), training helpers), with the counts
-      # of the training part (get_training_task_stats()) that
-      # evaluation.inner: auto chooses by. That resampling is also compared
-      # with the one the saved tuning used: one made with other inner folds
-      # (evaluation.inner changed since) stops the run, as in
-      # train_methods() (check_saved_inner_folds(), below).
+      # Nested runs only: train_methods() is not called for a skipped fold,
+      # so its checks of a saved tuning run here, for the same report as a
+      # full run. For each learner's saved tuning
+      # (<method>_tuned_instance.rds in the fold's folder):
+      #   - the note on inner folds lowered to the groups of the training
+      #     part (fit_inner_folds_to_groups(), above), on the inner
+      #     resampling this run would give the learner
+      #     (inner_resampling_for_method(), training helpers, with the
+      #     counts that evaluation.inner: auto chooses by);
+      #   - a stop if the saved tuning used other inner folds than this run
+      #     would draw (check_saved_inner_folds(), below);
+      #   - the warning on inner folds whose training part lacks a class
+      #     (report_inner_folds_without_class(), training helpers), on the
+      #     task, folds and learner the saved tuning keeps.
+      # A tuning file that is missing or cannot be read gets a note instead:
+      # the saved predictions do not need it. A nested run always saves it,
+      # so a missing file was deleted.
       if (nested) {
         fold_stats <- get_training_task_stats(fold_train)
         for (m in names(methods)) {
@@ -492,10 +517,9 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
             next
           }
           # TabPFN's single fit on the training rows ("insample") has no
-          # inner folds: no note, and nothing in the config to compare it
-          # with (it does not depend on evaluation.inner). identical() and
-          # not "!=": a saved tuning without a resampling (NULL) must not
-          # stop the run with an R error here.
+          # inner folds: nothing to note or compare (it does not depend on
+          # evaluation.inner). identical(), not "!=": a saved tuning without
+          # a resampling (NULL) must not stop the run with an R error here.
           if (!identical(saved_tuning$objective$resampling$id, "insample")) {
             fold_resampling <- fit_inner_folds_to_groups(
               resampling = inner_resampling_for_method(
@@ -505,10 +529,9 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
               ),
               task = fold_train, method = m, dir = fold_dir
             )
-            # The saved predictions of this fold come from that tuning: stop
-            # if it used other inner folds than this run would draw, as
-            # train_methods() does before it reuses a saved tuning
-            # (check_saved_inner_folds(), below).
+            # This fold's saved predictions come from that tuning: stop if it
+            # used other inner folds than this run would draw, as
+            # train_methods() does before it reuses a saved tuning.
             check_saved_inner_folds(saved_tuning, fold_resampling, fold_train, m, saved_tuning_file)
           }
           report_inner_folds_without_class(
@@ -522,12 +545,15 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
         }
       }
     } else if (nested) {
+      # Nested: selection and tuning inside the fold.
       # A fold cut off after some of its tuning was saved has no predictions
       # for the check above, but train_methods() would reuse that tuning:
       # check that it was made on the samples this fold trains on now.
       check_saved_fold_tuning(fold_dir, outer_resampling$train_set(i), i)
 
-      # Feature selection on the fold's training part only.
+      # Feature selection on the fold's training part only, so the held-out
+      # samples play no part in choosing the taxa; both parts are cut to the
+      # taxa it keeps (selected_features.csv in the fold's folder).
       if (selecting) {
         fs_result <- select_features(
           task_train = fold_train, task_test = fold_test,
@@ -540,11 +566,14 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       }
       n_features_used <- length(fold_train$feature_names)
 
-      # Tuning on the fold's training part; the tuned learners are refit on
-      # it by train_methods() itself. A private environment keeps the fold's
-      # <method>_tuned_learner objects away from the final model's globals.
+      # Tune every learner on the fold's training part; train_methods() also
+      # refits the chosen settings there and saves the tuning files in
+      # fold_dir. It gets the fold's own counts (rarest class, taxa, samples)
+      # and fold_seed. A private environment keeps the fold's
+      # <method>_tuned_learner objects apart from the final models (step 13)
+      # in the R session.
       stats <- get_training_task_stats(fold_train)
-      # call_by_name(), not do.call(): see the helper at the end of this file.
+      # call_by_name(), not do.call(): see call_by_name(), below.
       fold_learners <- call_by_name(train_methods, c(
         list(task_train = fold_train, save_dir = fold_dir, assign_env = new.env(),
              min_count = stats$min_count, num_feat = stats$num_feat, num_obs = stats$num_obs,
@@ -554,14 +583,13 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
 
       # A fold cut off after some of its learners had finished: train_methods()
       # skips a learner whose tuning and fitted model are both saved in
-      # fold_dir, and returns only the learners it fitted in this call. Load
-      # each skipped learner's saved model and fit it again on the fold's
-      # training part, with the refit seed train_methods() used: that gives the
-      # saved model again. Fitting again, rather than predicting with the saved
-      # model, is needed for TabPFN, whose saved model cannot predict in a new R
-      # session; for the others it costs one fit. The saved model keeps the
-      # majority-class stand-in of the run that saved it, or none:
-      # set_stand_in() gives it that of this run (preprocessing.learner_fallback).
+      # fold_dir, and returns only the learners it fitted now. Load each
+      # skipped learner's saved model and fit it again on the training part,
+      # with the refit seed train_methods() used, which gives the saved model
+      # again. Refitting, not predicting with the saved model, is needed for
+      # TabPFN, whose saved model cannot predict in a new R session; for the
+      # others it costs one fit. set_stand_in() gives the model this run's
+      # preprocessing.learner_fallback, not that of the run that saved it.
       for (m in setdiff(names(methods), names(fold_learners))) {
         learner_file <- file.path(fold_dir, paste0(m, "_tuned_learner.rds"))
         learner <- tryCatch(readRDS(learner_file), error = function(e) {
@@ -575,8 +603,9 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
         fold_learners[[m]] <- learner
       }
       # Predict the fold's test part with each learner, then check its log
-      # for answers of the stand-in: warned about and recorded in the fold's
-      # stand_in.csv (report_stand_in_answer(), training helpers).
+      # for answers of the majority-class stand-in (see "The majority-class
+      # stand-in", R/tabflux_training_helpers.R): warned about and recorded
+      # in the fold's stand_in.csv (fold_stand_in_flag(), below).
       preds <- list()
       stand_in_flags <- character()
       for (m in names(methods)) {
@@ -585,15 +614,17 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
         stand_in_flags[[m]] <- fold_stand_in_flag(fold_learners[[m]], rows_before, m, fold_dir, fold_test$nrow)
       }
     } else {
-      # Fixed settings: reduce both parts to the selected taxa, refit, predict.
+      # Not nested: the settings and taxa chosen on all training data. Cut
+      # both parts to the selected taxa, refit, predict.
       if (!is.null(selected_feats)) {
         fold_train$select(selected_feats)
         fold_test$select(selected_feats)
       }
       n_features_used <- length(fold_train$feature_names)
       # Each learner is a copy of the final model, with the stand-in that
-      # step 14 gave it (set_stand_in()). Its log is checked right after its
-      # prediction, as in the nested branch above: the copy is not kept.
+      # step 14 gave it (set_stand_in()), refit with its own seed in this
+      # fold. Its log is checked right after its prediction, as in the nested
+      # branch above, because the copy is not kept.
       preds <- list()
       stand_in_flags <- character()
       for (m in names(methods)) {
@@ -606,22 +637,24 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
       }
     }
 
-    # The decision rule the scores are computed with: each prediction's category is
-    # the largest probability divided by the class's frequency in THIS fold's
-    # training part (apply_prior_correction(), training helpers). Idempotent, so a
-    # prediction resumed from disk gets the same rule as a fresh one.
+    # evaluation.prior_correction: each prediction's label becomes the class
+    # with the largest probability divided by its frequency in THIS fold's
+    # training part (apply_prior_correction(), training helpers). Label
+    # scores (accuracy, balanced accuracy, ...) use these labels; the
+    # probabilities are not changed. Applying it twice gives the same labels,
+    # so predictions read back from disk (saved after it) get the same rule
+    # as fresh ones.
     if (isTRUE(prior_correction)) {
       train_truth <- task$truth(outer_resampling$train_set(i))
       preds <- lapply(preds, apply_prior_correction, train_truth = train_truth)
     }
 
-    # Save each learner's predictions of this fold, also those just read back
-    # (every run saves them again). Each file is written under a temporary
-    # name and renamed once complete (write_complete_file(),
-    # R/tabflux_config_helpers.R): a run stopped during one of these saves
-    # leaves the earlier file or none, never one cut short. A cut-short file
-    # would pass the check for saved predictions above, and the rerun would
-    # stop on it with "error reading from connection".
+    # Save each learner's predictions of this fold (also those just read
+    # back) and add its row to the results. write_complete_file()
+    # (R/tabflux_config_helpers.R) writes under a temporary name and renames
+    # once complete: a run stopped during a save leaves the earlier file or
+    # none, never one cut short, which would pass the resume check above and
+    # stop the rerun with "error reading from connection".
     for (m in names(methods)) {
       write_complete_file(saveRDS, preds[[m]], file.path(fold_dir, paste0("predictions_", m, ".rds")))
       results[[length(results) + 1]] <- data.table::data.table(
@@ -633,14 +666,15 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
         resampling = list(outer_resampling)
       )
     }
-    # Record the design these predictions were made with, for the check of
-    # a later rerun above: design.csv, one row "evaluation.nested" with
-    # "true" or "false". Written after the predictions, also for a fold
-    # read back (the check above has just confirmed its design), so a fold
-    # folder saved before these records existed gets one too.
+    # design.csv: the design these predictions were made with (one row,
+    # setting "evaluation.nested", value "true" or "false"), for the design
+    # check of a later rerun. Written after the predictions, also for a fold
+    # read back (its design was just checked), so a fold folder without the
+    # file gets one.
     write_complete_file(utils::write.csv,
                         data.frame(setting = "evaluation.nested", value = tolower(isTRUE(nested))),
                         file.path(fold_dir, "design.csv"), row.names = FALSE)
+    # The fold's row of fold_info and its learners' rows of stand_in.
     fold_info[[i]] <- data.frame(
       iteration = i, n_train = fold_train$nrow, n_test = fold_test$nrow,
       n_features = n_features_used,
@@ -654,6 +688,7 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
     )
   }
 
+  # One table each, with the rows of every fold.
   list(
     results = data.table::rbindlist(results),
     fold_info = do.call(rbind, fold_info),
@@ -661,21 +696,22 @@ run_outer_evaluation <- function(task, outer_resampling, methods, nested, select
   )
 }
 
-# The flag for metrics/fold_metrics.csv, from what the stand-in answered for:
-# NULL (no answer) gives "none"; samples "all" gives "all samples"; "missing"
-# (the samples the learner returned without probabilities, some or all) gives
-# "samples without probabilities".
+# The stand-in flag of one learner and fold (column stand_in of
+# metrics/fold_metrics.csv), from what the stand-in answered for
+# (report_stand_in_answer(), training helpers): NULL (no answer) -> "none";
+# samples "all" -> "all samples"; "missing" (the samples the learner returned
+# without probabilities, some or all) -> "samples without probabilities".
 stand_in_flag <- function(answer) {
   if (is.null(answer)) return("none")
   if (answer$samples == "all") "all samples" else "samples without probabilities"
 }
 
-# One learner's prediction of an outer fold's test part: did the
+# After one learner predicted an outer fold's test part: did the
 # majority-class stand-in answer? Warns and records it in the fold's
 # stand_in.csv, or records "none" (report_stand_in_answer(),
-# R/tabflux_training_helpers.R). Called by run_outer_evaluation() right after
-# the prediction, before the prediction is saved: saved predictions then
-# always come with their record, one row per learner.
+# R/tabflux_training_helpers.R). run_outer_evaluation() calls it before the
+# prediction is saved, so saved predictions always come with their record,
+# one row per learner.
 # Input:  learner     - the fold's fitted learner, after $predict();
 #         rows_before - log_rows(learner), taken just before $predict();
 #         method      - its short name;
@@ -688,17 +724,15 @@ fold_stand_in_flag <- function(learner, rows_before, method, fold_dir, n_samples
   stand_in_flag(answer)
 }
 
-# The stand-in flags of a resumed fold, read from its stand_in.csv
-# (record_stand_in(), training helpers), which was written with the saved
-# predictions, one row per learner with `where` "test part": "none" when the
-# stand-in did not answer, else what it answered for, which starts with "all"
-# ("all 12 samples") or not ("the samples returned without probabilities
-# ...").
+# The stand-in flags of a fold read back from disk, from the stand_in.csv
+# saved with its predictions (record_stand_in(), training helpers): each
+# learner's row with `where` "test part", whose `answered` is "none" or what
+# the stand-in answered for, starting with "all" ("all 12 samples") or not
+# ("the samples returned without probabilities ...").
 # Input:  fold_dir - the fold's folder; method_names - the learners.
-# Output: a named character vector, one flag per learner: "none", "all
-#         samples", "samples without probabilities", or "not recorded" when
-#         the learner has no row (its predictions were saved before these
-#         records existed; also when the folder has no stand_in.csv at all).
+# Output: a named character vector, one flag per learner, as stand_in_flag()
+#         gives, or "not recorded" when the learner has no row or the folder
+#         has no stand_in.csv (predictions saved without the record).
 saved_fold_stand_in <- function(fold_dir, method_names) {
   flags <- stats::setNames(rep("not recorded", length(method_names)), method_names)
   file <- file.path(fold_dir, "stand_in.csv")
@@ -718,11 +752,10 @@ saved_fold_stand_in <- function(fold_dir, method_names) {
   flags
 }
 
-# A resumed fold: warn again about the answers of the stand-in recorded in its
-# stand_in.csv (its test part, and in a nested fold its tuning), as they were
-# warned about when the fold was predicted. Called by run_outer_evaluation()
-# for a fold whose predictions are read back from disk; the rows stay as they
-# are.
+# A fold read back from disk: warn again about each answer of the stand-in
+# recorded in its stand_in.csv (its test part and, in a nested fold, its
+# tuning), as when the fold was computed, so the report of a resumed run
+# says the same. Called by run_outer_evaluation(); the file is not changed.
 # Input:  fold_dir - the fold's folder; method_names - the learners of this
 #         run (rows of other learners are not reported).
 # Output: nothing; one warning per recorded answer.
@@ -745,33 +778,36 @@ report_saved_fold_stand_in <- function(fold_dir, method_names) {
 #
 # Why: do.call(f, list(task = big_task)) records the call
 # `f(task = <the whole task object>)`, and R keeps that call (sys.call(),
-# tracebacks). train_methods() then starts its parallel workers and the future
-# package serialises and hashes the calling context, that copy included. On a
-# fold of a few thousand samples that copy passes R's 2 GB limit for a single
-# vector and the run dies with "long vectors not supported yet", while the
-# same call written by hand is fine. Calling by NAME from an environment
-# records only the names.
+# tracebacks). When train_methods() starts its parallel workers, the future
+# package serialises (turns into bytes) and hashes the calling context, that
+# copy included. On a fold of a few thousand samples the copy passes R's
+# 2 GB limit for a single vector and the run dies with "long vectors not
+# supported yet", while the same call written by hand works. Calling by NAME
+# from an environment records only the names.
 #
-# Input:  fun  - the function to call
-#         args - a fully named list of its arguments
+# Input:  fun  - the function to call (run_outer_evaluation() passes
+#                train_methods());
+#         args - a fully named list of its arguments.
 # Output: whatever fun returns.
 call_by_name <- function(fun, args) {
   if (is.null(names(args)) || any(!nzchar(names(args)))) {
     stop("call_by_name(): every argument must be named.")
   }
+  # Put the values in an environment and build the call from their names:
+  # fun(task_train = task_train, ...), evaluated in that environment.
   arg_env <- list2env(args, parent = parent.frame())
   the_call <- as.call(c(list(fun), lapply(names(args), as.name)))
   names(the_call) <- c("", names(args))
   eval(the_call, envir = arg_env)
 }
 
-# The message for a fold folder whose saved files were made for other samples
-# than the fold uses now (the resume check in run_outer_evaluation() and
-# check_saved_fold_tuning() below).
+# The stop message for a fold folder whose saved files were made for other
+# samples than the fold uses now (the resume check in run_outer_evaluation()
+# and check_saved_fold_tuning(), below).
 # Input:  fold_index - the fold's number;
 #         saved_what - what was found: "predictions" or "tuning files";
 #         fold_dir   - the fold's folder.
-# Output: one string, the text the render stops with.
+# Output: one string, the text the run stops with.
 moved_fold_message <- function(fold_index, saved_what, fold_dir) {
   sprintf(paste(
     "Outer fold %d: the %s saved in %s were made for other samples than this fold uses now.",
@@ -782,14 +818,15 @@ moved_fold_message <- function(fold_index, saved_what, fold_dir) {
   ), fold_index, saved_what, fold_dir)
 }
 
-# Stop when a fold folder holds tuning made on other samples.
+# Stop when a fold folder holds a tuning made on other samples.
 #
-# Why: a render stopped in the middle of a nested fold can leave a learner's
-# tuning run (<method>_tuned_instance.rds) without predictions. The check of
-# saved predictions in run_outer_evaluation() then has nothing to compare, and
-# train_methods() would reuse the setting tuned on the samples the fold trained
-# on when the file was written. If the folds have moved since, that tuning may
-# have seen the samples this fold now holds out.
+# Why: a run stopped in the middle of a nested fold can leave a learner's
+# tuning (<method>_tuned_instance.rds) without predictions. The check of
+# saved predictions in run_outer_evaluation() then has nothing to compare,
+# and train_methods() would reuse the setting tuned on the samples the fold
+# trained on when the file was written. If the folds have moved since, that
+# tuning may have seen the samples this fold now holds out.
+# Called by run_outer_evaluation() before it tunes a nested fold.
 # Input:  fold_dir   - the fold's folder (outer_fold_NN);
 #         train_rows - the task row ids this fold trains on now;
 #         fold_index - the fold's number, for the message.
@@ -800,7 +837,7 @@ check_saved_fold_tuning <- function(fold_dir, train_rows, fold_index) {
   instance_files <- list.files(fold_dir, pattern = "_tuned_instance\\.rds$", full.names = TRUE)
   for (instance_file in instance_files) {
     saved_instance <- readRDS(instance_file)
-    # the tuning run keeps the task it tuned on, and with it the sample row ids
+    # the saved tuning keeps the task it tuned on, and with it the row ids
     tuned_on <- sort(as.integer(saved_instance$objective$task$row_ids))
     if (length(tuned_on) > 0 && !identical(tuned_on, trains_on_now)) {
       stop(moved_fold_message(fold_index, "tuning files", fold_dir), call. = FALSE)
@@ -809,13 +846,13 @@ check_saved_fold_tuning <- function(fold_dir, train_rows, fold_index) {
   invisible(NULL)
 }
 
-# How the message below describes an inner resampling: its scheme (the
-# evaluation.inner value it comes from), whether its folds hold out whole
-# groups (dataset.group), and its fold count and repeats. Two resamplings
-# with the same text draw their folds the same way. Examples: "cv over
-# groups, 8 folds", "repeated_cv, 5 folds x 3 repeats", "loo over groups,
-# one group per fold", "loo, one sample per fold", and "a single fit on the
-# training rows" for TabPFN's one fixed setting ("insample").
+# An inner resampling in words, for check_saved_inner_folds() (below): its
+# scheme (the evaluation.inner value it comes from), whether its folds hold
+# out whole groups (dataset.group), and its fold count and repeats. Two
+# resamplings with the same text draw their folds the same way. Examples:
+# "cv over groups, 8 folds", "repeated_cv, 5 folds x 3 repeats", "loo over
+# groups, one group per fold", "loo, one sample per fold", and "a single fit
+# on the training rows" for TabPFN's one fixed setting ("insample").
 # Input:  resampling - an mlr3 Resampling, folds drawn or not;
 #         grouped    - TRUE when the task it splits has a group role.
 # Output: one string.
@@ -839,16 +876,17 @@ inner_resampling_text <- function(resampling, grouped) {
 # Why: a rerun into an existing run folder reuses each learner's saved tuning
 # (<method>_tuned_instance.rds): train_methods() refits its chosen setting,
 # or keeps the saved model, and a nested outer fold whose predictions are
-# saved is skipped as a whole. A tuning saved before a change of
-# evaluation.inner, evaluation.inner_folds or evaluation.inner_repeats was
-# reused without a word, so the final models and the outer folds' estimate
-# came from another inner resampling than the config names. The saved tuning
-# keeps the resampling it used and the task it tuned on (with the group role
-# of dataset.group), so the two can be compared before anything is reused.
+# saved is skipped as a whole. Without this check, a tuning saved before a
+# change of evaluation.inner, evaluation.inner_folds or
+# evaluation.inner_repeats would be reused without a word, and the final
+# models and the estimate would come from another inner resampling than the
+# config names. The saved tuning keeps the resampling it used and the task
+# it tuned on (with the group role of dataset.group), so the two can be
+# compared before anything is reused.
 # The comparison is on how the folds are drawn (inner_resampling_text(),
 # above), not on which samples each fold holds: other folds from another
-# execution.seed or other samples are the business of the check on the outer
-# folds (moved_fold_message(), above), which stops such a rerun in step 14.
+# execution.seed or other samples are left to the check on the outer folds
+# (moved_fold_message(), above), which stops such a rerun in step 14.
 # Input:  saved_instance - the tuning read back from <method>_tuned_instance.rds;
 #         resampling     - the inner resampling this run gives the learner on
 #                          this training part (inner_resampling_for_method(),
@@ -886,20 +924,22 @@ check_saved_inner_folds <- function(saved_instance, resampling, task, method, in
 # by a nested run (selection and tuning inside the fold) or by a run with
 # evaluation.nested false (the final models refit on the fold's training
 # part).
-# Why: a rerun reuses a fold's saved predictions by the fold's number alone.
-# A rerun with the other setting into the same run folder took the other
-# design's predictions without a word (run_outer_evaluation() now checks).
+# Why: both designs save predictions of the same held-out samples under the
+# same file names, so the resume check cannot tell them apart; a rerun with
+# the other evaluation.nested setting would report the other design's
+# estimate as its own. run_outer_evaluation() stops such a rerun
+# (other_design_message(), below).
 # Where it is read from:
 #   - the fold's design.csv, which run_outer_evaluation() writes with the
 #     predictions (setting "evaluation.nested", value "true" or "false");
-#   - without a readable record (a fold folder saved before these records
-#     existed), from what the fold folder holds: a nested run saves a tuning
-#     of every learner (<method>_tuned_instance.rds) next to its
-#     predictions, a run with evaluation.nested false saves none. Tunings
-#     of only some learners tell nothing: a nested run cut off inside the
-#     fold leaves those of the learners it finished, and a rerun with
-#     evaluation.nested false then refit the fold next to them (it keeps
-#     the tunings). Such a fold stops a rerun with either setting (NA).
+#   - without a readable design.csv, from what the fold folder holds: a
+#     nested run saves a tuning of every learner
+#     (<method>_tuned_instance.rds) next to its predictions, a run with
+#     evaluation.nested false saves none. Tunings of only some learners tell
+#     nothing: a nested run cut off inside the fold leaves those of the
+#     learners it finished, and a rerun with evaluation.nested false may
+#     have refit the fold next to them (it keeps the tunings). Such a fold
+#     stops a rerun with either setting (NA).
 #     Two cases stay out of reach: a nested fold whose tuning files were
 #     all deleted is taken for one made with evaluation.nested false, and
 #     a fold refit with evaluation.nested false next to tunings of every
@@ -920,6 +960,7 @@ saved_fold_design <- function(fold_dir, method_names) {
       return(list(nested = identical(value, "true"), evidence = "its design.csv says so"))
     }
   }
+  # No readable design.csv: judge by the saved tunings (see above).
   tuning_files <- file.path(fold_dir, paste0(method_names, "_tuned_instance.rds"))
   has_tuning <- file.exists(tuning_files)
   if (all(has_tuning)) {
@@ -935,9 +976,10 @@ saved_fold_design <- function(fold_dir, method_names) {
   }
 }
 
-# The message for an outer fold whose saved predictions were made by the
-# other evaluation design than this run's, or by a design that cannot be
-# told (saved_fold_design() gives NA), the check in run_outer_evaluation().
+# The stop message for an outer fold whose saved predictions were made by
+# the other evaluation design than this run's, or by a design that cannot be
+# told (saved_fold_design() gives NA): the design check in
+# run_outer_evaluation(). Two forms: design unknown, or design different.
 # Input:  fold_index   - the fold's number;
 #         fold_dir     - the fold's folder, named from the run folder
 #                        ("outer_fold_03/") as the report names files;

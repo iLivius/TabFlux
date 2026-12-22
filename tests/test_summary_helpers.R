@@ -1,18 +1,58 @@
-# Tests for R/tabflux_summary_helpers.R and for the multi-level wrapper that
-# uses them (scripts/run_multi_tax_levels.R) — plain script, no framework.
-# Run from the repository root:  Rscript tests/test_summary_helpers.R
-# Checks that the wide site-by-rank table has the expected shape, that the
-# mean row is the plain average over sites, that a site missing at one rank
-# gives NA rather than a shifted value, that the figure's subtitle follows the
-# nested flag, and that the wrapper creates a missing output.dir, runs the step
-# files before the report, says which of the two failed, names each level's
-# temporary config after its own config file and the level, and writes a run
-# manifest whose paths start from its own folder.
-source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
+# =============================================================================
+# Tests for the cross-level summaries and the multi-level wrapper
+# (R/tabflux_summary_helpers.R, scripts/run_multi_tax_levels.R)
+# =============================================================================
+# Why: scripts/run_multi_tax_levels.R runs TabFlux once per taxonomic level
+#   and stacks the results. Users compare levels with its wide table and
+#   per-group figure, and find each level's full outputs through the run
+#   manifest (multi_tax_run_manifest.csv: each level's run folder, metrics
+#   file and report); step 14 draws each run's own per-group figure with the
+#   same label and chance-line helpers. A wrong cell, chance line or path
+#   would not stop a run; it would only give a wrong reading. Sections (plain
+#   script, no test framework):
+#   1. pivot_lodo_metrics_wide(): the wide held-out group x rank table;
+#   2. plot_lodo_metrics_by_level(): the wrapper's per-group figure;
+#   3. shorten_heldout_label(): readable labels for multi-group folds;
+#   4. lodo_chance_level(): the figures' chance line, 1 / number of classes;
+#   5. save_report_figure() (R/tabflux_figure_helpers.R): PNG + SVG copies;
+#   6. the wrapper itself, run on a throw-away project with dummy steps.
+# Run from the repository root:
+#   Rscript tests/test_summary_helpers.R
+# or in the image, on this repository: -v makes it appear at /work, the
+# image's working folder, in place of the image's own copy of the code
+# (without -v, the test runs on the code built into the image):
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 \
+#     Rscript tests/test_summary_helpers.R
+# Result: one "PASS: <check>" line per check, then "All summary-helper tests
+#   passed." A failed check stops the script with an R error (exit status 1);
+#   it is the check after the last PASS line.
+# Needs: ggplot2; svglite for the SVG check (left out without it). Section 6
+#   also needs the Quarto CLI and the packages yaml, evaluate and knitr (all
+#   in the image); without one it prints "SKIP: wrapper test ..." and still
+#   ends with "All summary-helper tests passed." (exit status 0), so look for
+#   a SKIP line. In CI (TABFLUX_CI=1) a missing one is an error instead.
+# Its files go to temporary folders, never into the repository.
+# =============================================================================
+
+# report_note(), which save_report_figure() (section 5) calls when it can
+# write neither the PNG nor the SVG.
+source(file.path("R", "tabflux_config_helpers.R"))
+# The functions of sections 1-4.
 source(file.path("R", "tabflux_summary_helpers.R"))
+# ok(): one check. Prints "PASS: <label>" when `cond` is TRUE, otherwise stops
+# the script with an error.
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
 
-# Toy long table: 2 ranks x 2 methods x 3 sites, as read_level_metrics() gives it.
+# ── 1. pivot_lodo_metrics_wide(): the wide group x rank table ────────────────
+# The wrapper stacks every level's metrics/lodo_metrics.csv (step 14: scores
+# per held-out group) into one long table, and pivot_lodo_metrics_wide()
+# turns it into lodo_metrics_all_tax_levels_wide.csv: one block per method x
+# metric, held-out groups down the rows, ranks across the columns, a "mean"
+# row last.
+# Toy long table with the columns the helpers need: 2 ranks x 2 methods x
+# 3 sites, random but fixed scores (set.seed(1)), rows shuffled, and one row
+# removed (TabPFN, family, siteC: both its scores). The pivot must match rows
+# by group name, so those two cells are NA, not another site's score.
 long <- expand.grid(tax_level = c("genus", "family"), method = c("TabPFN", "Random Forest"),
                     heldout_dataset = c("siteA", "siteB", "siteC"), stringsAsFactors = FALSE)
 long$n_test <- c(siteA = 10L, siteB = 20L, siteC = 30L)[long$heldout_dataset]
@@ -40,16 +80,26 @@ ok("n_test carried per site", all(wide$n_test[wide$heldout_dataset == "siteC"] =
 ok("a metric absent from the table is skipped",
    nrow(pivot_lodo_metrics_wide(long, c("family", "genus"), metrics = c("auc", "pr auc"))) == 2 * (3 + 1))
 
+# ── 2. plot_lodo_metrics_by_level(): the per-group figure ────────────────────
+# Balanced accuracy per held-out group, one panel per rank. The subtitle says
+# whether the scores are nested estimates (feature selection and tuning
+# repeated inside every fold) or internal ones (both saw every group), so the
+# saved figure cannot be misread on its own.
 if (requireNamespace("ggplot2", quietly = TRUE)) {
   p_nested <- plot_lodo_metrics_by_level(long, c("family", "genus"), nested = TRUE)
   p_plain <- plot_lodo_metrics_by_level(long, c("family", "genus"), nested = FALSE)
   ok("figure is a ggplot with the nested subtitle", inherits(p_nested, "ggplot") && grepl("Nested", p_nested$labels$subtitle))
   ok("non-nested subtitle says so", grepl("Internal estimates", p_plain$labels$subtitle))
 }
-# ── shorten_heldout_label(): grouped CV produces unusable axis labels ────────
-# Under LODO a fold holds one group and its name is fine. Under grouped CV the
-# label is every group in the fold joined by ";" - on the cFMD category run, 12
-# dataset names and 197 characters, which pushes the whole plot off the canvas.
+
+# ── 3. shorten_heldout_label(): readable labels for multi-group folds ────────
+# Under LODO (leave-one-dataset-out) a fold holds out one group, and its name
+# is a fine axis label. Under grouped cross-validation a fold holds out
+# several, and its label lists them all, joined by ";" (on the cFMD category
+# run, up to 12 dataset names and 180 characters), which pushes the figure
+# off the canvas. So in the per-group figures (step 14, the wrapper) and the
+# wide table, a label with more than one group or over 40 characters becomes
+# "fold <i> (<k> groups)"; the long CSV files keep the full list.
 long_lab <- paste(sprintf("Dataset_%02d_2020", 1:12), collapse = ";")
 out <- shorten_heldout_label(c("siteA", long_lab), iteration = c(1, 2))
 stopifnot(out[1] == "siteA", out[2] == "fold 2 (12 groups)")
@@ -59,21 +109,31 @@ cat("PASS: a pure LODO table is left untouched\n")
 stopifnot(shorten_heldout_label(strrep("x", 60), 3) == "fold 3 (1 groups)")
 cat("PASS: one very long group name is shortened too\n")
 
-# ── lodo_chance_level(): 0.5 is only right for a binary target ───────────────
+# ── 4. lodo_chance_level(): 0.5 is only right for a binary target ────────────
+# Balanced accuracy averages the per-class recalls, so random guessing scores
+# 1 / number of classes. For the dotted chance line of the per-group figures
+# (step 14, the wrapper), the function counts the classes named in the
+# class_counts column ("a=10; b=5", one entry per fold).
 stopifnot(lodo_chance_level(data.frame(class_counts = c("a=10; b=5", "a=8; b=7"))) == 0.5)
 cat("PASS: two classes give chance 0.5\n")
 seven <- paste(sprintf("c%d=%d", 1:7, 10:16), collapse = "; ")
 stopifnot(abs(lodo_chance_level(data.frame(class_counts = rep(seven, 3))) - 1/7) < 1e-9)
 cat("PASS: seven classes give chance 1/7, not 0.5\n")
-# A fold whose test part missed a class still lists it with a zero count, so the
-# class set stays complete across folds.
+# A fold whose test part missed a class still lists it with a zero count, so
+# the class set stays complete across folds.
 mixed <- data.frame(class_counts = c("a=10; b=0; c=3", "a=2; b=6; c=0"))
 stopifnot(abs(lodo_chance_level(mixed) - 1/3) < 1e-9)
 cat("PASS: classes absent from a fold still count towards the chance level\n")
 stopifnot(lodo_chance_level(data.frame(x = 1)) == 0.5)
 cat("PASS: a table without class_counts falls back to 0.5\n")
 
-# ── save_report_figure(): the presentation-quality copies ───────────────────
+# ── 5. save_report_figure(): the presentation-quality copies ─────────────────
+# save_report_figure() writes a second copy of a report figure into
+# <run folder>/figures/, named after its `name` argument made file-safe
+# ("my figure/name" -> my_figure_name): PNG (by default 10 x 6.5 inches,
+# 300 dpi) and, when svglite is installed, SVG (for a figure that has to be
+# scaled or edited). A toy plot is saved into a temporary folder that stands
+# in for the run folder.
 source(file.path("R", "tabflux_figure_helpers.R"))
 fig_dir <- file.path(tempdir(), "figtest"); dir.create(fig_dir, showWarnings = FALSE)
 pl <- ggplot2::ggplot(data.frame(x = 1:3, y = 1:3), ggplot2::aes(x, y)) + ggplot2::geom_point()
@@ -91,60 +151,47 @@ if (requireNamespace("svglite", quietly = TRUE)) {
 stopifnot(identical(save_report_figure(NULL, "nothing", fig_dir), character(0)))
 cat("PASS: a missing plot is a no-op, not an error\n")
 
-# ── the multi-level wrapper: output.dir, then the steps, then the report ────
-# scripts/run_multi_tax_levels.R resolves output.dir the way the steps do (a
-# relative path is taken from the project root) and creates the folder when it
-# is missing, instead of stopping. Then, for each taxonomic level, it runs the
-# step files (scripts/tabflux_run_level.R, the computing) and, only when every
-# step ran, renders the report with Quarto. No real analysis is needed to check
-# this. The test builds a throw-away project: config.yaml, the R/ helpers the
-# wrapper and the step runner load, an empty input/, the step runner itself,
-# one dummy file per step name in scripts/steps/, and two report templates:
-#   broken.qmd - front matter Quarto rejects in about a second, so the render
-#                fails at once (case 1);
-#   report.qmd - a valid one-line report, which Quarto turns into an HTML file
-#                in about a second. Passed when a step fails (case 2): no HTML
-#                file may appear then, because no render may be attempted.
-# Case 1: every dummy step runs and the broken template fails ->
-#   "Child render failed". The output folders exist (relative and absolute
-#   output.dir), and every step's output was saved in the run folder the
-#   wrapper expects.
-# Case 2: dummy step 05 stops with an error -> "Child run failed", no report,
-#   and the step's output.txt in the run folder holds the error.
-# Case 3: the config file has a name with spaces and other characters, longer
-#   than 50 characters. Each level's temporary copy of the config is named
-#   after the config file and the level, and dummy step 02 prints that name
-#   as the real step 02 does ("Config source: <file name>"); it must be a
-#   short, valid file name. Case 1 checks the plain name (config.yaml).
-# Case 4: a whole run: every dummy step runs, dummy step 17 writes two metric
-#   tables as the real step 17 does, and the valid template is rendered. The
-#   run manifest (multi_tax_run_manifest.csv) must name the level's metrics
-#   file, run folder and report by their paths from the manifest's own
-#   folder (../<run folder>/...), not by full paths, and those paths must
-#   lead to the files; the wrapper's own stacking of fold_metrics.csv reads
-#   them too.
-# Needs the Quarto CLI and the yaml, evaluate and knitr packages (the step
-# runner needs the last two), all in the container; skipped without them,
-# except in CI, where a missing one is an error (see the end of this block).
+# ── 6. The multi-level wrapper: output.dir, then the steps, then the report ──
+# For each taxonomic level, scripts/run_multi_tax_levels.R writes a one-level
+# temporary config, runs the 19 step files (scripts/tabflux_run_level.R, the
+# computing) and, only when every step ran, renders the report with Quarto.
+# No real analysis is needed to check this: the test builds throw-away
+# projects whose step files are dummies, and runs the real wrapper and step
+# runner on them. Four cases:
+#   1. a missing output.dir (relative, then absolute) is created; a report
+#      template whose render fails gives "Child render failed";
+#   2. a failing step gives "Child run failed", and no report;
+#   3. an odd config file name gives a short, valid temporary config name;
+#   4. a whole run writes a run manifest whose paths start from its folder.
+# Where a run did not produce what the next check looks for, the wrapper's
+# console output is printed first, so its own message shows above the error.
+# Needs the Quarto CLI and the packages yaml, evaluate and knitr (the step
+# runner needs the last two); the end of this block handles a missing one.
 wrapper_script <- file.path("scripts", "run_multi_tax_levels.R")
 if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
     requireNamespace("yaml", quietly = TRUE) &&
     requireNamespace("evaluate", quietly = TRUE) &&
     requireNamespace("knitr", quietly = TRUE)) {
 
-  # For tabflux_steps, the 19 step names in run order: the step runner runs
-  # exactly these, so the throw-away project needs one file per name.
+  # tabflux_steps: the 19 step names in run order. The step runner runs
+  # exactly these, so the throw-away project needs one dummy file per name.
   source(file.path("R", "tabflux_runner_helpers.R"))
 
-  # Build the throw-away project with the given output.dir value, run the
-  # wrapper from its root with the given report template, and return the root
-  # plus the wrapper's exit status and console output. fail_step names the
-  # dummy step that stops with an error ("" = none). config_name is the file
-  # name of the config given to the wrapper (case 3).
+  # Build a throw-away project in R's temporary folder and run the real
+  # wrapper from its root, as a user would. output_dir_value = the config's
+  # output.dir; fail_step = the dummy step that stops with an error ("" =
+  # none; case 2); report_template = "broken.qmd" (render fails) or
+  # "report.qmd" (renders); config_name = the config's file name (case 3);
+  # write_metrics = dummy step 17 writes the metrics tables (case 4).
+  # Returns the project root, the wrapper's exit status (NULL means 0,
+  # success) and everything it printed.
   run_wrapper_with_output_dir <- function(output_dir_value, fail_step = "",
                                           report_template = "broken.qmd",
                                           config_name = "config.yaml",
                                           write_metrics = FALSE) {
+    # For the wrapper, a project root holds config.yaml (written below), R/,
+    # input/ and analysis/. Copied in: the helpers the wrapper and the step
+    # runner source, the wrapper and the step runner.
     root <- tempfile("wrapper_root_")
     for (d in c("R", "input", "analysis", file.path("scripts", "steps"))) {
       dir.create(file.path(root, d), recursive = TRUE)
@@ -154,12 +201,14 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
               file.path(root, "R"))
     file.copy(c(wrapper_script, file.path("scripts", "tabflux_run_level.R")),
               file.path(root, "scripts"))
-    # The dummy steps. Each prints its name. Dummy step 02 also prints the
-    # file name of the config it was given (TABFLUX_CONFIG), as the real step
-    # 02 does. Dummy step 03 creates the run folder the wrapper names in
-    # TABFLUX_RUN_DIR and calls it save_dir, as the real step 03 does; the
-    # step runner saves every step's output there. The step named by
-    # fail_step then stops with an error.
+    # The dummy steps. Each prints its name. The step runner runs them as it
+    # runs the real ones: in turn, in the global environment of one R process.
+    # - 02 also prints the file name of its config (TABFLUX_CONFIG), as the
+    #   real step 02 does ("Config source: <file name>");
+    # - 03 creates the run folder the wrapper expects (TABFLUX_RUN_DIR) and
+    #   calls it save_dir, as the real step 03 does; the step runner then
+    #   saves every step's output there (report_parts/<step>/);
+    # - the step named by fail_step stops with an error.
     for (step in tabflux_steps) {
       code <- sprintf('cat("this is %s\\n")', step)
       if (step == "02_methods_and_libraries") {
@@ -171,9 +220,10 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
                   'save_dir <- Sys.getenv("TABFLUX_RUN_DIR")',
                   'dir.create(save_dir, recursive = TRUE, showWarnings = FALSE)')
       }
-      # write_metrics (case 4): dummy step 17 writes the two tables of
-      # metrics/ the wrapper reads, as the real step 17 does: the long table
-      # it stacks (it stops without it) and fold_metrics.csv, which
+      # write_metrics (case 4): dummy step 17 writes, into the metrics/ folder
+      # of save_dir (still set from dummy step 03), two of the tables the
+      # wrapper reads: performance_metrics_long.csv (real step 17; the wrapper
+      # stops without it) and fold_metrics.csv (real step 14), which
       # read_level_metrics() finds through the run manifest's paths.
       if (step == "17_save_metrics" && write_metrics) {
         code <- c(code,
@@ -186,10 +236,15 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
       }
       writeLines(code, file.path(root, "scripts", "steps", paste0(step, ".R")))
     }
+    # Two report templates. broken.qmd: front matter Quarto rejects (unclosed
+    # "["), so its render fails at once (cases 1 and 3). report.qmd: a valid
+    # one-line report that renders to HTML (cases 2 and 4).
     writeLines(c("---", "title: [unclosed", "---"), file.path(root, "analysis", "broken.qmd"))
     writeLines(c("---", "title: toy report", "---", "", "Nothing to show."),
                file.path(root, "analysis", "report.qmd"))
-    # ranger only, so the wrapper skips its TabPFN environment lookup.
+    # The toy config. methods.pick = ranger instead of the default tabpfn, so
+    # the wrapper skips its TabPFN environment lookup; a fixed run_date gives
+    # folder names known in advance (combined_name, run_folder_name below).
     config_values <- list(methods = list(pick = list("ranger")),
                           dataset = list(id = "wraptest", version = "v1", tax_level = ""),
                           output = list(dir = output_dir_value, run_date = "2026-01-01"))
@@ -199,10 +254,15 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
     if (config_name != "config.yaml") {
       yaml::write_yaml(config_values, file.path(root, config_name))
     }
+    # Start the wrapper from the project root; on.exit() returns to the
+    # previous working folder when this function ends.
     old_wd <- setwd(root)
     on.exit(setwd(old_wd))
     # system2() hands its arguments to the shell, so the config name is
     # quoted (shQuote()): a name with spaces or "&" stays one argument.
+    # stdout/stderr = TRUE capture everything the wrapper prints. On a
+    # non-zero exit R warns (silenced here) and sets the "status" attribute
+    # read below.
     console <- suppressWarnings(system2(
       file.path(R.home("bin"), "Rscript"),
       c(file.path("scripts", "run_multi_tax_levels.R"), shQuote(config_name), file.path("analysis", report_template)),
@@ -211,12 +271,18 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
     list(root = root, status = attr(console, "status"), console = console)
   }
 
+  # What the wrapper should create in output.dir for the toy config: the
+  # folder of the stacked tables (<run_date>_<id>_<version>_multi_tax_results)
+  # and the run folder of its one level (no dataset.target, hence
+  # "unspecified"; tax_level "" means the ASV level).
   combined_name <- "2026-01-01_wraptest_v1_multi_tax_results"
-  # The run folder the wrapper expects for the toy config's one level: no
-  # dataset.target, hence "unspecified"; tax_level "" means the ASV level.
   run_folder_name <- "2026-01-01_wraptest_v1_target_unspecified_tax_asv_saved_learners"
 
-  # Case 1, relative output.dir, two levels that do not exist yet.
+  # Case 1, relative output.dir: "results/new", two nested folders that do
+  # not exist yet. The wrapper takes it from the project root, as step 03
+  # does, and creates it. Every dummy step runs and saves its output
+  # (report_parts/<step>/output.rds) in the expected run folder; then the
+  # broken template fails, so the wrapper stops with "Child render failed".
   rel <- run_wrapper_with_output_dir("results/new")
   rel_dir <- file.path(rel$root, "results", "new")
   if (!dir.exists(rel_dir)) cat(rel$console, sep = "\n")
@@ -228,25 +294,28 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   rel_parts <- file.path(rel_dir, run_folder_name, "report_parts")
   ok("the step runner saved every step's output in the run folder the wrapper expects",
      all(file.exists(file.path(rel_parts, tabflux_steps, "output.rds"))))
-  # What dummy step 02 printed: the name of the temporary config the wrapper
-  # wrote for the level, made of the config's name (config) and the level
-  # (asv), with no random part (the copy sits in a temporary folder of its
-  # own).
+  # Dummy step 02's saved output names the level's temporary config: the
+  # config's name (config) and the level (asv), config_asv.yaml, with no
+  # random part (each copy sits in a temporary folder of its own).
   rel_step02 <- readLines(file.path(rel_parts, "02_methods_and_libraries", "output.txt"))
   rel_config_line <- grep("^Config source: ", rel_step02, value = TRUE)
   ok("the level's temporary config is named after the wrapper's config and the level (config_asv.yaml)",
      length(rel_config_line) == 1 &&
        identical(rel_config_line, "Config source: config_asv.yaml"))
 
-  # Case 1, absolute output.dir, outside the project.
+  # Case 1, absolute output.dir outside the project: used as written and
+  # created when missing.
   abs_dir <- file.path(tempfile("abs_out_"), "deeper")
   abs_run <- run_wrapper_with_output_dir(abs_dir)
   if (!dir.exists(abs_dir)) cat(abs_run$console, sep = "\n")
   ok("wrapper creates a missing absolute output.dir",
      dir.exists(abs_dir) && dir.exists(file.path(abs_dir, combined_name)))
 
-  # Case 2: step 05 fails. The valid template is passed, so an HTML file would
-  # appear if the wrapper went on to render the report anyway.
+  # Case 2: dummy step 05 fails. The wrapper must stop with "Child run
+  # failed" and render nothing: the valid template is passed, so an HTML file
+  # would appear if it rendered anyway. The run folder exists from step 03
+  # on, so the step runner saves the failed step's output, error included,
+  # in report_parts/05_import_data/output.txt, and its message points there.
   failed <- run_wrapper_with_output_dir("results", fail_step = "05_import_data",
                                         report_template = "report.qmd")
   if (!any(grepl("Child run failed", failed$console))) cat(failed$console, sep = "\n")
@@ -262,11 +331,13 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
      file.exists(failed_log) &&
        any(grepl("dummy failure in 05_import_data", readLines(failed_log), fixed = TRUE)))
 
-  # Case 3: a config named "my config (v2) & co xxx...x.yaml", 125 characters.
-  # Each space, "(", ")" and "&" becomes "_", and only the first 50 characters
-  # are kept: "my_config__v2____co_" (20 characters) and 30 x's. Without the
-  # cut, a long enough config name would give a temporary name over the
-  # 255-character limit of a file name, and the wrapper would stop.
+  # Case 3: a config named "my config (v2) & co " + 100 x's + ".yaml", 125
+  # characters. The wrapper turns each space, "(", ")" and "&" into "_" and
+  # keeps the first 50 characters of the name without ".yaml":
+  # "my_config__v2____co_" (20 characters) and 30 x's, then "_asv.yaml".
+  # Without the cut, a long enough config name would give a temporary name
+  # over the 255-character limit of a file name, and the wrapper would stop.
+  # The name is read from dummy step 02's saved output.
   odd_config_name <- paste0("my config (v2) & co ", strrep("x", 100), ".yaml")
   odd <- run_wrapper_with_output_dir("results", config_name = odd_config_name)
   odd_step02_log <- file.path(odd$root, "results", run_folder_name, "report_parts",
@@ -281,11 +352,13 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   ok("a config name with spaces, brackets, '&' and over 50 characters gives a short, valid temporary name",
      length(odd_config_line) == 1 && grepl(expected_odd_name, odd_config_line))
 
-  # Case 4: a whole run, then the run manifest. Its paths start from the
-  # manifest's folder: the run folder and the report sit next to that folder,
-  # in output.dir. Before, they were full paths (in the container
-  # /work/out/...), which showed where output.dir sat and led nowhere once it
-  # was moved or read outside the container.
+  # Case 4: a whole run (dummy metrics written, valid template rendered),
+  # then its run manifest, multi_tax_run_manifest.csv. The manifest's paths
+  # start from its own folder: the run folder and the report sit next to
+  # that folder, in output.dir, so they read ../<run folder>/... and
+  # ../<report>.html. Full paths would show where output.dir sat on the
+  # machine and lead nowhere once the results are moved or read outside the
+  # container.
   whole <- run_wrapper_with_output_dir("results", report_template = "report.qmd",
                                        write_metrics = TRUE)
   whole_combined <- file.path(whole$root, "results", combined_name)
@@ -293,6 +366,7 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   if (!file.exists(manifest_file)) cat(whole$console, sep = "\n")
   ok("a whole run ends with status 0 and writes the run manifest",
      is.null(whole$status) && file.exists(manifest_file))
+  # One row, for the one level, with its three paths.
   manifest <- utils::read.csv(manifest_file, stringsAsFactors = FALSE)
   manifest_paths <- c(manifest$metrics_path, manifest$save_dir, manifest$output_file)
   ok("the manifest names the metrics file, run folder and report from its own folder (../<run folder>/...)",
@@ -305,15 +379,18 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
        !any(grepl(basename(whole$root), manifest_paths, fixed = TRUE)))
   ok("each manifest path, read from the manifest's folder, leads to the file or folder",
      all(file.exists(file.path(whole_combined, manifest_paths))))
+  # read_level_metrics() reads each level's fold_metrics.csv through the
+  # manifest's run-folder path; the stacked table must hold dummy step 17's
+  # two values.
   whole_folds <- file.path(whole_combined, "fold_metrics_all_tax_levels.csv")
   ok("the wrapper stacked fold_metrics.csv through the manifest's paths",
      file.exists(whole_folds) &&
        identical(utils::read.csv(whole_folds)$value, c(0.4, 0.6)))
 } else {
-  # In CI a skip would switch this test off without anyone noticing: CI only
-  # looks at whether each test passed, and the image has everything the test
-  # needs. .github/workflows/ci.yml sets TABFLUX_CI=1, so there a missing tool
-  # is an error instead, as in tests/test_runner_fidelity.R.
+  # A tool is missing: the wrapper test is skipped. In CI a skip would switch
+  # it off unnoticed (CI only looks at whether each test passed, and the
+  # image has every tool), so there, where .github/workflows/ci.yml sets
+  # TABFLUX_CI=1, it is an error, as in tests/test_runner_fidelity.R.
   if (identical(Sys.getenv("TABFLUX_CI"), "1")) {
     stop("Wrapper test: the Quarto CLI, scripts/run_multi_tax_levels.R or one ",
          "of the packages yaml, evaluate and knitr is missing, and in CI ",
@@ -322,4 +399,5 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   cat("SKIP: wrapper test (needs the Quarto CLI, scripts/, yaml, evaluate and knitr)\n")
 }
 
+# Reached only when no check above stopped the script.
 cat("\nAll summary-helper tests passed.\n")

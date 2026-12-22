@@ -1,93 +1,61 @@
-# Test that the report built from the step runner's saved output is the same,
-# byte for byte, as the report Quarto renders when it runs the same code as
-# notebook chunks - plain script, no framework. Run from the repository root:
-#   Rscript tests/test_runner_fidelity.R
-# It needs Quarto and the TabPFN Python named in TABPFN_PYTHON, as the TabFlux
-# image has them, and is skipped without them, except in CI, where it fails
-# instead (see "What the test needs" below). CI (the checks GitHub runs on
-# each pull request, each push to main and each version tag,
-# .github/workflows/ci.yml) runs it, like every tests/test_*.R, inside the
-# image it has just built, so every new image is checked before it is
-# published. To run it in a published image instead (nothing to install),
-# from the repository root:
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:<version> Rscript tests/test_runner_fidelity.R
-# It runs two Quarto renders and one run of the step runner; when it passes,
-# its last line says how long it took.
+# Runner fidelity test: a report rendered from the step runner's saved output
+# must be the same HTML file, byte for byte, as the one Quarto makes when it
+# runs the same code itself. Plain script, no framework.
 #
-# Why this test exists
-# --------------------
-# A report is made in two halves. First scripts/tabflux_run_level.R runs the
-# 19 step files of scripts/steps/ in one R process and saves what each step
-# printed and drew in the run folder (run_level() in
-# R/tabflux_runner_helpers.R). Then Quarto renders analysis/tabflux.qmd, whose
-# chunks compute nothing: each one after the hidden setup chunk lays out one
-# step's saved output with show_step_output(). In TabFlux 1.6.0 and earlier,
-# Quarto ran that code itself, chunk by chunk, through knitr, and a reader
-# must not be able to tell the difference. So the runner copies what knitr
-# and Quarto do: where printed text is cut into boxes, how figures are drawn,
-# sized and embedded, which settings R has during a render, how Python's
-# print() output is caught (see the header of R/tabflux_runner_helpers.R).
-# Those details belong to knitr, evaluate (the package knitr uses to run
-# code), reticulate, cli and Quarto, and a new image can bring new versions
-# of any of them.
-# tests/test_runner_helpers.R checks the runner's rules one by one; this test
-# checks the end result against the real thing.
+# Why: a report is made in two halves. scripts/tabflux_run_level.R runs the 19
+# step files in one R process and saves what each one printed and drew in the
+# run folder (run_level(), R/tabflux_runner_helpers.R); then Quarto renders
+# the report template (analysis/tabflux.qmd), whose chunks compute nothing:
+# after a hidden setup chunk, each lays out one step's saved output with
+# show_step_output(). The reference is a plain render that runs the same code
+# as notebook chunks, which is how TabFlux 1.6.0 and earlier made every report
+# ("the old way" in the PASS lines; the runner plus the report template are
+# "the new way"). To match it, the runner reproduces what happens in a render:
+# how printed text is cut into boxes, how figures are drawn, sized and
+# embedded, which options R has, how Python's print() output is caught. Those
+# details belong to knitr, evaluate (the package knitr runs code with),
+# reticulate, cli and Quarto, and a new image can bring new versions of any of
+# them. tests/test_runner_helpers.R checks the runner's rules one by one; this
+# test checks the end result.
 #
-# What it does
-# ------------
-#   1. Builds a small project in a temporary folder: copies of the runner, its
-#      entry point (scripts/tabflux_run_level.R, the script that starts a run)
-#      and R/tabflux_config_helpers.R, 19 toy step files (one per step name,
-#      each with a few lines of toy code) and two documents made from the real
-#      report template (in both, trailing spaces are dropped and a fixed date
-#      replaces `date: today`; section 1 below says why):
-#        report/tabflux.qmd    the report template as it is;
-#        analysis/tabflux.qmd  the report template turned back into a
-#                              notebook: its hidden setup chunk removed and,
-#                              in each step's chunk, that step's toy code in
-#                              place of the show_step_output() call.
-#      The toy code covers every kind of output the real report has: printed
-#      text; printed tables (data frames, tibbles, data.tables, an mlr3
-#      pipeline graph and a search space, whose layout depends on R's width
-#      option and on the cli package); notes; the title block; figures from
-#      ggplot2 and patchwork; text and figures mixed; messages and warnings
-#      (which the report hides); awkward text (runs of backticks, non-ASCII
-#      letters, missing or extra newlines, leading spaces); and Python's
-#      print() output from a cut-down copy of TabPFN's set-up in step 02. Toy
-#      step 09 also draws a base R plot, which no real step does. Taking both
-#      documents from the real report template, instead of writing a separate
-#      toy document, means the test also covers the template's front matter
-#      (the YAML header at its top), chunk options and setup chunk: a change
-#      there that the runner cannot follow fails here.
+# What it does (sections 1 to 4 below):
+#   1. Builds a toy TabFlux in a temporary folder: the runner, 19 toy step
+#      files, and two documents made from the real report template: the
+#      template itself and a notebook version with the toy code in its chunks.
 #   2. The old way: Quarto renders the notebook version.
-#   3. The new way: the real entry point runs the toy step files, started from
-#      analysis/ with TABFLUX_RUN_DIR set, as scripts/run_multi_tax_levels.R
-#      starts it, and on a terminal 150 columns wide, as when the wrapper is
-#      started from a terminal and hands it on to the runner (a render never
-#      has one, and the report must not depend on it). Then Quarto renders the
-#      report from the saved output.
-#   4. Compares the two results: the toy's output reached the report (so two
-#      empty or broken reports cannot pass by being equal), neither holds the
-#      path of the toy project or of an R temporary folder, both hold the 8
-#      toy figures, every figure is the same PNG file byte for byte, and the
-#      two HTML files are identical byte for byte.
+#   3. The new way: the runner runs the toy step files, started as the
+#      wrapper (scripts/run_multi_tax_levels.R) starts it, and Quarto renders
+#      the report from the saved output.
+#   4. Compares: the toy's output is in the report, neither HTML holds the toy
+#      project's folder or an R temporary folder, and figures and HTML are the
+#      same both ways, byte for byte.
 #
-# When it fails
-# -------------
-# The output names the failed check. A failed render or runner also prints the
-# end of its log, a differing figure is named, and differing HTML prints the
-# first lines that differ (pictures shortened to "<...>"). After an image
-# update this means the runner no longer copies the new knitr, evaluate,
-# reticulate, cli or Quarto exactly: fix R/tabflux_runner_helpers.R, not this
-# test, before trusting reports made with that image. After an edit to
-# analysis/tabflux.qmd it means the report template now asks for something the
-# runner does not do, for example a chunk option that changes the figure size.
-# The runner's helpers, here for tabflux_steps: the 19 step names, in run order.
+# Run from the repository root (two Quarto renders and one runner run):
+#   Rscript tests/test_runner_fidelity.R
+# or in a published image (nothing to install):
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 Rscript tests/test_runner_fidelity.R
+# CI (the checks GitHub runs on each pull request, push to main and version
+# tag; .github/workflows/ci.yml) builds the image and runs every
+# tests/test_*.R in it; a version's image is published only after they pass
+# on the same commit.
+# Output: a PASS line per check, then the run time. SKIP (exit status 0) when
+# Quarto or the TabPFN Python named in TABPFN_PYTHON is missing (the image
+# has both); in CI that is an error. A failed check stops the script with
+# "FAILED: <check>"; a failed render or runner also prints the end of its
+# log, a differing figure is named, and differing HTML prints its first
+# differing lines. After an image update this means the runner no longer
+# copies the new knitr, evaluate, reticulate, cli or Quarto exactly: fix
+# R/tabflux_runner_helpers.R, not this test, before trusting reports made
+# with that image. After an edit to analysis/tabflux.qmd it means the
+# template asks for something the runner does not do (e.g. a chunk option
+# that changes the figure size).
+
+# tabflux_steps, the 19 step names in run order, from the runner's helpers.
 source(file.path("R", "tabflux_runner_helpers.R"))
-# Unlike the other test files, which stop through stopifnot() in R's own words
-# ("Error in ok(...) : cond is not TRUE", or the condition itself), this ok()
-# stops with one plain line, "FAILED: <what was checked>", which is easier to
-# spot in a CI log when the conditions are as long as they are here.
+# Print "PASS: <label>", or stop with the one line "FAILED: <label>". The
+# other test files stop through stopifnot(), whose message is R's own ("cond
+# is not TRUE", or the condition itself); a plain label is easier to find in
+# a CI log when the conditions are as long as here.
 ok <- function(label, cond) {
   if (!isTRUE(cond)) {
     stop("FAILED: ", label, call. = FALSE)
@@ -99,13 +67,12 @@ started <- Sys.time()   # for the run time printed on the last line
 
 # ── What the test needs ───────────────────────────────────────────────────────
 
-# Quarto for the two renders, and the Python the image installs for TabPFN for
-# the toy's Python prints. The TabFlux image has both (its Dockerfile names
-# the Python in TABPFN_PYTHON); elsewhere the test is skipped, as the other
-# tests skip what their machine cannot run. In CI a missing tool is an error
-# instead: .github/workflows/ci.yml sets TABFLUX_CI=1, and CI only looks at
-# whether each test passed, so a skip there would switch this check off
-# without anyone noticing.
+# Quarto for the two renders, and the TabPFN Python (named in TABPFN_PYTHON,
+# which the Dockerfile sets) for the toy's Python prints. Without them the
+# test is skipped, as other tests skip what their machine cannot run. In CI a
+# missing tool is an error instead: .github/workflows/ci.yml sets
+# TABFLUX_CI=1, and CI only looks at whether each test passed, so a skip there
+# would switch this check off without anyone noticing.
 quarto_bin <- unname(Sys.which("quarto"))
 tabpfn_python <- Sys.getenv("TABPFN_PYTHON", unset = "")
 if (!nzchar(quarto_bin) || !file.exists(tabpfn_python)) {
@@ -121,15 +88,19 @@ if (!nzchar(quarto_bin) || !file.exists(tabpfn_python)) {
 
 # ── The toy code, one piece per step ──────────────────────────────────────────
 
-# Each piece becomes both a step file and the body of that step's chunk in the
-# notebook version, so the two ways run exactly the same code. The pieces are
-# written as R "raw strings", r"---( ... )---": everything between the
-# brackets is taken as it is, quotes and backslashes included, so each piece
-# reads as it would in a step file. The comment above each piece says what it
-# covers. Two pieces also do a job the runner and the report rely on, as the
-# real steps do: step 03 defines save_dir (the run folder; the runner keeps
-# every step's output in memory until it exists), and step 04 prints the YAML
-# block that sets the report's title.
+# Each piece becomes both a toy step file and the body of that step's chunk in
+# the notebook version, so the two ways run exactly the same code. Together
+# the pieces cover every kind of output the real report has: printed text and
+# tables (some laid out by R's width option and the cli package), notes, the
+# title block, figures, text and figures mixed, messages and warnings (which
+# the report hides), awkward text, and Python's print() output. The comment
+# above each piece says what it covers. Two pieces also do a job the runner
+# and the report rely on, as the real steps do: step 03 defines save_dir (the
+# run folder; the runner keeps every step's output in memory until it
+# exists), and step 04 prints the YAML block that sets the report's title.
+# Each piece is an R "raw string", r"---( ... )---": everything between the
+# brackets is taken as it is, quotes and backslashes included, so a piece
+# reads as it would in a step file.
 toy_code <- list(
   # Nothing printed. Changes the working folder, as the real step 01 does; the
   # change must end with the step (step 02 prints which folder it is in).
@@ -183,11 +154,11 @@ print('model version:', settings.tabpfn.model_version)
 }
 )---",
 
-  # Makes the run folder as the real step 03 does (save_dir) and names it by
-  # its name only, as the real step 03 does; then a note and a warning line
-  # through the config helpers, and a named vector printed by leaving it
-  # alone on a line (R's "autoprint"). Also sets the random seed that the
-  # jittered points of step 10 and the numbers of step 12 use.
+  # Makes the run folder (save_dir) and names it by its name only, as the
+  # real step 03 does; then a note and a warning line through the config
+  # helpers, and a named vector printed by leaving it alone on a line (R's
+  # "autoprint"). Also sets the random seed that the jittered points of step
+  # 10 and the numbers of step 12 use.
   "03_set_parameters" = r"---(
 save_dir <- normalizePath(file.path("..", "out", "run_toy"), mustWork = FALSE)
 dir.create(save_dir, recursive = TRUE, showWarnings = FALSE)
@@ -251,7 +222,8 @@ p_bare <- ggplot(toy_df, aes(x, y, colour = g)) + geom_point(size = 3) + labs(ti
 p_bare
 )---",
 
-  # print() of a ggplot, text between two figures, and a base R plot.
+  # print() of a ggplot, text between two figures, and a base R plot (no real
+  # step draws one).
   "09_define_task" = r"---(
 p_print <- ggplot(toy_df, aes(g, y)) + geom_boxplot() + labs(title = "print() of a ggplot")
 print(p_print)
@@ -366,10 +338,23 @@ ggsave(tempfile(fileext = ".png"), p_print, width = 4, height = 3, dpi = 72)
 cat("after ggsave\n")
 )---"
 )
+# A step added to or renamed in tabflux_steps needs its own piece above.
 ok("one piece of toy code per step, in run order", identical(names(toy_code), tabflux_steps))
 
 
 # ── 1. The toy project and its two documents, made from the real report ──────
+
+# Both documents are made from the real report template rather than from a
+# separate toy document, so the test also covers the template's front matter
+# (the YAML header at its top), chunk options and setup chunk: a change there
+# that the runner cannot follow fails here.
+#   report/tabflux.qmd    the report template, with trailing spaces dropped
+#                         and a fixed date (both explained below);
+#   analysis/tabflux.qmd  the notebook version: no setup chunk, and each
+#                         step's toy code in place of its show_step_output()
+#                         call. It sits in analysis/, where the runner also
+#                         runs the steps, so the toy code finds the same
+#                         relative paths both ways.
 
 # lines[from:to], or nothing when from is past to. (R's from:to counts
 # backwards when from > to, which would copy lines twice.)
@@ -380,9 +365,10 @@ lines_from_to <- function(lines, from, to) {
   lines[from:to]
 }
 
-# Where one step's chunk sits in a document: its opening line ("```{r ..."),
-# the line with the step's show_step_output() call, and its closing line
-# ("```"). Each step must have exactly one such call.
+# Where one step's chunk sits in a document: the line numbers of its opening
+# line ("```{r ..."), of the step's show_step_output() call and of its
+# closing line ("```"). Stops when the template does not call
+# show_step_output() exactly once for the step.
 find_step_chunk <- function(lines, step) {
   call_line <- grep(paste0('show_step_output(run_dir, "', step, '"'), lines, fixed = TRUE)
   if (length(call_line) != 1) {
@@ -423,24 +409,25 @@ setup_end <- min(closing_lines[closing_lines > setup_start])
 notebook_source <- report_lines[-(setup_start:setup_end)]
 
 # The toy project's folders, in a temporary folder that R deletes when this
-# script ends.
+# script ends: R/ and scripts/ for the copied runner files, scripts/steps/
+# for the toy step files, analysis/ for the notebook version, report/ for the
+# report template.
 toy_project <- tempfile("runner_fidelity_")
 for (folder in c("R", file.path("scripts", "steps"), "analysis", "report")) {
   dir.create(file.path(toy_project, folder), recursive = TRUE)
 }
 toy_project <- normalizePath(toy_project)
 
-# The notebook version, built piece by piece. Every line outside the steps'
-# chunks (front matter, headings, prose) is copied as it is. Each step's chunk
-# keeps its opening line and its option lines, and gets the toy code in place
-# of the comment and the show_step_output() call. One option line goes: every
-# chunk of the report has `#| output: asis`, because show_step_output() writes
-# Quarto markup that must reach the page untouched; in the notebook the code
-# printed plain text, so the line was not there. The exception is the title
-# chunk (its call has raw = TRUE), whose code printed its YAML block as it is
-# and had `output: asis` in the notebook too.
-# The same toy code is written as the step's file, framed by the marker lines
-# the real step files have.
+# Build the notebook version chunk by chunk, and write each toy step file.
+# Every line outside the steps' chunks (front matter, headings, prose) is
+# copied as it is. Each step's chunk keeps its opening line and its option
+# lines, and gets the toy code in place of its comment and show_step_output()
+# call. One option line goes: the report's chunks have `#| output: asis`
+# because show_step_output() writes Quarto markup that must reach the page
+# untouched, while the toy code prints plain text for knitr to lay out. The
+# title chunk keeps it (its call has raw = TRUE): its code prints a YAML
+# block that must reach the page as it is. The notebook version's chunks
+# then have the same options as those of the TabFlux 1.6.0 notebook.
 notebook_lines <- character()
 next_line <- 1   # first line of notebook_source not yet copied
 for (step in tabflux_steps) {
@@ -467,8 +454,11 @@ for (step in tabflux_steps) {
                       chunk_header, option_lines, code_lines, "```")
   next_line <- chunk$close + 1
 
-  # The chunk's label ("setting wd" in ```{r setting wd, echo = FALSE, ...}),
-  # for the marker line below, as the real step files name it.
+  # The toy step file: a line naming this test, then the toy code between a
+  # start and an end marker line, like those that frame the code of a real
+  # step file. The start line names the chunk's label ("setting wd" in
+  # ```{r setting wd, echo = FALSE, ...}). The runner does not look for these
+  # lines: it runs the whole file, and to R all three are comments.
   chunk_label <- sub("^```\\{r ([^,}]+).*$", "\\1", chunk_header)
   writeLines(c("# Toy step written by tests/test_runner_fidelity.R.",
                paste0('# ---- Step code (moved from the notebook chunk "', chunk_label, '") ----'),
@@ -482,12 +472,15 @@ notebook_lines <- c(notebook_lines, prose_after)
 writeLines(notebook_lines, file.path(toy_project, "analysis", "tabflux.qmd"))
 writeLines(report_lines, file.path(toy_project, "report", "tabflux.qmd"))
 
-# The runner, its entry point and the config helpers (report_note() and
-# report_warning(), sourced by toy step 02), copied so the toy project is a
-# small TabFlux of its own: the entry point runs the step files it finds next
-# to itself, in <toy project>/scripts/steps/, and the report's setup chunk
-# loads the runner from one folder above report/. file.copy() answers TRUE
-# for each file it copied.
+# Copy the runner (R/tabflux_runner_helpers.R), its entry point (the script
+# that starts it, scripts/tabflux_run_level.R) and R/tabflux_config_helpers.R
+# (which the entry point loads for the runner, and toy step 02 sources for
+# report_note() and report_warning()), so the toy project is a small TabFlux
+# of its own: the entry point takes the folder above its own scripts/ as the
+# project root (if both R/ files are there too) and runs the toy step files
+# in <toy project>/scripts/steps/; the report's setup chunk loads the runner
+# from the folder above report/. file.copy() returns TRUE for each file it
+# copied.
 copied <- c(file.copy(file.path("R", c("tabflux_runner_helpers.R", "tabflux_config_helpers.R")),
                       file.path(toy_project, "R")),
             file.copy(file.path("scripts", "tabflux_run_level.R"),
@@ -501,6 +494,7 @@ ok("the runner, its entry point and the config helpers are copied into the toy p
 # Run a program from inside a folder, with everything it prints (output and
 # messages) going to a log file, and return its exit status (0 = success).
 # env adds environment variables for this program only, as "NAME=value".
+# Used for the two Quarto renders and the runner.
 run_in_folder <- function(folder, program, arguments, log_file, env = character()) {
   previous_folder <- setwd(folder)
   on.exit(setwd(previous_folder))
@@ -516,6 +510,8 @@ show_log_end <- function(log_file, n = 40) {
 
 # ── 2. The old way: Quarto runs the toy code as notebook chunks ───────────────
 
+# Quarto runs the toy code chunk by chunk through knitr, in analysis/, and
+# writes analysis/tabflux.html.
 notebook_log <- file.path(toy_project, "notebook_render.log")
 notebook_html <- file.path(toy_project, "analysis", "tabflux.html")
 status <- run_in_folder(file.path(toy_project, "analysis"), quarto_bin,
@@ -542,14 +538,15 @@ run_dir_variable <- paste0("TABFLUX_RUN_DIR=", shQuote(run_dir))
 # The runner is started from analysis/, as the wrapper starts it, and on a
 # terminal 150 columns wide. The wrapper hands its own console to the runner,
 # so a run started from a terminal gives the runner that terminal, and
-# packages such as cli then size their output to it; a render never has one.
-# The terminal here is a pseudo-terminal (one the system simulates), made by
-# the program script from util-linux, which the TabFlux image and every Linux
-# system have: script -q (quiet) -e (end with the runner's exit status)
-# -c "<command>" runs the command on it, and /dev/null is where script would
-# otherwise keep a copy of the session. TERM names a colour terminal, as most
-# are. On a machine without util-linux's script (macOS has a different one),
-# the runner is started without a terminal and this case is not checked.
+# packages such as cli then size their output to it; a render never has one,
+# and the report must not depend on it. The terminal here is a
+# pseudo-terminal (one the system simulates), made by the program script
+# from util-linux, which the TabFlux image has: script -q (quiet) -e (end
+# with the runner's exit status) -c "<command>" runs the command on it, and
+# /dev/null is the file where script would otherwise save a copy of all it
+# shows. TERM names a colour terminal, as most are. On a machine without
+# util-linux's script (macOS has a different one), the runner is started
+# without a terminal and this case is not checked.
 runner_log <- file.path(toy_project, "runner.log")
 rscript <- file.path(R.home("bin"), "Rscript")
 entry_point <- shQuote(file.path(toy_project, "scripts", "tabflux_run_level.R"))
@@ -566,6 +563,8 @@ if (on_terminal) {
   status <- run_in_folder(file.path(toy_project, "analysis"), rscript, entry_point,
                           runner_log, env = run_dir_variable)
 }
+# The runner passed when it exited with status 0, saved report_parts/<step>/
+# for each of the 19 steps, and saved no other folder in report_parts/.
 saved_steps <- list.dirs(file.path(run_dir, "report_parts"), full.names = FALSE, recursive = FALSE)
 runner_ok <- status == 0 && setequal(saved_steps, tabflux_steps)
 if (!runner_ok) {
@@ -576,6 +575,8 @@ ok(paste0("scripts/tabflux_run_level.R ran the 19 toy steps",
           " and saved each one's output"),
    runner_ok)
 
+# Quarto renders the report template, which lays out the saved output of the
+# run folder named in TABFLUX_RUN_DIR, as after a real run.
 report_log <- file.path(toy_project, "report_render.log")
 report_html <- file.path(toy_project, "report", "tabflux.html")
 status <- run_in_folder(file.path(toy_project, "report"), quarto_bin,
@@ -593,6 +594,7 @@ ok("Quarto rendered the report from the saved output (the new way)", report_ok)
 read_bytes <- function(path) readBin(path, "raw", file.size(path))
 notebook_bytes <- read_bytes(notebook_html)
 report_bytes <- read_bytes(report_html)
+# The same two files as text, for the searches below.
 notebook_text <- rawToChar(notebook_bytes)
 report_text <- rawToChar(report_bytes)
 
@@ -659,6 +661,8 @@ cat("Figures: notebook render", length(notebook_figures), "| runner files",
 ok("the notebook render and the runner both have the 8 toy figures",
    length(notebook_figures) == expected_figures && length(runner_figure_files) == expected_figures)
 
+# Compare each embedded figure with the runner's file in the same position,
+# byte for byte, and name any that differs.
 figure_same <- logical(expected_figures)
 for (i in seq_len(expected_figures)) {
   figure_same[i] <- identical(notebook_figures[[i]], read_bytes(runner_figure_files[i]))
@@ -690,6 +694,7 @@ show_first_difference <- function(old_text, new_text) {
   cat(substr(lines_from_to(new_lines, from, min(length(new_lines), first + 8)), 1, 300), sep = "\n")
 }
 
+# The final check: the two HTML files, byte for byte.
 html_same <- identical(notebook_bytes, report_bytes)
 if (!html_same) {
   show_first_difference(notebook_text, report_text)

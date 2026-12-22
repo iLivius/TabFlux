@@ -1,69 +1,61 @@
 # =============================================================================
 # Step 12 of 19: Inspect Selected Taxa
 # =============================================================================
-# Report section "Inspect Selected Taxa". This code was the chunk "final look"
-# of the former notebook analysis/tabflux.qmd; it is copied below unchanged.
-#
-# What it is for
-#   A visual check after feature selection, run only when selection was on: the
-#   PCA and t-SNE of step 07 Inspect Data, repeated on the selected taxa alone,
-#   to see whether the reduced set separates the classes better than the full
-#   table did. It shows no model results, and nothing here feeds the models.
+# Why this step
+#   Feature selection (step 11) keeps a small set of taxa for the models. This
+#   step redraws the PCA and t-SNE maps of step 07 Inspect Data with only
+#   those taxa (training samples), to compare with the maps of all taxa. The
+#   maps ignore the class, which only colours the points: classes that overlap
+#   here can still be told apart by a model. The taxa were picked with the
+#   class labels of these same samples, so a clearer separation than in step
+#   07 is expected; it does not show how well the models do on new samples.
 #
 # Takes in
-#   - task_train (made by step 09 Define Task, reduced to the selected taxa by
-#     step 11): the training samples' classes and taxon values (normalized by step
-#     08, or raw counts when normalization is "none").
-#   - settings from step 03: selecting, normalization and the visualization.*
-#     values viz_downsample_threshold, viz_downsample_size and
-#     viz_prevalence_threshold.
-#   - packages attached in step 02: tidyverse (ggplot2), factoextra, Rtsne,
-#     zCompositions, compositions.
-#   - files: none.
-#
+#   - step 02: tidyverse, factoextra, Rtsne, zCompositions, compositions
+#   - step 03: selecting, normalization, viz_* (config visualization.*)
+#   - step 11: task_train (step 09's training task, cut to the selected taxa)
+#   - files: none
 # What it does (only when selecting is TRUE)
-#   1. Splits the training table into class labels and a numeric taxa matrix;
-#      above viz_downsample_threshold samples it keeps a random
-#      viz_downsample_size of them (t-SNE is slow); stops on missing values.
-#   2. normalization "none" (raw counts): keeps taxa found (count above zero) in
-#      at least a viz_prevalence_threshold share of the samples, drops constant
-#      taxa, replaces zeros (zCompositions::cmultRepl) and takes the CLR (log of
-#      each value over its sample's geometric mean). Otherwise it drops constant
-#      taxa and uses the normalized values as they are. Stops if no taxa are left.
-#   3. PCA on the scaled matrix: scree plot, PC1 x PC2 coloured by class, the
-#      10 taxa contributing most to PC1-PC2, the number of components reaching
-#      90 % of the variance (printed, with an elbow plot) and the taxon with the
-#      highest loading on each component (printed).
-#   4. t-SNE on the same matrix, coloured by class.
-#
+#   1. Splits the table into class labels and a numeric taxa matrix; above
+#      viz_downsample_threshold samples keeps a random viz_downsample_size.
+#   2. normalization "none": as in step 07, drops rare and constant taxa,
+#      replaces zeros, takes the CLR (centred log-ratio). Other methods:
+#      maps step 08's values.
+#   3. PCA: scree plot, PC1 x PC2 by class, top-10 taxa of PC1-PC2, elbow plot;
+#      prints how many PCs reach 90 % of the variance and each PC's top taxon.
+#   4. t-SNE on the same matrix, by class.
 # Produces
-#   - nothing a later step uses (it overwrites step 07's df, X, y, pca, ...).
-#   - files in the run folder: none.
-#   - in the report: five figures (scree, PCA scores, contributions, elbow,
-#     t-SNE) and the two printed results; nothing when selecting is off.
-#
+#   - nothing a later step reads, and no files. It reuses step 07's object
+#     names (df, X, y, pca, ...), which no later step reads either.
+#   - In the report: five figures (scree plot, PCA, contributions, elbow plot,
+#     t-SNE) and two printed results; no output when selecting is off.
 # Random numbers
-#   No seed of its own: both draws continue from where step 11 left the
-#   generator, and both change only the pictures.
-#   - sample() for the downsampling, only above viz_downsample_threshold samples.
-#   - Rtsne(): the random starting layout of the t-SNE.
-#
-# To run it by hand: run steps 01 to 11 first in the same R session;
-# normally scripts/tabflux_run_level.R runs all 19 steps (see
-# docs/getting-started/interactive.md).
+#   No seed of its own: sample() (downsampling) and Rtsne() (the map's random
+#   start) continue the stream that select_features() restarted in step 11
+#   with set.seed(seed + 1000). They change only the pictures.
+# Run by hand: run steps 01 to 11 first in the same R session
+#   (docs/getting-started/interactive.md); normally the step runner runs all 19.
+# Former notebook chunk: "final look" (TabFlux 1.6.0 and earlier).
 # =============================================================================
 
-# ---- Step code (moved from the notebook chunk "final look") ----
+# ---- Step code ----
+# Everything below runs only with feature selection on (selecting, read from
+# config preprocessing.selecting in step 03); with it off, this step prints
+# and draws nothing.
 if (selecting) {
-  # Visual check after feature selection: repeat the PCA and t-SNE
-  # ordinations from the "Inspect Data" section on the selected taxa only,
-  # to see whether the reduced set separates the classes better than the
-  # full table did. Input: task_train (already reduced). Nothing here feeds
-  # the models.
+  # The training samples with only the selected taxa (task_train: made in step
+  # 09, reduced by step 11). data() gives the class column "target" and one
+  # column per taxon; the group column (dataset.group, when set) is marked in
+  # the task for building the folds, not as a taxon, so data() leaves it out.
+  # as_tibble() comes from tibble, attached with the tidyverse in step 02.
   df <- as_tibble(task_train$data())
 
-  # y = class labels, X = numeric taxa matrix. Only "target" is actually
-  # present in task data; the other metadata names are listed defensively.
+  # y = class labels (they colour the maps), X = the taxa as numbers. Of the
+  # four names in metadata_cols, only "target" is in the task data; Sample,
+  # group and pta (the protected attribute, for the fairness metrics) are
+  # listed so that they would be left out as well. Factor columns go through
+  # character, so level codes are never read as values; text that is not a
+  # number becomes NA, which stops the step below.
   y  <- df$target
   metadata_cols <- c("target", "Sample", "group", "pta")
   X <- df[, !(names(df) %in% metadata_cols), drop = FALSE]
@@ -72,67 +64,88 @@ if (selecting) {
     suppressWarnings(as.numeric(col))
   })
   
-  # Optional downsample for speed: t-SNE is slow on thousands of samples.
-  # Both thresholds come from the visualization section of config.yaml
-  # (settings chunk). y is subset with X so the labels stay aligned.
+  # Downsample for speed (t-SNE is slow on thousands of samples): above
+  # viz_downsample_threshold samples, keep a random viz_downsample_size of
+  # them (config visualization.downsample_threshold and downsample_size, read
+  # in step 03). y is cut with X, so each label stays with its sample.
+  # sample() has no seed of its own: it continues the random-number stream
+  # that step 11 left. The draw changes only which samples the maps show.
   if (nrow(X) > viz_downsample_threshold) {
     idx <- sample(seq_len(nrow(X)), viz_downsample_size)
     X <- X[idx, , drop = FALSE]
     y <- y[idx]
   }
 
-  # 1) Stop on missing values (non-numeric cells were coerced to NA above).
+  # Stop on missing values: the PCA and t-SNE cannot place a sample with one.
   if (any(vapply(X, anyNA, logical(1)))) {
     stop("Feature matrix contains non-numeric or missing values after preprocessing; check taxa columns for invalid entries.")
   }
 
-  # Two ordination paths, depending on what the normalization chunk produced:
-  #   normalization == "none": the task still holds raw counts, so take the
-  #     compositional route (prevalence filter -> zero replacement -> CLR), as
-  #     in the pre-modeling ordination above.
-  #   otherwise: the values are already depth-corrected and log-scaled
-  #     (tss/tss_log/tss_clr). Zero replacement and CLR would be wrong —
-  #     cmultRepl() expects counts and no true zeros are left — so ordinate the
-  #     normalized values directly. No prevalence filter either: only the
-  #     features that survived selection are present.
+  # The values to map depend on step 08's method (normalization, read from
+  # config preprocessing.normalization in step 03). Step 07 always maps the
+  # CLR of the values before normalization; here only the "none" route does:
+  #   "none": raw counts (percentages for cFMD input), so take step 07's
+  #     compositional route: prevalence filter, zero replacement, CLR.
+  #   "tss", "tss_log", "tss_clr": the values are already corrected for depth
+  #     (tss: shares of the sample's reads, zeros kept; tss_log:
+  #     log10(share + pseudocount); tss_clr: ln(share + pseudocount) minus the
+  #     sample's mean of those logs). They are mapped as they are, because the
+  #     zero replacement below is made for counts. No prevalence filter
+  #     either: only the selected taxa are left.
+  # ordination_label names the mapped values in the plot titles.
   if (normalization == "none") {
+    # Keep taxa present (count above zero) in at least viz_prevalence_threshold
+    # of the samples (a fraction; config visualization.prevalence_threshold):
+    # rarer taxa add noise to the CLR. Then drop constant taxa, which the PCA
+    # cannot scale to unit variance.
     prev <- colMeans(X > 0)
     X <- X[, prev >= viz_prevalence_threshold, drop = FALSE]
     if (ncol(X) == 0)
       stop("All features filtered out; lower the prevalence threshold.")
     X <- X[, apply(X, 2, var) > 0, drop = FALSE]
 
-    # 2) Zero replacement WITHOUT deletions
+    # Replace zeros, because the CLR takes logs: each zero gets a small value
+    # that depends on the sample's total count ("count zero multiplicative"
+    # method, CZM). z.warning = 1 and z.delete = FALSE: no taxon or sample is
+    # flagged or dropped for its share of zeros (by default, taxa or samples
+    # with more than 80 % zeros are dropped).
     X0 <- zCompositions::cmultRepl(
       as.matrix(X),
       label = 0,
       method = "CZM",
       z.warning = 1,
-      # silence high-zero warnings
       z.delete  = FALSE
-    ) # do not drop rows/cols
+    )
 
-    # 3) CLR transform
+    # CLR (centred log-ratio): the log of each value over its sample's
+    # geometric mean. Sequencing gives relative amounts only; after the CLR,
+    # distances between samples, and so the PCA, are meaningful.
     X_clr <- compositions::clr(X0)
     ordination_label <- "CLR-transformed abundances"
   } else {
+    # Drop constant taxa, which the PCA cannot scale; stop if none is left.
     X <- X[, apply(X, 2, var) > 0, drop = FALSE]
     if (ncol(X) == 0)
       stop("All selected features have zero variance; cannot draw ordinations.")
-    X_clr <- as.matrix(X)   # name kept for the shared PCA/t-SNE code below
+    # The name X_clr lets one PCA and t-SNE code below serve both routes; on
+    # this route it holds the normalized values.
+    X_clr <- as.matrix(X)
     ordination_label <- paste0(normalization, "-normalized abundances")
   }
   
-  # PCA on X_clr. CLR-transformed only when normalization == "none"; with
-  # tss / tss_log / tss_clr these are the normalized values as they are (see
-  # ordination_label, which the plot titles use).
+  # PCA on X_clr, each taxon centred and scaled to unit variance, so that no
+  # taxon dominates the axes by its spread alone.
   pca <- prcomp(X_clr, scale. = TRUE)
   
-  # Scree plot of PCA variance, as in Inspect Data. print() is needed inside
-  # this if-block, where R shows nothing it is not told to print.
+  # Scree plot: the share of the variance on each of the first 10 components.
+  # Every figure here is drawn with print(): inside an if-block R draws only
+  # what it is told to print. fviz_eig() and fviz_contrib() come from
+  # factoextra, the other figures from ggplot2 (tidyverse); both attached in
+  # step 02.
   print(fviz_eig(pca, addlabels = TRUE))
   
-  # PCA plot
+  # The samples on PC1 and PC2, coloured by class; the axis titles give the
+  # share of the variance on each component.
   scores <- data.frame(PC1 = pca$x[, 1],
                        PC2 = pca$x[, 2],
                        target = y)
@@ -154,7 +167,7 @@ if (selecting) {
       )
   )
   
-  # Loadings contributions (top 10)
+  # The 10 taxa contributing most to PC1 and PC2 together.
   print(fviz_contrib(
     pca,
     choice = "var",
@@ -162,27 +175,26 @@ if (selecting) {
     top = 10
   ))
   
-  # Elbow plot: how many PCs are needed to reach 90% cumulative variance — a
-  # rough measure of how many independent axes of variation the selected
-  # taxa carry.
+  # How many components reach 90 % of the variance: a rough count of the
+  # independent directions of variation the selected taxa carry. Printed,
+  # then drawn as an elbow plot with a dashed line at that number.
   cumulative_prop_var <- cumsum(pca$sdev^2 / sum(pca$sdev^2))
   
-  # Find number of components explaining 90% of variance
+  # The first number of components whose cumulative share reaches 0.9.
   num_components <- which(cumulative_prop_var >= 0.9)[1]
   
-  # Print number of components
   cat("Number of components explaining 90% of variance:",
       num_components,
       "\n")
   
-  # Create a data frame with the number of components and their cumulative proportion of variance explained
+  # Elbow plot: the cumulative share of the variance against the number of
+  # components (elbow_df: one row per component).
   elbow_df <-
     data.frame(
       Num_Components = 1:length(cumulative_prop_var),
       Cumulative_Proportion_Var_Explained = cumulative_prop_var
     )
   
-  # Plot the elbow plot
   print(
     ggplot(
       elbow_df,
@@ -207,24 +219,34 @@ if (selecting) {
       )
   )
   
-  # Get the PCA loading matrix
+  # For each component, the taxon with the largest loading (its weight in the
+  # component, sign ignored), printed one line per component. pca$rotation
+  # holds the loadings: one row per taxon, one column per component.
   loadings <- pca$rotation
   
-  # Find the variable with highest absolute loading for each principal component
-  variables <- rownames(loadings)  # Get the variable names
+  variables <- rownames(loadings)  # the taxon names
   max_loadings <-
     apply(abs(loadings), 2, function(x)
       variables[which.max(x)])
   
-  # Output the results
   for (i in 1:ncol(loadings)) {
     cat(paste0("Most important variable for PC", i, ": ", max_loadings[i]),
         "\n")
   }
   
-  # t-SNE on the same X_clr matrix as the PCA (CLR only when
-  # normalization == "none", see above).
-  perplexity <- pmin(30, floor((nrow(X_clr) - 1) / 3))  # safe, within 5–30 typical
+  # t-SNE on the same matrix as the PCA: a non-linear map that keeps similar
+  # samples close, so it can show classes that separate only locally.
+  # Perplexity (roughly how many neighbours each sample considers) is 30,
+  # Rtsne's default, lowered for small sample sets: Rtsne stops when
+  # 3 x perplexity is above the number of samples minus 1.
+  perplexity <- pmin(30, floor((nrow(X_clr) - 1) / 3))
+  # pca = FALSE: no PCA inside Rtsne (by default it first reduces the data to
+  # 50 components); check_duplicates = FALSE: samples with identical values,
+  # possible when few taxa are left, are allowed (by default Rtsne stops on
+  # them); theta = 0.5: Rtsne's default speed/accuracy trade-off (0 = exact).
+  # Rtsne() starts from a random layout, not seeded here (it continues the
+  # stream step 11 left): run alone a second time, this step draws a
+  # different t-SNE map.
   ts <- Rtsne(
     X_clr,
     pca = FALSE,
@@ -233,6 +255,7 @@ if (selecting) {
     theta = 0.5
   )
   
+  # The t-SNE map, coloured by class.
   ts_df <- data.frame(tSNE1 = ts$Y[, 1],
                       tSNE2 = ts$Y[, 2],
                       target = y)

@@ -1,13 +1,35 @@
+# TabPFN v2.5 environment for TabFlux on a workstation (conda route). Needed
+# only for this older TabPFN generation: every shipped config uses TabPFN 3.5
+# (tabflux-tabpfn35-gpu.yml). To use it, set in the config
+#   runtime.tabpfn.env_name: "tabflux-tabpfn-gpu"
+#   runtime.tabpfn.model_version: "v2.5"
+# and put a Hugging Face access token in HF_TOKEN (e.g. in ~/.Renviron): the
+# v2.5 weights download from Hugging Face, and TabFlux stops without a token.
+# Create with:
+#   conda env create -f conda/tabflux-tabpfn-gpu.yml
+# PyTorch comes from conda-forge, like every package listed here but tabpfn
+# (pip): with one channel, conda finds versions that fit together more easily
+# than with PyTorch's own pytorch-cuda package, above all under strict channel
+# priority (each package taken only from the first channel that has it). This
+# build links against MKL (Intel's maths library) in the environment's lib/
+# folder, which Python embedded in R finds only through LD_LIBRARY_PATH (a
+# list of extra folders where Linux looks for shared libraries): the wrapper
+# sets it for each run; for work by hand see docs/troubleshooting.md.
 name: tabflux-tabpfn-gpu
 channels:
   - conda-forge
 dependencies:
+  # Python 3.10, and pip for the tabpfn package below.
   - python=3.10
   - pip
+  # PyTorch 2.9.1, CUDA 12.9 build (build string containing "cuda129").
   - pytorch=2.9.1=*cuda129*
+  # Libraries tabpfn needs, taken from conda-forge.
   - numpy
   - pandas
   - scipy
+  # 1.7.x: tabpfn 6.0.6 accepts scikit-learn below 1.8 only.
   - scikit-learn=1.7.*
   - pip:
+      # tabpfn 6.0.6, of the TabPFN v2.5 generation.
       - tabpfn==6.0.6

@@ -1,53 +1,66 @@
-# Helpers that read config.yaml into `tabflux_config`, the list that drives the
-# whole pipeline.
-#
-# Data flow:
-#   config.yaml  ->  load_tabflux_config()  ->  tabflux_config (nested R list)
-#   analysis/tabflux.qmd ("sourcing pkgs" chunk) sources this file and calls
-#   load_tabflux_config(); its "settings" chunk unpacks each field into a plain
-#   variable (target, normalization, ...).
-#   scripts/run_multi_tax_levels.R sources the same file, loads the config once,
-#   and writes one edited copy per taxonomic level for its child renders, so
-#   both entry points read the YAML in exactly the same way.
-#
-# Done here: defaults for keys the user left out, tidying of fields YAML can
-# write in more than one shape (a string vs a list), a hard error on a missing
-# config file, and the Hugging Face token lookup for TabPFN v2.x runs
-# (tabflux_resolve_hf_token). No validation of the config VALUES — that lives in
-# the notebook's "settings" chunk, next to where each one is used.
-#
-# Also here, at the end, because the other helper files and the steps use them:
-# report_note() and report_warning() (notes and warnings the report must show)
-# and write_complete_file() (saves a file that a later run, or the report,
-# reads back under a temporary name first, so that it is never found cut
-# short).
+# =============================================================================
+# Config reading, report notes and safe saving (R/tabflux_config_helpers.R)
+# =============================================================================
+# Why: every choice of a run (input, learners, evaluation design, output)
+#   comes from one YAML config file. A user's config is usually partial, and
+#   YAML can write one setting in more than one shape, so the file is read
+#   here, the same way for the steps and the wrapper: a built-in default for
+#   every key, the user's values merged over them, outdated settings
+#   translated with a note, and a stop when the file is missing. Most values
+#   are checked in step 03 (scripts/steps/03_set_parameters.R), where they
+#   become plain R variables; methods.pick and runtime.tabpfn in step 02.
+#   Three small tools shared by the steps and the other helper files live
+#   here too: report_note() and report_warning() put TabFlux's own notes and
+#   warnings into the report, and write_complete_file() saves a file that a
+#   rerun reads back so that it is never found cut short.
+# Used by: step 02 (scripts/steps/02_methods_and_libraries.R) sources it into
+#   the R session and reads the config with it (tabflux_config, read by steps
+#   02 to 04); the wrapper (scripts/run_multi_tax_levels.R) reads the config
+#   with it before writing one copy per taxonomic level; the step runner
+#   (scripts/tabflux_run_level.R) loads its own copy for write_complete_file();
+#   most other R/ helper files use the three tools, and the tests source it.
+# Main functions:
+#   load_tabflux_config()      - config file -> tabflux_config (nested list)
+#   tabflux_default_config()   - the default value of every key
+#   tabflux_first_non_empty()  - first non-empty of several candidate values
+#   tabflux_resolve_hf_token() - Hugging Face token for TabPFN v2.x weights
+#   report_note(), report_warning() - notes and warnings shown in the report
+#   write_complete_file()      - save under a temporary name, check, rename
+# =============================================================================
 
-# Built-in defaults, one entry per section of config.yaml with the same names
-# and nesting. A key missing from the YAML gets the value listed here; a key
-# present in the YAML replaces it (tabflux_merge_config). This is the reference
-# for what each setting means.
+# The built-in default of every config key, in the sections and nesting of
+# config.yaml. A key the user's config leaves out, or leaves blank, keeps the
+# value listed here (tabflux_merge_config()), so every key the steps read
+# exists. What each key means in full: config.yaml (the commented template)
+# and docs/reference/configuration.md; the comments below give the allowed
+# values and where each setting takes effect.
+# Output: the complete nested list. Used only by load_tabflux_config().
 tabflux_default_config <- function() {
   list(
-    # Which learners to train: one or more of the names in the notebook's
-    # `all_methods` (ranger, tabpfn, glmnet, xgboost, ...), always listed
-    # explicitly. Default is TabPFN alone.
+    # Learners to train, always listed explicitly: any of glmnet, kknn, mlp,
+    # ranger, svm, tabpfn, xgboost (step 02 stops on any other name, and on
+    # mlp together with tabpfn: they cannot share one R session).
+    # Default: TabPFN alone.
     methods = list(
       pick = c("tabpfn")
     ),
-    # Where the TabPFN Python environment lives; read only when "tabpfn" is
-    # among the picked methods. Empty = auto-detect: the notebook finds the
-    # conda installation and builds the env path from env_name. The default
-    # env_name is the environment built from conda/tabflux-tabpfn35-gpu.yml,
-    # the one whose tabpfn package can load the default v3.5 weights.
-    # model_version: "v3.5" (default) or "v2.5".
-    # A key left out of config.yaml takes the value below, so the
-    # TABPFN_ENV_NAME / TABPFN_MODEL_VERSION environment variables are read
-    # only when config.yaml sets that key to "" (the notebook and the wrapper
-    # fall back to the variable only for an empty value).
-    # hf_token is the Hugging Face access token, needed for the v2.x weights
-    # only; the 3.x weights need the one-time Prior Labs licence acceptance
-    # instead (TABPFN_TOKEN when the run is non-interactive). Prefer keeping
-    # the token in ~/.Renviron rather than here (tabflux_resolve_hf_token).
+    # TabPFN's Python environment, read only when tabpfn is picked: by step 02
+    # (resolve_tabpfn_runtime(); model_version just after it) and by the
+    # wrapper (conda_root, env_name, python), which puts a Conda environment's
+    # lib/ on LD_LIBRARY_PATH for the step runner. An empty value falls back
+    # to its TABPFN_* environment variable, then to:
+    #   conda_root    - the conda installation found on the machine
+    #   env_name      - "tabflux-tabpfn35-gpu", the environment built from
+    #                   conda/tabflux-tabpfn35-gpu.yml (loads the v3.5 weights)
+    #   python        - <environment>/bin/python
+    #   model_version - "v3.5"; the other choice is "v2.5", which config.yaml
+    #                   pairs with the tabflux-tabpfn-gpu environment
+    # env_name and model_version are not empty here, so TABPFN_ENV_NAME and
+    # TABPFN_MODEL_VERSION count only when the config sets them to "".
+    # hf_token: the Hugging Face token, needed for the v2.x weights only (the
+    # 3.x weights need a one-time Prior Labs licence acceptance instead,
+    # TABPFN_TOKEN in a non-interactive run). Better kept in ~/.Renviron than
+    # here (tabflux_resolve_hf_token()).
     runtime = list(
       tabpfn = list(
         conda_root = "",
@@ -57,39 +70,63 @@ tabflux_default_config <- function() {
         hf_token = ""
       )
     ),
-    # How the training runs, not what it learns. num_threads = CPU threads per
-    # learner ("auto" = the cores this R process may use: all of the machine's,
-    # or fewer under a container CPU limit, a job scheduler's allocation, CPU
-    # affinity or the R option mc.cores; parallelly::availableCores() in step
-    # 03, scripts/steps/03_set_parameters.R); num_jobs = parallel R workers
-    # inside one tuning or benchmark run, i.e. folds fitted at the same time
-    # (the methods themselves are still tuned one after another); "auto" (and
-    # the legacy "kfold") = one worker per group when dataset.group is set,
-    # evaluation.inner_folds otherwise, never more than num_threads;
-    # future_globals_max_gb = how much data each worker may receive; term_min =
-    # wall-clock tuning cap in minutes, applied to the SVM only (every other
-    # learner stops when its own tuner schedule is done); log_threshold = mlr3 logging
-    # verbosity ("off" keeps the rendered report clean).
+    # How the run computes, not what it learns (step 03 reads these):
+    #   seed          - the run's base seed: set.seed(seed) in step 03, and
+    #                   later steps derive their own seeds from it
+    #   num_threads   - CPU cores for ranger and xgboost, shared among the
+    #                   num_jobs tuning workers (each fit gets
+    #                   num_threads / num_jobs, rounded up), and the most
+    #                   worker processes SHAP and permutation importance
+    #                   start; "auto" = the cores this R process may use
+    #                   (parallelly::availableCores(): all of the machine's,
+    #                   or fewer under a container CPU limit, a job
+    #                   scheduler's allocation, CPU affinity or the R option
+    #                   mc.cores)
+    #   num_jobs      - parallel R worker processes inside one tuning, i.e.
+    #                   inner folds fitted at the same time (the learners
+    #                   themselves are tuned one after another, TabPFN without
+    #                   workers); "auto" (and the outdated "kfold") = one per
+    #                   group when dataset.group is set, else
+    #                   evaluation.inner_folds, at most num_threads (resolved
+    #                   in step 09, once the groups are known)
+    #   future_globals_max_gb - size limit (GB) of the data sent to each worker
+    #   term_min      - wall-clock tuning cap in minutes, SVM only; the other
+    #                   learners stop when their tuner's schedule ends, xgboost
+    #                   and mlp (random search, no schedule of its own) after
+    #                   40 settings with fast_tuning, 80 without
+    #   log_threshold - logging of mlr3 and of bbotk, its tuning engine: "off"
+    #                   keeps the report clean; "warn", "info", "debug" print
+    #                   more
     execution = list(
       seed = 42L,
       num_threads = "auto",
       num_jobs = "auto",
       future_globals_max_gb = 2,
       term_min = 20L,
-      # Rule for picking the final setting from the tuning results:
-      # "one_se" (lowest logloss within one SE of the best balanced accuracy)
-      # or "max_bacc" (highest balanced accuracy). See train_methods().
+      # Rule that picks the final setting from the tuning results
+      # (train_methods()): "one_se" = lowest logloss among the settings within
+      # one standard error of the best balanced accuracy; "max_bacc" = highest
+      # balanced accuracy.
       tuning_selection = "one_se",
       log_threshold = "off"
     ),
-    # What is being modeled. id + version name the output folder; target = the
-    # metadata column with the class labels; group = the metadata column naming
-    # the site / study / batch a sample comes from, so samples that share a
-    # value are never split across a fold boundary (empty = plain random
-    # splits); pta = optional grouping column for fairness metrics; tax_level =
-    # the rank to aggregate ASVs to ("" or "asv" = no aggregation; a list of
-    # ranks only works through run_multi_tax_levels.R); positive_class = the
-    # class counted as "positive" in the metrics (empty = the minority class).
+    # What is modeled (step 03 reads these):
+    #   id, version    - name the run folder; version is your run label, not
+    #                    the TabFlux version
+    #   target         - the metadata column with the class labels
+    #   group          - the grouping column (site, study, batch, ...): samples
+    #                    that share a value are never split across a fold
+    #                    boundary; "" = no grouping
+    #   pta            - protected attribute: a metadata column (e.g. country)
+    #                    whose groups the fairness metrics compare; binary
+    #                    targets only (step 06), must differ from group;
+    #                    "" = off
+    #   tax_level      - the rank the counts are summed to (phylum ...
+    #                    species); "", "asv" or "sgb" = the input's own
+    #                    features, no aggregation. A list of ranks runs only
+    #                    through the wrapper, one level at a time
+    #   positive_class - the class counted as "positive" in the metrics;
+    #                    "" = the minority class of a two-class target (step 06)
     dataset = list(
       id = "TabFlux",
       version = "v1.0.0",
@@ -99,6 +136,8 @@ tabflux_default_config <- function() {
       tax_level = "",
       positive_class = ""
     ),
+    # Input tables. Relative paths count from the project folder (step 03).
+    # Step 05 reads the training files, step 18 the external test set.
     input = list(
       # Three-file layout (recommended; mirrors MetaFlux output):
       #   counts_path – feature_id + one raw-count column per sample
@@ -107,23 +146,27 @@ tabflux_default_config <- function() {
       #   meta_path   – sample metadata; first column = sample IDs
       counts_path = "",
       taxa_path = "",
-      # Legacy single-file layout (kept working): sample x feature table, or a
-      # BIOM-style feature x sample table with a trailing 'taxonomy' column.
+      # Single-file layout, in place of counts_path + taxa_path (the amplicon
+      # demo reads MetaFlux's asv_table_seqs.txt this way): a sample x feature
+      # table, or a BIOM-style feature x sample table with a trailing
+      # 'taxonomy' column.
       asv_path = "",
       meta_path = "",
-      # Optional external test set (three-file layout only). When set, the
-      # trained models predict these samples after the internal evaluation.
+      # Optional external test set (three-file layout only): the trained
+      # models predict these samples after the internal evaluation (step 18).
       test_counts_path = "",
       test_taxa_path = "",
       test_meta_path = "",
-      # Where the training tables come from. "files" = the paths
-      # above. "cfmd" = a public release of the curated Food Metagenomic Data,
+      # Where the training tables come from: "files" = the paths above;
+      # "cfmd" = a public release of the curated Food Metagenomic Data,
       # downloaded and rewritten in the three-file layout by
-      # R/tabflux_cfmd_helpers.R (settings under `cfmd`; the training paths
-      # above are ignored). With cFMD, set dataset.target to "category",
-      # "type", "subtype" or "country", and dataset.group to "dataset" so
-      # that samples of one dataset are never split across a fold boundary.
+      # R/tabflux_cfmd_helpers.R (the training paths above are then ignored).
+      # With cFMD set dataset.target to "category", "type", "subtype" or
+      # "country", and dataset.group to "dataset", so that the samples of one
+      # dataset are never split across a fold boundary.
       source = "files",
+      # cFMD settings, read only with source "cfmd" (step 03 passes them to
+      # cfmd_prepare_inputs()); repo and data_path name the source on GitHub.
       cfmd = list(
         repo = "SegataLab/cFMD",
         ref = "v1.3.2",                 # release tag; never mix releases (taxonomy changed in v1.3.0)
@@ -133,54 +176,51 @@ tabflux_default_config <- function() {
         min_samples_per_dataset = 10L,  # smaller datasets are dropped (a held-out fold needs samples)
         cache_dir = "input/cfmd_cache"  # downloads and the written files, per release
       ),
-      # Metadata column used to break external test metrics down by group
-      # (e.g. a site or study column). Empty = overall metrics only.
+      # Metadata column of the external test set that breaks its metrics down
+      # by group (e.g. a site or study column). "" = overall metrics only.
       test_group = ""
     ),
-    # Sample/feature filtering and model-search switches, applied in the
-    # notebook's "pre-process" and training chunks:
-    #   min_samples_per_class – drop outcome classes rarer than this
-    #   samples_to_keep       – random fraction of samples kept per class
-    #                           (1 = all; < 1 only for quick test runs)
-    #   feat_to_keep          – fraction of most-abundant features kept (1 = all)
-    #   smote                 – class balancing of the training rows:
-    #                           "smote" | "blsmote" | "adasyn" (oversample the
-    #                           minority class; binary targets, a multi-class
-    #                           target gets "balance" instead; "blsmote" stops
-    #                           the run in step 10 wherever it would balance)
-    #                           | "balance"
-    #                           (resample every class to the same size, any
-    #                           target) | "none" (off) | "" (automatic).
-    #                           The notebook decides in "Prepare Modeling
-    #                           Inputs": balancing applies only when the
-    #                           majority/minority ratio exceeds
-    #                           smote_imbalance_threshold AND every class has
-    #                           at least min_samples_per_class samples; ""
-    #                           then picks smote on two classes, balance on
-    #                           more. With evaluation.prior_correction TRUE
-    #                           (the default) "" stays off, and a named method
-    #                           stops the run whenever balancing would apply:
-    #                           both correct for the same imbalance.
-    #   filtering             – unsupervised feature filter: "minimal" |
-    #                           "varcor" | "infogain" | TRUE | FALSE
-    #   selecting             – run wrapper feature selection (RFE/ensemble)?
-    #   fast_tuning           – cheaper tuning schedules
-    #                           (get_tuner_for_method): successive halving on
-    #                           row subsamples instead of a full grid for
-    #                           glmnet/kknn/svm, Hyperband with 1 repetition
-    #                           instead of 3 for ranger, 40 instead of 80
-    #                           random-search settings for xgboost/mlp; tabpfn
-    #                           is a one-point grid either way. The notebook's
-    #                           "task" chunk turns it off below 500 samples or
-    #                           25 features, where the shortcuts save nothing.
-    #   learner_fallback      – a majority-class stand-in behind every learner,
-    #                           TabPFN included: it answers for a fit or
-    #                           prediction that fails, and every answer is
-    #                           warned about and recorded
-    #                           (metrics/stand_in_log.csv); a crash in a
-    #                           learner's compiled code still ends the run
-    #                           (TabPFN excepted). FALSE: the first failure
-    #                           stops the run
+    # Which samples and taxa enter the models, and how the learners are tuned
+    # (step 03 reads and checks these; the step named in a line uses them):
+    #   min_samples_per_class - classes with fewer samples are dropped (step 06)
+    #   samples_to_keep - random fraction of each class kept (step 06); 1 = all,
+    #                     < 1 only for quick test runs
+    #   feat_to_keep    - fraction of the most abundant taxa kept (step 06);
+    #                     1 = all
+    #   smote           - class balancing of the training rows (step 10):
+    #                     "" = automatic, "none" = off, "smote", "adasyn" or
+    #                     "blsmote" (synthetic samples for the smaller class;
+    #                     two-class targets, more classes get "balance"; blsmote
+    #                     stops the run wherever it would balance two classes),
+    #                     "balance" (copies rows until every class matches the
+    #                     largest; any target). Balancing applies only when the
+    #                     majority/minority ratio exceeds
+    #                     smote_imbalance_threshold and every class has at
+    #                     least min_samples_per_class samples; "" then picks
+    #                     "smote" on two classes, "balance" on more. With
+    #                     evaluation.prior_correction TRUE (the default), ""
+    #                     stays off and a named method stops the run whenever
+    #                     balancing would apply: both correct the same imbalance
+    #   filtering       - feature filter in front of every learner: "minimal",
+    #                     "varcor", "infogain", TRUE (= "minimal") or FALSE;
+    #                     forced to "minimal" while selecting is TRUE (step 10)
+    #   selecting       - wrapper feature selection, i.e. refits on ever smaller
+    #                     taxon sets (step 11, select_features() in
+    #                     R/tabflux_selection_helpers.R; repeated inside the
+    #                     outer folds of a nested run)
+    #   fast_tuning     - cheaper tuners (get_tuner_for_method()): successive
+    #                     halving on row subsamples instead of a full grid for
+    #                     glmnet, kknn and svm; one Hyperband repetition
+    #                     instead of three for ranger; 40 instead of 80 random
+    #                     settings for xgboost and mlp; TabPFN has one setting
+    #                     either way. Step 09 turns it off below 500 samples or
+    #                     25 features, where the shortcuts save nothing
+    #   learner_fallback - TRUE: a majority-class stand-in answers for any fit
+    #                     or prediction that fails, for every learner, TabPFN
+    #                     included; each answer is warned about and listed in
+    #                     metrics/stand_in_log.csv. A crash in a learner's
+    #                     compiled code still ends the run (TabPFN excepted).
+    #                     FALSE: the first failure stops the run
     preprocessing = list(
       min_samples_per_class = 5L,
       samples_to_keep = 1,
@@ -191,99 +231,104 @@ tabflux_default_config <- function() {
       selecting = TRUE,
       fast_tuning = TRUE,
       learner_fallback = FALSE,
-      # Per-sample depth normalization applied before the modeling task is
-      # built: "none" | "tss" | "tss_log" | "tss_clr". TSS = total-sum
-      # scaling: divide each sample's counts by that sample's total, i.e.
-      # relative abundance; the other two take logs of that. See
-      # normalize_abundance() in R/tabflux_data_helpers.R for details.
+      # Per-sample depth normalization before the modeling task is built
+      # (step 08; step 18 for the external test set): "none", "tss" (total-sum
+      # scaling: each count divided by the sample's total, i.e. relative
+      # abundance), "tss_log" (log10 of that) or "tss_clr" (centred log-ratio
+      # of that). See normalize_abundance() in R/tabflux_data_helpers.R.
       normalization = "tss_log",
-      # Constant added to relative abundances before taking logs (proportion
-      # scale). Fixed, not data-derived, so the transform is identical for
-      # training data and any future sample.
+      # Added to relative abundances before the log (proportion scale). A fixed
+      # constant, not derived from the data, so the training data and any
+      # later sample are transformed the same way.
       pseudocount = 1e-6,
-      # Which total the relative abundances divide by. "level": the sample's
-      # reads at the modelled level, i.e. after aggregation to a rank only the
-      # reads named at that rank. "all_reads": every read of the sample, also
-      # those not named at that rank. The same at ASV/SGB level. See
+      # What the relative abundances divide by: "level" = the sample's reads at
+      # the modelled level (after aggregation to a rank, only the reads named
+      # at that rank); "all_reads" = every read of the sample, also those not
+      # named at that rank. The same at ASV or SGB level. See
       # normalize_abundance() and docs/workflow/data-preparation.md.
       relative_to = "level",
-      # Probability calibration for binary tasks: "platt" fits a two-parameter
-      # correction on the out-of-fold benchmark probabilities (no test data
-      # involved) and reports external results at the corrected threshold as
-      # well as the raw one; "none" switches this off.
+      # Probability calibration, binary targets only: "platt" fits a
+      # two-parameter correction of the best model's probabilities on its
+      # out-of-fold predictions (step 14, no test data involved) and applies
+      # it to the external test set, reported next to the raw result
+      # (step 18); "none" switches it off.
       calibration = "platt"
     ),
-    # Where run folders and reports are written. dir: "" = the project root,
-    # the usual case; set it when code and outputs must live apart, e.g. a
-    # container writing to a mounted volume or a read-only checkout on a
-    # cluster. Relative paths resolve against the project root.
-    # run_date: date prefix of the output folder, "" = today.
-    # run_multi_tax_levels.R sets it once per batch, so every taxonomic level
-    # gets its own folder under one date prefix
-    # (<date>_<ds>_<ver>_target_<t>_tax_<level>_saved_learners) and only the
-    # stacked metrics tables (<date>_<ds>_<ver>_multi_tax_results/) are shared.
+    # Where the results go (step 03 builds the run folder from these):
+    #   run_date - date prefix of the run folder; "" = today. The wrapper fixes
+    #              one date for a whole multi-level run, so every taxonomic
+    #              level gets its own folder under that date
+    #              (<date>_<ds>_<ver>_target_<t>_tax_<level>_saved_learners)
+    #              and the levels share only the stacked metrics tables
+    #              (<date>_<ds>_<ver>_multi_tax_results/)
+    #   dir      - folder for the run folders and reports; "" = the project
+    #              root, the usual case. Set it when code and results must
+    #              live apart, e.g. a container writing to a mounted volume or
+    #              a read-only checkout on a cluster; a relative path counts
+    #              from the project root
     output = list(
       run_date = "",
       dir = "",
-      # Title and author printed at the top of the HTML report. "" = the title
-      # is "Predicting <target> from <tax_level>-level profiles", with
-      # "<dataset.id> · run <dataset.version>" as the subtitle, and no author
-      # line is shown.
+      # Title and author at the top of the HTML report (step 04). "" = the
+      # title "Predicting <target> from <tax_level>-level profiles", with
+      # "<dataset.id> · run <dataset.version>" as subtitle, and no author line.
       report_title = "",
       report_author = ""
     ),
-    # Feature importance of the best model (the "which taxa drive the
-    # prediction" step, after evaluation).
+    # Feature importance of the best model (step 19: which taxa drive its
+    # predictions).
     importance = list(
-      # "shap" | "perm" | "none". "none" skips the feature-importance chunk
-      # entirely (no explainer is built, no model retraining happens).
+      # "shap", "perm" (permutation importance; a best model from mlp or
+      # tabpfn gets SHAP instead) or "none" (step 19 only prints a skip note:
+      # no explainer is built and no model is reloaded or refitted).
       method = "shap",
-      # Multi-level runs only: taxonomic levels that get feature importance.
-      # Empty = all levels. E.g. ["genus"] computes SHAP at genus only, which
-      # avoids paying the (very slow) TabPFN SHAP cost at every level.
+      # Multi-level runs only (read by the wrapper): the taxonomic levels that
+      # get feature importance; empty = all. E.g. ["genus"] computes it at
+      # genus only and avoids paying the slow TabPFN SHAP at every level.
       levels = list(),
-      # SHAP cost knobs. Cost is rows x features x classes x sample_size, so
-      # the row cap is what keeps the step bounded on a large training set.
-      #   shap_sample_size     - permutation draws per Shapley value
-      #   shap_max_rows        - training rows explained, ANY learner
-      #   tabpfn_*             - tighter values for TabPFN, which re-runs the
-      #                          whole model for every query
-      # Without the row cap every learner would explain the whole training
-      # set, and this one step would take longer than the rest of the run.
+      # SHAP cost grows with rows x features x classes x sample_size, so the
+      # row cap keeps the step bounded on a large training set:
+      #   shap_sample_size - permutation draws per Shapley value
+      #   shap_max_rows    - training rows explained, any learner
+      #   tabpfn_*         - smaller values for TabPFN, which runs the whole
+      #                      model again for every query
       shap_sample_size = 100L,
       shap_max_rows = 300L,
       tabpfn_shap_sample_size = 10L,
       tabpfn_shap_max_rows = 20L
     ),
-    # How the reported performance is estimated. The terms are defined in
-    # R/tabflux_evaluation_helpers.R; old `split` and "holdout" settings are
-    # translated in load_tabflux_config. Two independent decisions: reserve an
-    # internal test set or not, and how to resample what is left.
-    #   test_split    – an INTERNAL test set carved out of the input data
-    #                   before anything learns from it: 0 = none (the outer
-    #                   folds are the estimate, the right choice below ~1000
-    #                   samples), 0.2 = reserve 20 % (whole groups when
-    #                   dataset.group is set, stratified by class otherwise).
-    #                   Scored by the final models in the Prediction section,
-    #                   like an external test set.
-    #   outer         – how the training data is resampled: "cv",
+    # How the reported performance is estimated (terms: header of
+    # R/tabflux_evaluation_helpers.R; outdated `split` and "holdout" settings
+    # are translated by load_tabflux_config()). Two separate choices: reserve
+    # an internal test set or not, and how to resample the rest.
+    #   test_split    - fraction set aside as an INTERNAL test set before
+    #                   anything learns from it: 0 = none (the outer folds are
+    #                   the estimate; the right choice below ~1000 samples),
+    #                   0.2 = 20 % (whole groups when dataset.group is set,
+    #                   stratified by class otherwise; must stay below 0.5).
+    #                   Scored by the final models in step 15 (Prediction),
+    #                   like an external test set
+    #   outer         - how the training data is resampled: "cv",
     #                   "repeated_cv", "subsampling" (repeated random splits),
     #                   "loo" (one fold per sample), "lodo" (one fold per group
     #                   in dataset.group)
-    #   outer_folds / outer_repeats – parameters of the above (subsampling
-    #                   tests 1/outer_folds of the samples per split)
-    #   nested        – TRUE: feature selection and tuning repeated inside
+    #   outer_folds / outer_repeats - their fold count and repetitions
+    #                   (subsampling tests 1/outer_folds of the samples per
+    #                   split)
+    #   nested        - TRUE: feature selection and tuning repeated inside
     #                   every outer fold (honest); FALSE: done once on all
-    #                   training data, folds only scored (fast, mildly
-    #                   optimistic)
-    #   inner         – resampling for the tuning, inside the outer folds of a
-    #                   nested run and for the final models alike: "auto"
-    #                   (rules in choose_tuning_resampling, per learner), or
-    #                   "cv", "repeated_cv", "loo" for every learner (TabPFN's
-    #                   one fixed setting is still fitted once, without inner
-    #                   folds)
-    # With dataset.group set, the test split and every outer strategy work on
-    # whole groups.
+    #                   training data, folds only refit and scored (fast,
+    #                   mildly optimistic)
+    #   inner / inner_folds / inner_repeats - resampling of the tuning, inside
+    #                   the outer folds of a nested run and for the final
+    #                   models alike: "auto" (chosen per learner,
+    #                   choose_tuning_resampling()) or "cv", "repeated_cv",
+    #                   "loo" for every learner. TabPFN's one fixed setting is
+    #                   fitted once, without inner folds, unless filtering
+    #                   ("varcor", "infogain") or smote ("smote", "adasyn")
+    #                   adds settings to tune
+    # With dataset.group set, the test split and every outer strategy keep
+    # whole groups together.
     evaluation = list(
       test_split = 0,
       outer = "cv",
@@ -293,16 +338,17 @@ tabflux_default_config <- function() {
       inner = "auto",
       inner_folds = 5L,
       inner_repeats = 3L,
-      # Predicted category = largest probability divided by the class's
-      # training frequency, for every learner: the decision rule that maximises
+      # Predicted class = largest probability divided by the class's training
+      # frequency, for every learner: the decision rule that maximises
       # balanced accuracy. Probabilities are unchanged. FALSE = largest
       # probability (serves plain accuracy on unbalanced classes).
       prior_correction = TRUE
     ),
-    # Ordination plots (PCA / t-SNE) only; no effect on the models. Large
-    # tables are downsampled to downsample_size samples above
-    # downsample_threshold, and features present in fewer than
-    # prevalence_threshold of the samples are left out of the plot.
+    # Ordination plots only (PCA, t-SNE in steps 07 and 12; no effect on the
+    # models): above downsample_threshold samples a random downsample_size of
+    # them is plotted; step 07 leaves out taxa present in fewer than
+    # prevalence_threshold (a fraction) of the samples, step 12 only with
+    # normalization "none".
     visualization = list(
       downsample_threshold = 10000L,
       downsample_size = 1000L,
@@ -311,18 +357,20 @@ tabflux_default_config <- function() {
   )
 }
 
-# Merge the user's (usually partial) config into the default config.
-#
-# Input:  defaults  – the full list from tabflux_default_config()
-#         overrides – what yaml::read_yaml() returned for config.yaml
-# Output: one complete list shaped like the defaults, with every key the user
-#         set replacing the default. Used only by load_tabflux_config().
-#
-# The function calls itself on each nested section, so a YAML that sets only
-# `execution: {seed: 7}` keeps term_min, num_jobs and the rest of that block
-# instead of wiping it. A user value that is not itself a section (a string,
-# number, or vector of strings) replaces the default wholesale.
+# Merge the user's config over the defaults.
+# Input:  defaults  - the full list from tabflux_default_config();
+#         overrides - the user's config as yaml::read_yaml() returned it
+#                     (usually partial).
+# Output: one complete list shaped like the defaults: a key the user set
+#         replaces the default, every other key keeps it, and a key the
+#         defaults lack (e.g. an outdated one) is copied in as it is.
+#         Used only by load_tabflux_config().
+# Sections merge key by key (the function calls itself on each nested list),
+# so `execution: {seed: 7}` keeps term_min, num_jobs and the rest of that
+# section. A value that is not a section (a text, a number, a vector of
+# texts) replaces the default as a whole.
 tabflux_merge_config <- function(defaults, overrides) {
+  # No user values (an empty YAML file reads as NULL): the defaults as they are.
   if (is.null(overrides)) {
     return(defaults)
   }
@@ -331,12 +379,14 @@ tabflux_merge_config <- function(defaults, overrides) {
     default_value <- defaults[[nm]]
     override_value <- overrides[[nm]]
     if (is.null(override_value)) {
-      # A key left blank in the YAML ("asv_path:" with no value) parses as
-      # NULL. Assigning NULL into a list DELETES the element, so the built-in
-      # default would silently vanish and later code would crash far from the
-      # config. Blank key = keep the default.
+      # A key left blank in the YAML ("asv_path:" with no value) reads as
+      # NULL, and assigning NULL into a list deletes the element: the default
+      # would vanish and later code would fail far from the config. A blank
+      # key keeps the default.
       next
     }
+    # Both sides are sections: merge them key by key. Otherwise the user's
+    # value replaces the default (or is added, for a key the defaults lack).
     if (is.list(default_value) && is.list(override_value)) {
       defaults[[nm]] <- tabflux_merge_config(default_value, override_value)
     } else {
@@ -347,15 +397,15 @@ tabflux_merge_config <- function(defaults, overrides) {
   defaults
 }
 
-# Turn `methods.pick` into a plain character vector of learner names.
-#
-# YAML writes the same setting as `pick: tabpfn` (one string), `pick: [ranger,
-# tabpfn]` (a vector) or a bulleted list (an R list), but the notebook matches
-# the names against `all_methods` and needs a flat character vector. Missing/NA
-# entries are dropped.
-# Input:  whatever the merged config holds under methods$pick.
-# Output: character vector, possibly empty; written back into the config by
-#         load_tabflux_config() and read as `pick_method` in the notebook.
+# Turn methods.pick into a plain character vector of learner names.
+# yaml::read_yaml() gives one name as a text (`pick: tabpfn`), several as a
+# character vector (`pick: [ranger, tabpfn]` or a bulleted list), and an R
+# list when the list is empty (`[]`) or has an entry that is blank or not a
+# text. Step 02 matches the names against its list of learners and needs a
+# flat character vector. Blank (NULL) and NA entries are dropped.
+# Input:  methods$pick of the merged config.
+# Output: a character vector, possibly empty; load_tabflux_config() writes it
+#         back into the config, and step 02 reads it as pick_method.
 tabflux_normalize_pick_method <- function(x) {
   if (is.null(x)) {
     return(character())
@@ -369,15 +419,13 @@ tabflux_normalize_pick_method <- function(x) {
   x[!is.na(x)]
 }
 
-# Return the first candidate that is not NULL, NA, or blank.
-#
-# Expresses a precedence chain in one call; the caller fixes the order. The
-# notebook passes config value, then environment variable, then either an
-# auto-detected value (TabPFN conda root, python path) or the `default`
-# argument (env name, model version);
-# tabflux_resolve_hf_token() puts the environment variables first and the config
-# last. Candidates are checked left to right, only the first element of each is
-# read, and the result is a single string.
+# Return the first candidate that is not NULL, NA or blank, as one text (only
+# the first element of each candidate is looked at); `default` when none is.
+# One call expresses an order of precedence, which the caller sets: step 02
+# passes the config value, then the TABPFN_* environment variable, then a
+# detected value or a default (TabPFN runtime and model version);
+# tabflux_resolve_hf_token() puts the environment variables first and the
+# config last.
 tabflux_first_non_empty <- function(..., default = "") {
   candidates <- list(...)
   for (value in candidates) {
@@ -392,15 +440,16 @@ tabflux_first_non_empty <- function(..., default = "") {
   default
 }
 
-# Load a `.Renviron` file into the session if it exists; do nothing otherwise.
-#
-# `.Renviron` is a plain KEY=value file R reads at startup, the usual place to
-# keep secrets like the Hugging Face token out of the config file and out of
-# git. At startup R reads only one such file: the one in the startup working
-# directory if present, else ~/.Renviron. Quarto starts R in analysis/, so a
-# project-root .Renviron would never be picked up — hence reading both
-# explicitly here. Returns TRUE/FALSE invisibly for "was a file read"; the only
-# caller, tabflux_resolve_hf_token(), ignores it.
+# Read a .Renviron file into the R session; do nothing when the path is empty
+# or the file does not exist.
+# A .Renviron file holds plain KEY=value lines, the usual place for secrets
+# such as the Hugging Face token, out of the config and out of git. At
+# start-up R reads only one such file: the one in the folder it starts in, if
+# there is one, else ~/.Renviron. The wrapper starts the step runner in
+# analysis/, so a .Renviron in the project root is not read at start-up;
+# hence tabflux_resolve_hf_token() reads both files with this function.
+# Output: TRUE/FALSE invisibly ("was a file read"); the only caller,
+#         tabflux_resolve_hf_token(), ignores it.
 tabflux_read_renviron_if_exists <- function(path) {
   if (is.null(path) || length(path) == 0) {
     return(invisible(FALSE))
@@ -415,30 +464,29 @@ tabflux_read_renviron_if_exists <- function(path) {
   invisible(TRUE)
 }
 
-# Find the Hugging Face access token and make it visible to Python.
-#
-# Which token a TabPFN download needs depends on the model generation:
-#   v2.x weights come from Hugging Face, and TabFlux requires an HF token
-#   for them (HF_TOKEN);
-#   3.x weights need no HF token: their download is unlocked by a one-time
-#   Prior Labs licence acceptance (TABPFN_TOKEN when the run is
-#   non-interactive), which this function does not handle.
-# The Python process reticulate starts inherits R's environment variables, so
-# exporting the token here is enough for the Python side to authenticate.
-#
-# Looked for in this order, first non-empty wins:
-#   1. environment variables already set (HF_TOKEN and its two older aliases),
-#      after reading ~/.Renviron and <project>/.Renviron;
-#   2. runtime.tabpfn.hf_token in config.yaml — discouraged, the config is
-#      meant to be shared.
-# Exported under all three names because huggingface_hub versions differ in
-# which one they read.
-#
-# Input:  tabpfn_cfg  – tabflux_config$runtime$tabpfn; project_dir – WORKDIR.
-# Output: the token string, or "" when none was found. Called once in the
-#         notebook's "sourcing pkgs" chunk, only when TabPFN is picked; on ""
-#         the notebook stops with a clear message for v2.x weights, and only
-#         prints a note for 3.x weights.
+# Find the Hugging Face access token and export it for TabPFN's Python.
+# Only the v2.x TabPFN weights need it (TabFlux requires HF_TOKEN for them);
+# the 3.x weights are unlocked by a one-time Prior Labs licence acceptance
+# instead (TABPFN_TOKEN in a non-interactive run), which this function does
+# not handle.
+# Search order, first non-empty value wins:
+#   1. the environment variables HF_TOKEN, HUGGINGFACE_HUB_TOKEN and
+#      HUGGING_FACE_HUB_TOKEN, after reading ~/.Renviron and then the
+#      project's .Renviron (read second, so its values win; a value in either
+#      file also replaces one set in the shell before R started);
+#   2. runtime.tabpfn.hf_token in the config (discouraged: configs get
+#      shared).
+# huggingface_hub, the Python library TabPFN downloads its weights with,
+# reads HF_TOKEN, or HUGGING_FACE_HUB_TOKEN (its older name) when HF_TOKEN is
+# not set; the token is exported under all three names searched above.
+# reticulate (the R package that runs Python from R) runs Python inside the
+# R session, and Python sees only the environment variables set before it
+# starts; step 02 calls this function before it starts Python.
+# Input:  tabpfn_cfg - tabflux_config$runtime$tabpfn; project_dir - WORKDIR.
+# Output: the token, or "" when none was found. Every variable of the two
+#         .Renviron files stays set in the R session.
+# Called once by step 02, only when TabPFN is picked. When it returns "",
+# step 02 stops for v2.x weights and prints a message for 3.x weights.
 tabflux_resolve_hf_token <- function(tabpfn_cfg = list(), project_dir = getwd()) {
   project_renviron <- file.path(project_dir, ".Renviron")
   tabflux_read_renviron_if_exists("~/.Renviron")
@@ -464,22 +512,18 @@ tabflux_resolve_hf_token <- function(tabpfn_cfg = list(), project_dir = getwd())
   token
 }
 
-# Load the YAML config, merge it with the defaults, and normalize fields that
-# can appear in more than one shape. The config entry point for both the
-# notebook and the multi-level wrapper.
-#
-# Input:  path to config.yaml. The notebook takes it from the TABFLUX_CONFIG
-#         environment variable (default "config.yaml", resolved against the
-#         project root); run_multi_tax_levels.R takes it from its command line
-#         and then points TABFLUX_CONFIG at a per-level temporary copy for each
-#         child render.
-# Output: the complete nested list `tabflux_config`, unpacked field by field in
-#         the notebook's "settings" chunk.
-#
-# A missing config file is a hard error, not a fallback: falling back to the
-# built-in defaults would send the run off with the default method list
-# (TabPFN), perhaps on a machine without TabPFN, and the crash would come
-# nowhere near the real mistake, a config path that did not resolve.
+# Read a config file into tabflux_config: the defaults, the user's values
+# merged over them, methods.pick tidied, and outdated settings translated
+# (see below).
+# Input:  path of the config file. Step 02 takes it from TABFLUX_CONFIG
+#         (unset = config.yaml in the project folder); the wrapper takes it
+#         from its first command-line argument and hands each child run a
+#         one-level copy through TABFLUX_CONFIG.
+# Output: the complete nested list tabflux_config; steps 02 to 04 read it,
+#         and step 03 turns most of it into plain variables.
+# A missing file stops the run: running on the built-in defaults instead
+# (TabPFN alone, no input files) would fail later, with an error far from the
+# real mistake, a config path that did not resolve.
 load_tabflux_config <- function(path = "config.yaml") {
   config <- tabflux_default_config()
 
@@ -491,15 +535,19 @@ load_tabflux_config <- function(path = "config.yaml") {
     )
   }
 
+  # Merge the user's values over the defaults, then tidy methods.pick, which
+  # YAML can write in several shapes.
   user_config <- yaml::read_yaml(path)
   config <- tabflux_merge_config(config, user_config)
 
   config$methods$pick <- tabflux_normalize_pick_method(config$methods$pick)
 
-  # dataset.lodo was renamed dataset.group in v1.5.0. The old name said what the column
-  # was FOR (leave-one-dataset-out) rather than what it IS (the grouping column),
-  # which misled: naming it never selected that design - evaluation.outer does -
-  # and every outer strategy honours it. Old configs keep working.
+  # Outdated settings: configs written for older TabFlux versions still run.
+  # Each block below translates one outdated setting to its current form; the
+  # notes (report_note()) say what to change in the config.
+
+  # dataset.lodo, the name of dataset.group before TabFlux 1.5.0: its value
+  # fills dataset.group unless that is set too, and the old key is removed.
   if (!is.null(user_config$dataset$lodo)) {
     if (!nzchar(as.character(config$dataset$group %||% ""))) {
       config$dataset$group <- user_config$dataset$lodo
@@ -511,12 +559,12 @@ load_tabflux_config <- function(path = "config.yaml") {
     )
   }
 
-  # Legacy configs (pre-1.2) describe the evaluation with a `split` block
-  # instead of `evaluation`. Translate them so old runs keep meaning the same:
+  # A `split` block and no `evaluation` block (configs before TabFlux 1.2.0),
+  # translated so the run computes what those versions did:
   #   dataset.group set    -> outer "lodo", test_split = lodo_test_group_ratio
   #                           (whole groups reserved as the internal test set)
   #   dataset.group empty  -> outer "cv", test_split = 1 - train_ratio
-  # nested = FALSE everywhere because that is what those versions computed.
+  # and nested = FALSE in both cases: those versions had no nested resampling.
   if (is.null(user_config$evaluation) && !is.null(user_config$split)) {
     group_col <- as.character(config$dataset$group %||% "")
     group_ratio <- as.numeric(user_config$split$lodo_test_group_ratio %||% 0.2)
@@ -535,11 +583,11 @@ load_tabflux_config <- function(path = "config.yaml") {
     ))
   }
 
-  # v1.2.x configs used outer = "holdout" (one train/test split as the only
-  # outer fold) with holdout_ratio = the training share. Since v1.3.0 the same
-  # design is written as test_split = 1 - holdout_ratio plus an outer resampling
-  # of the training part (lodo when dataset.group is set, else cv): same reserved
-  # test set, plus a resampled estimate with its spread.
+  # evaluation.outer = "holdout" (TabFlux 1.2.x: one train/test split, with
+  # holdout_ratio = the training share) becomes the same reserved test set,
+  # test_split = 1 - holdout_ratio, plus an outer resampling of the training
+  # part ("lodo" when dataset.group is set, else "cv"), which adds an
+  # estimate with its spread.
   if (identical(tolower(as.character(config$evaluation$outer %||% "")), "holdout")) {
     holdout_ratio <- as.numeric(user_config$evaluation$holdout_ratio %||% 0.8)
     group_col <- as.character(config$dataset$group %||% "")
@@ -551,10 +599,10 @@ load_tabflux_config <- function(path = "config.yaml") {
     ))
   }
 
-  # v1.4.0: the tuning folds are evaluation.inner_folds / inner_repeats only.
-  # A config still carrying execution.kfold / repeats gets them copied over
-  # (unless the evaluation block sets its own); num_jobs "kfold" is translated
-  # to "auto" whether or not those legacy keys are present.
+  # execution.kfold / execution.repeats (before TabFlux 1.4.0) set the tuning
+  # folds: copied to evaluation.inner_folds / inner_repeats unless the config
+  # sets those too. num_jobs "kfold" becomes "auto", with or without them,
+  # and this one change prints no note.
   if (!is.null(user_config$execution$kfold) || !is.null(user_config$execution$repeats)) {
     if (is.null(user_config$evaluation$inner_folds) && !is.null(user_config$execution$kfold)) {
       config$evaluation$inner_folds <- as.integer(user_config$execution$kfold)
@@ -567,8 +615,10 @@ load_tabflux_config <- function(path = "config.yaml") {
   if (identical(tolower(as.character(config$execution$num_jobs %||% "")), "kfold")) {
     config$execution$num_jobs <- "auto"
   }
-  # v1.4.0: the top-level `smote` block is gone; its threshold lives under
-  # preprocessing, and the SMOTE guard uses preprocessing.min_samples_per_class.
+  # A top-level `smote` block (before TabFlux 1.4.0): its imbalance_threshold
+  # becomes preprocessing.smote_imbalance_threshold (unless that is set too),
+  # and the block is removed. The minimum class size for balancing is
+  # preprocessing.min_samples_per_class.
   if (!is.null(user_config$smote)) {
     if (!is.null(user_config$smote$imbalance_threshold) && is.null(user_config$preprocessing$smote_imbalance_threshold)) {
       config$preprocessing$smote_imbalance_threshold <- as.numeric(user_config$smote$imbalance_threshold)
@@ -580,30 +630,30 @@ load_tabflux_config <- function(path = "config.yaml") {
   config
 }
 
-# NULL-coalescing helper: return `x` unless it is NULL or empty, else `y`.
+# `x %||% y`: x, or y when x is NULL or has no elements (an empty text ""
+# counts as a value; base R's own %||% looks at NULL only). Used by
+# load_tabflux_config() above (R looks the operator up when the function runs,
+# so it may be defined after it) and by the wrapper. Step 03 defines the same
+# operator again for the later steps.
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0) y else x
 
 
 # ── Notes and warnings the report must show ───────────────────────────────────
 
-# Print a note about what the run did, where the reader will see it.
-#
-# Why: the notebook's chunks run with message = FALSE and warning = FALSE, which
-# keeps package chatter (readr, ggplot2, future, ...) out of the report. But knitr
-# then throws away TabFlux's own messages too, including the ones that explain
-# the run: which config was read, how many reads survived the aggregation to a
-# rank, how many features selection kept, why a section was skipped. They reached
-# neither the report nor the render log.
-#
-# What it does: during a report render (knitr sets the option knitr.in.progress)
-# it prints the text with cat(), the way the notebook prints its other results,
-# so it lands in the report. Anywhere else (the unit tests, running chunks one by
-# one in RStudio or Positron, scripts) it calls message() exactly as before, so
-# nothing changes there.
-#
-# Input:  pieces of text, pasted together with no separator (as message() does).
-# Output: the text, invisibly. Used by the notebook and the R/tabflux_*_helpers.R
-#         files in place of message() for everything that describes the run.
+# Print a note about what the run did (which config was read, how many reads
+# survived the aggregation to a rank, why a section was skipped) where the
+# reader of the report sees it.
+# The step runner turns a step's printed text into the report, while messages
+# and warnings reach only the console and the step's log
+# (report_parts/<step>/output.txt), so that package messages stay out of the
+# report. While it runs the steps, the option knitr.in.progress is TRUE
+# (prepare_render_like_session(), R/tabflux_runner_helpers.R), and the note is
+# printed with cat(). Anywhere else (steps run by hand, the wrapper, the
+# tests) it is an ordinary message().
+# Input:  pieces of text, pasted together without a separator (as message()
+#         does).
+# Output: the text, invisibly. Used by the steps and the R/ helper files in
+#         place of message() for everything that describes the run.
 report_note <- function(...) {
   text <- paste0(...)
   if (isTRUE(getOption("knitr.in.progress"))) {
@@ -614,12 +664,13 @@ report_note <- function(...) {
   invisible(text)
 }
 
-# The same for a warning: something the reader must not miss (a fallback to a
-# dummy model, a class missing from a fold, IDs that only mean something inside
-# one dataset). During a render it prints "Warning: <text>" into the report;
-# elsewhere it raises an ordinary R warning, so the tests that catch a warning
-# by its text keep working. `call.` is accepted (and passed on) so a call written
-# as warning(..., call. = FALSE) can switch to report_warning() unchanged.
+# The same for a warning the reader must not miss (an answer of the
+# majority-class stand-in, a class missing from a fold, IDs that only mean
+# something inside one dataset): while the step runner runs the steps it
+# prints "Warning: <text>" into the report; anywhere else it raises an
+# ordinary R warning, which the tests catch by its text. `call.` is passed
+# on to warning(); FALSE by default, so no call is shown (as with
+# warning(..., call. = FALSE)).
 report_warning <- function(..., call. = FALSE) {
   text <- paste0(...)
   if (isTRUE(getOption("knitr.in.progress"))) {
@@ -633,80 +684,54 @@ report_warning <- function(..., call. = FALSE) {
 
 # ── Saving files that a later run reads back ──────────────────────────────────
 
-# Write a file under a temporary name in the same folder, and give it its final
-# name only once it is complete.
-#
-# Why: a rerun into an existing run folder reads back what an earlier run saved
-# there instead of computing it again: the tuning archives and models
-# (<method>_tuned_instance.rds, <method>_tuned_learner.rds), each outer fold's
-# predictions, the records of the majority-class stand-in (stand_in.csv), the
-# timings (timings.csv) and the SHAP values (<method>_shap_values.rds); a cFMD
-# run reads back its list of downloaded files (manifest.rds). saveRDS(),
-# write.csv() and readr::write_csv() write straight into the file they are
-# given, so on their own, a run stopped during a write (Ctrl+C, a stopped job)
-# leaves a file cut short under its final name, and the rerun stops on it with
-# R's bare "error reading from connection" (readRDS) or "no lines available in
-# input" (read.csv), which names no file. Renaming a file within one folder is
-# a single step that cannot stop halfway, so a file found under its final name
-# is always complete: the old one or the new one, never part of a file.
-#
-# Input:  writer - the function that writes the file: saveRDS,
-#                  utils::write.csv or readr::write_csv. It is called as
-#                  writer(object, <file name>, ...), the order all three take;
-#         object - what to write (an R object, a table);
-#         file   - the final path of the file (ending in .rds or .csv: the
-#                  check in step 2 below reads it back by its extension);
+# Save a file that a rerun reads back, so that it is never found cut short:
+# write it under a temporary name in the same folder, check that it reads back
+# in full, and only then rename it to its final name.
+# Why: a rerun into an existing run folder reuses what an earlier run saved
+# there: <method>_tuned_instance.rds and <method>_tuned_learner.rds (tuning
+# archive and model), each outer fold's predictions_<method>.rds and
+# design.csv, stand_in.csv (records of the majority-class stand-in),
+# timings.csv and <method>_shap_values.rds; a cFMD run reuses its list of
+# downloads (manifest.rds, in the cFMD cache folder). Written straight into
+# the final file, a save cut short (Ctrl+C, a stopped job, a full disk) would
+# leave an incomplete file there, and the rerun would stop on it with an R
+# error that names no file ("error reading from connection", "no lines
+# available in input").
+# Input:  writer - the writing function, called as writer(object, <path>, ...):
+#                  saveRDS, utils::write.csv, readr::write_csv, or the step
+#                  runner's write_step_log();
+#         object - what to write;
+#         file   - the final path (.rds and .csv files are checked when read
+#                  back, see written_file_problem());
 #         ...    - more arguments for the writer, e.g. row.names = FALSE.
-# What it does:
-#   1. writes into "<file>.partial-<process id>-<random part>", in the same
-#      folder. The process id (the number the operating system gives each
-#      running R process) keeps apart R processes on one machine; the random
-#      part keeps apart runs in separate containers, which often give R the
-#      same process id, for example two runs that share a cFMD cache. The
-#      random part comes from tempfile(), which has a random generator of its
-#      own: R's random numbers, and so the seeds of the run, are not touched.
-#      The name cannot be mistaken for a TabFlux output;
-#   2. reads the new file back (written_file_problem(), below). On a full
-#      disk the writers do not always report the failure: saveRDS() and
-#      readr::write_csv() can end normally after leaving a file that is empty
-#      or cut short, and write.csv() only warns. Renamed, such a file would
-#      replace a complete earlier one. If the new file cannot be read back in
-#      full, the function stops with an error that names the file and gives
-#      the reason found (for example R's own message, when reading back runs
-#      out of memory);
-#   3. renames the new file to `file`, which replaces an older file of that
-#      name (until then the old file and the new one both take space on the
-#      disk);
-#   4. when the writer fails, the check in step 2 fails, or the run is stopped
-#      before the rename (Ctrl+C, the Stop button of RStudio or Positron),
-#      deletes the temporary file. An error goes on to the caller; `file`
-#      keeps its old content, or does not appear if there was none.
-# A run killed outright (for example by the system when memory runs out) runs
-# no more R code and leaves its temporary file behind. Nothing reads files
-# named *.partial-*, and they can be deleted.
-# Not covered: after a power cut or a crash of the operating system, some
-# filesystems lose what was written in the last seconds before it, also into a
-# file already renamed. R cannot make the system put the data on the disk
-# first.
-# The temporary name does not end in the file's extension, so this is not for
-# writers that choose the format from the file name (readr and data.table
-# compress a file whose name ends in .gz).
-# Output: the final path, invisibly.
-# Used for every file a rerun reads back: by train_methods(),
-# start_stand_in_record() and record_stand_in()
-# (R/tabflux_training_helpers.R), run_outer_evaluation()
-# (R/tabflux_evaluation_helpers.R), cfmd_prepare_inputs()
-# (R/tabflux_cfmd_helpers.R) and step 19 (Feature Importance). Also by the
-# step runner, for the two files of each step's report_parts/<step>/ folder
-# that are not figures (save_step_output(), R/tabflux_runner_helpers.R):
-# output.rds, which the report reads back when it is rendered, and
-# output.txt, the step's log.
+# Output: the final path, invisibly. On failure an error, and `file` keeps its
+#         old content (or does not appear if there was none).
+# Used by: train_methods(), start_stand_in_record() and record_stand_in()
+#   (R/tabflux_training_helpers.R); run_outer_evaluation()
+#   (R/tabflux_evaluation_helpers.R); cfmd_prepare_inputs()
+#   (R/tabflux_cfmd_helpers.R); step 19 (the SHAP values); the step runner's
+#   save_step_output() (R/tabflux_runner_helpers.R), for each step's
+#   report_parts/<step>/output.rds (read by the report) and output.txt (the
+#   step's log).
 write_complete_file <- function(writer, object, file, ...) {
+  # Temporary name "<file>.partial-<process id>-<random part>", in the same
+  # folder: a rename within one folder cannot stop halfway. The process id
+  # (the number the system gives each running program) keeps apart R
+  # processes on one machine; the random part keeps apart runs in separate
+  # containers, which often give R the same process id (e.g. two runs sharing
+  # a cFMD cache). tempfile() draws the random part with a generator of its
+  # own, so R's random numbers, and the run's seeds, are not touched. The name
+  # does not end in the file's extension, so this function does not suit
+  # writers that choose the format from the name (readr and data.table
+  # compress a file whose name ends in .gz).
   temporary_file <- paste0(file, ".partial-", Sys.getpid(), "-", basename(tempfile("")))
 
   # Delete the temporary file whenever this function ends before the rename
-  # below has worked. on.exit() runs its code however the function ends: after
-  # an error or a stop as well as after a normal end.
+  # below has worked: after an error, a failed check or a stop (Ctrl+C, the
+  # Stop button of RStudio or Positron). on.exit() runs its code however the
+  # function ends. A process killed outright (e.g. by the system when memory
+  # runs out) runs no more R code and leaves its *.partial-* file behind;
+  # nothing reads such files, and they can be deleted.
   renamed <- FALSE
   on.exit({
     if (!renamed) {
@@ -716,6 +741,10 @@ write_complete_file <- function(writer, object, file, ...) {
 
   writer(object, temporary_file, ...)
 
+  # Read the new file back before it replaces anything. On a full disk the
+  # writers do not always report the failure: saveRDS() and readr::write_csv()
+  # can end normally after leaving an empty or cut-short file, and write.csv()
+  # only warns. Renamed, such a file would replace a complete earlier one.
   problem <- written_file_problem(temporary_file, object, file)
   if (!is.null(problem)) {
     stop("Could not save ", file, ": the file written cannot be read back in full (",
@@ -724,6 +753,11 @@ write_complete_file <- function(writer, object, file, ...) {
          call. = FALSE)
   }
 
+  # Give the file its final name, replacing an older file of that name (until
+  # here the old and the new file both take space on the disk). Not covered:
+  # after a power cut or a crash of the operating system, some filesystems
+  # lose what was written in the last seconds, also into a renamed file; R
+  # cannot make the system put the data on the disk first.
   renamed <- file.rename(temporary_file, file)
   if (!renamed) {
     stop("Could not rename ", temporary_file, " to ", file, ".", call. = FALSE)
@@ -731,46 +765,41 @@ write_complete_file <- function(writer, object, file, ...) {
   invisible(file)
 }
 
-# Check that a file just written by write_complete_file() can be read back in
-# full, before it replaces the earlier file.
+# Check that a file just written by write_complete_file() reads back in full,
+# before it replaces the earlier file.
 # Input:  path   - the file just written (write_complete_file()'s temporary
 #                  file);
 #         object - what was written into it;
 #         file   - its final name, whose extension says how to read it back.
-# What it does:
-#   .rds files: readRDS() must read the file without an error or a warning;
-#   .csv files: the file must end with a newline, and utils::read.csv() must
-#               read it without an error or a warning and find as many rows
-#               as `object` has. Both writers end every line, the last one
-#               too, with a newline, so a file cut inside its last line does
-#               not end with one. That check is needed because read.csv()
-#               looks for an incomplete last line only in a table of up to
-#               four rows ("incomplete final line"): a longer table cut inside
-#               its last line reads without a warning, with all its rows, the
-#               last one cut short. A table cut short at the end of a line
-#               reads without an error, as a shorter table. A table cut inside
-#               a quoted text reads with the warning "EOF within quoted
-#               string".
-#   Files with another extension are not checked. The only one written this
-#   way is a step's output.txt (the step runner's log of the step, read by
-#   people only); it still gets its final name only once it is written.
-# Reading back costs one more read of the file: a few seconds for the
-# largest, usually a tuning archive (<method>_tuned_instance.rds), and, while
-# it is read, memory for the copy read back, which can be many times the
-# file's size.
-# Output: NULL when the file reads back in full; otherwise a short text that
-#         says what is wrong (R's own message when reading back fails, for
-#         example "error reading from connection" or "cannot allocate vector
-#         of size 230 Mb"), which write_complete_file() puts into its error.
+# Output: NULL when the file reads back in full, or when its name ends in
+#         neither .rds nor .csv (the only such file is a step's output.txt,
+#         the step runner's log, read by people only: not checked);
+#         otherwise a short text saying what is wrong (R's own message when
+#         reading back fails, e.g. "error reading from connection" or "cannot
+#         allocate vector of size 230 Mb"), which write_complete_file() puts
+#         into its error.
+# Cost: one more read of the file, a few seconds for the largest (usually a
+# tuning archive, <method>_tuned_instance.rds), and, while it is read, memory
+# for the copy read back, which can be many times the file's size.
 written_file_problem <- function(path, object, file) {
   read_back <- function() {
+    # .rds: readRDS() must read the file without an error or a warning.
     if (grepl("[.]rds$", file, ignore.case = TRUE)) {
       readRDS(path)
       return(NULL)
     }
+    # .csv: the file must end with a newline, and read.csv() must read it
+    # without an error or a warning and find as many rows as `object` has.
+    # The newline test catches a cut inside the last line: both CSV writers
+    # (utils::write.csv, readr::write_csv) end every line, the last one too,
+    # with a newline, and read.csv() reports an incomplete last line only in a
+    # table of up to four rows; a longer table cut there reads with all its
+    # rows, the last one cut short. A cut at the end of a line reads as a
+    # shorter table (the row count catches it); a cut inside quoted text gives
+    # the warning "EOF within quoted string".
     if (grepl("[.]csv$", file, ignore.case = TRUE)) {
-      # The files written this way as tables (stand_in.csv, timings.csv) are
-      # small, so reading all their bytes costs nothing.
+      # The tables written this way (stand_in.csv, timings.csv, a fold's
+      # design.csv) are small, so reading all their bytes costs nothing.
       file_bytes <- readBin(path, "raw", file.size(path))
       newline <- as.raw(10)
       if (length(file_bytes) == 0) {
@@ -785,10 +814,12 @@ written_file_problem <- function(path, object, file) {
       }
       return(NULL)
     }
+    # Any other extension (a step's output.txt): not checked.
     NULL
   }
-  # A warning while reading back counts as a failure: it is turned into an
-  # error, which the tryCatch() around it turns into the text returned.
+  # A warning while reading back counts as a failure: withCallingHandlers()
+  # turns it into an error, and tryCatch() turns any error into the text
+  # returned.
   tryCatch(
     withCallingHandlers(
       read_back(),

@@ -1,87 +1,78 @@
 # =============================================================================
 # Step 01 of 19: Project Setup
 # =============================================================================
-# Report section "Project Setup". This code was the chunk "setting wd" of the
-# former notebook analysis/tabflux.qmd; it is copied below unchanged, apart from
-# one message, reworded so it no longer speaks of the notebook or of rendering.
+# Why this step
+#   Steps 02 and 03 build the paths to the config, the helpers in R/, the input
+#   files and the output folder from the project folder (the one that holds
+#   config.yaml, R/ and input/), not from R's working folder: the step runner
+#   (scripts/tabflux_run_level.R) runs every step in analysis/, and a run by
+#   hand may start anywhere. This step finds the project folder and stores it
+#   as WORKDIR.
 #
-# What it is for
-#   Finds the project folder: the one that holds config.yaml, the helper functions
-#   in R/ and the input data in input/. Steps 02 and 03 build the paths to the
-#   config, the helpers and the input files from it, so those paths do not depend
-#   on the folder R happens to be working in. No data is read here.
-#
-# Takes in
-#   - nothing from earlier steps: this is the first step
-#   - two optional environment variables (settings handed to R by the shell or by
-#     a script); scripts/run_multi_tax_levels.R sets both for each level:
-#       TABFLUX_NOTEBOOK_PATH  a file inside the project (normally
-#                              analysis/tabflux.qmd); the search starts in its folder
-#       TABFLUX_WORKDIR        the project folder itself, the last fallback
-#   - the folder R is working in (another fallback)
-#   - files: none read; it only checks whether config.yaml, R/ and input/ exist in
-#     each folder it tries
-#
-# What it does
-#   1. Picks a starting point: TABFLUX_NOTEBOOK_PATH, else the file knitr is
-#      rendering (only during a Quarto render, as when this code was a notebook
-#      chunk; under scripts/tabflux_run_level.R there is none), else the file
-#      open in the RStudio editor.
-#   2. Walks up from there one parent folder at a time until a folder holds
-#      config.yaml, R/ and input/.
-#   3. If that finds nothing, tries the working folder, its parent and
-#      TABFLUX_WORKDIR; if none qualifies, stops and asks for TABFLUX_WORKDIR.
-#   4. Stores the answer as WORKDIR and makes it the working folder (setwd).
-#
+# Takes in (first step: nothing from earlier steps; no file is read)
+#   - TABFLUX_NOTEBOOK_PATH, TABFLUX_WORKDIR: optional environment variables
+#     (settings handed to R by the shell or a script), set by the wrapper
+#     (scripts/run_multi_tax_levels.R) for every taxonomic level
+#   - R's working folder
+# What it does: looks for the project folder in this order
+#   1. Picks a starting file: TABFLUX_NOTEBOOK_PATH (a file inside the project;
+#      the wrapper sets it to the report template, by default
+#      analysis/tabflux.qmd); else the file knitr (the R package Quarto uses
+#      to run R code) is rendering, none under the step runner; else the file
+#      in the active editor tab (RStudio, Positron, VS Code's R extension).
+#   2. Walks up from that file's folder, one parent folder at a time, to the
+#      first folder that holds config.yaml, R/ and input/.
+#   3. Without a starting file, or when the walk finds nothing: tries R's
+#      working folder, its parent, then TABFLUX_WORKDIR (the project folder
+#      itself). If none qualifies, stops with "Could not resolve the project
+#      root".
+#   4. Stores the folder found as WORKDIR and makes it R's working folder.
 # Produces
-#   - WORKDIR: the project folder -> step 02 Methods and Libraries (config file,
-#     helper files in R/ and, for TabPFN, the project's .Renviron) and step 03 Set
-#     Parameters (relative paths in the config: input files, the cFMD download
-#     folder and output.dir; also the default output folder). No step after 03
-#     uses it.
-#   - resolve_project_root(): the search itself; it stays in the session, but
-#     nothing calls it again
-#   - the working folder: the project folder, but only until this step ends.
-#     scripts/tabflux_run_level.R runs every step in analysis/ and puts the
-#     working folder back after each one, as knitr did between chunks.
-#   - files in the run folder: none (step 03 creates the run folder)
-#   - in the report: nothing; the section shows only its heading and text
-#
-# Random numbers
-#   None.
-#
-# To run it by hand: nothing has to run before it. Start R in the project folder or
-# in analysis/, run it from this file open in RStudio, or set TABFLUX_WORKDIR first.
-# Run by hand, the working folder stays at the project folder afterwards; no later
-# step depends on that. Normally scripts/tabflux_run_level.R runs all 19 steps (see
-# docs/getting-started/interactive.md).
+#   - WORKDIR -> step 02 (config file, helper files in R/, the project's
+#     .Renviron for TabPFN) and step 03 (relative paths in the config: input
+#     files, input.cfmd.cache_dir, output.dir; also the default output
+#     folder). No later step uses it.
+#   - Files: none (step 03 makes the run folder).
+#   - In the report: nothing; the section shows only its heading and text.
+# Run by hand: nothing has to run before it. It finds the project when R works
+#   in the project folder or a folder directly inside it (e.g. analysis/), when
+#   this file is in the active editor tab (RStudio, Positron, VS Code), or when
+#   TABFLUX_WORKDIR is set (docs/getting-started/interactive.md); normally the
+#   step runner runs all 19.
+# Former notebook chunk: "setting wd" (TabFlux 1.6.0 and earlier).
 # =============================================================================
 
-# ---- Step code (moved from the notebook chunk "setting wd") ----
-# Find the repository root. The notebook lives in analysis/; config.yaml, the
-# R/ helpers and the input/ data sit at the root.
-# Output: WORKDIR. Every later chunk builds its paths from it, because knitr
-# resets the working directory between chunks.
-# Two optional environment variables steer the search, both set by
-# scripts/run_multi_tax_levels.R for each child render (along with
-# TABFLUX_CONFIG, which the next chunk reads):
-#   TABFLUX_NOTEBOOK_PATH  – this .qmd; the search starts there and walks up
-#                            one parent folder at a time
-#   TABFLUX_WORKDIR  – the root itself (last-resort fallback)
+# ---- Step code ----
+# Find the project folder, trying the ways listed in the header in that order.
+# Input: no arguments; reads TABFLUX_NOTEBOOK_PATH, TABFLUX_WORKDIR and R's
+#   working folder, and asks knitr and the editor (discover_notebook_path()).
+# Returns: the project folder's path, stored as WORKDIR at the end of this
+#   step; stops with an error when no folder qualifies. The function stays in
+#   the R session after the step, but nothing calls it again.
 resolve_project_root <- function() {
 
-  # A directory is the project root if it contains config.yaml, R/, and input/.
-  # scripts/run_multi_tax_levels.R has its own copy of this test that also
-  # requires analysis/ (it must find the .qmd to render); this one leaves
-  # analysis/ out on purpose. Keep the three shared conditions identical.
+  # TRUE when `path` is the project folder: it holds config.yaml, R/ and
+  # input/. Used by both searches below. scripts/run_multi_tax_levels.R has its
+  # own copy of this test that also requires analysis/, because only the
+  # wrapper needs the report template. Keep the three shared conditions
+  # identical, or the wrapper and this step can disagree on the project folder.
   is_project_root <- function(path) {
     file.exists(file.path(path, "config.yaml")) &&
       dir.exists(file.path(path, "R")) &&
       dir.exists(file.path(path, "input"))
   }
 
-  # Try multiple sources to locate the current notebook file, in priority order:
-  # 1. Explicit env var  2. knitr (with/without dir)  3. RStudio API
+  # The file the upward search starts from: the first of these that is set
+  # ("" = not available; a lookup that fails with an error also gives ""):
+  #   1. TABFLUX_NOTEBOOK_PATH, set by the wrapper;
+  #   2. the file knitr is rendering, as a full path (dir = TRUE), else as a
+  #      bare name; knitr gives nothing outside a render;
+  #   3. the file in the active editor tab, through the rstudioapi package.
+  #      RStudio, Positron and VS Code's R extension (by default) answer it,
+  #      so a file from another TabFlux folder open there wins over R's
+  #      working folder. Empty under Rscript (how the wrapper starts the step
+  #      runner) or without that package.
+  # Returns that path, or "" when none is set. Used once, just below.
   discover_notebook_path <- function() {
     candidates <- c(
       Sys.getenv("TABFLUX_NOTEBOOK_PATH", unset = ""),
@@ -96,6 +87,7 @@ resolve_project_root <- function() {
       }, error = function(e) "")
     )
 
+    # Keep the ones that are set; the first one wins.
     candidates <- candidates[nzchar(candidates)]
     if (!length(candidates)) {
       return("")
@@ -106,7 +98,9 @@ resolve_project_root <- function() {
 
   notebook_path <- discover_notebook_path()
 
-  # Walk up the directory tree from the notebook location until the root is found.
+  # Search 1: walk up from the folder of the starting file (notebook_path; a
+  # folder given as the starting point is used as it is), one parent folder at
+  # a time, and return the first folder that qualifies.
   if (nzchar(notebook_path)) {
     notebook_dir <- if (dir.exists(notebook_path)) notebook_path else dirname(notebook_path)
     search_path <- notebook_dir
@@ -118,15 +112,19 @@ resolve_project_root <- function() {
 
       parent_path <- dirname(search_path)
       if (identical(parent_path, search_path)) {
-        # Reached the filesystem root without finding the project root.
+        # Top of the file system (dirname() returns the same folder) and no
+        # folder qualified: go on to search 2.
         break
       }
       search_path <- parent_path
     }
   }
 
-  # Fallback: check the current working directory, its parent, and the
-  # TABFLUX_WORKDIR env var (useful for non-interactive rendering).
+  # Search 2, the fallbacks, in this order: R's working folder (the project
+  # folder when R works there), its parent (when R works in a folder directly
+  # inside the project, e.g. analysis/; listed twice, as dirname() and ".."),
+  # and TABFLUX_WORKDIR, the project folder named outright (set it yourself
+  # when a run by hand stops below).
   candidate_paths <- c(
     getwd(),
     dirname(getwd()),
@@ -134,21 +132,28 @@ resolve_project_root <- function() {
     Sys.getenv("TABFLUX_WORKDIR", unset = "")
   )
 
+  # Drop an unset TABFLUX_WORKDIR, write each path in full (normalizePath())
+  # and drop duplicates, such as the parent listed twice.
   candidate_paths <- unique(vapply(candidate_paths[nzchar(candidate_paths)], function(path) {
     normalizePath(path, winslash = "/", mustWork = FALSE)
   }, character(1)))
 
+  # Return the first fallback that qualifies.
   for (candidate_path in candidate_paths) {
     if (is_project_root(candidate_path)) {
       return(candidate_path)
     }
   }
 
+  # No folder qualified: stop, and name the fix in the message.
   stop("Could not resolve the project root. Set TABFLUX_WORKDIR before running the steps.")
 }
 
-# setwd() only holds for this chunk under knitr, which restores the directory
-# afterwards. That is why later chunks always write file.path(WORKDIR, ...).
+# Store the project folder as WORKDIR (read by steps 02 and 03) and make it R's
+# working folder. Under the step runner that lasts only until this step ends:
+# the runner runs every step in analysis/. Run by hand, it stays. No step
+# relies on the working folder: steps 02 and 03 build their paths from
+# WORKDIR, and later steps use the paths step 03 builds.
 WORKDIR <- resolve_project_root()
 setwd(WORKDIR)
 # ---- End of step code ----

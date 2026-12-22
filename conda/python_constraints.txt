@@ -1,15 +1,24 @@
 # Exact version of every Python package in the TabFlux Docker image.
 #
-# Used only by the Dockerfile, as a pip "constraints file" (pip install -c):
-# it installs nothing by itself. torch and tabpfn, named in the Dockerfile,
-# decide which packages are installed; this file decides their versions. So a
-# rebuild gives the same Python environment, whatever is newest on the day.
-# The conda environments in this folder do not use it.
+# Why: the Dockerfile names only torch and tabpfn. Without this file pip would
+# take the newest version of everything they pull in on the day of the build,
+# so two builds could differ; with it, a rebuild gives the same Python
+# environment.
+#
+# How: used only by the Dockerfile, as a pip "constraints file"
+# (pip install -c). It installs nothing by itself: torch and tabpfn decide
+# which packages come in, this file decides their versions. The conda
+# environments in this folder do not use it.
+#
+# Contents: torch 2.9.1 in its CUDA 12.9 build (+cu129, from the PyTorch
+# package index the Dockerfile adds) with its GPU packages (nvidia-*, triton);
+# tabpfn 9.0.0, the TabPFN 3.5 package, with what it needs (numpy, pandas,
+# scipy, scikit-learn, lightgbm, skrub and more).
 #
 # Made with `pip freeze` in the 1.6.0 image (ghcr.io/ilivius/tabflux:1.6.0).
-# When torch or tabpfn is updated in the Dockerfile, regenerate it the same
-# way from the new image (built once without -c), or the build may fail when
-# a version here does not fit the new torch or tabpfn.
+# When torch or tabpfn is updated in the Dockerfile, replace the list below
+# with `pip freeze` from the new image (built once without -c), or the build
+# may fail when a version here does not fit the new torch or tabpfn.
 annotated-types==0.8.0
 anyio==4.15.1
 certifi==2026.7.22

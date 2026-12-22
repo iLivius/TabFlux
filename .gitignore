@@ -1,43 +1,67 @@
-# Output directories
+# Files and folders git leaves untracked: results, reports, input data,
+# secrets and local tool files. Run folders and reports carry sample names and
+# results, and .Renviron can hold access tokens, so none of them may be
+# committed by accident.
+# Syntax: one pattern per line. A "/" at the start or in the middle ties the
+# pattern to the repository root, otherwise it matches at any depth; a "/" at
+# the end matches folders only; "!" takes a path back in.
+# analysis/.gitignore adds the leftovers of a direct render of the report
+# template (analysis/tabflux.qmd).
+
+# Run folders, one per taxonomic level:
+#   <date>_<dataset.id>_<dataset.version>_target_<target>_tax_<level>_saved_learners/
+# and the cross-level tables of the wrapper (scripts/run_multi_tax_levels.R,
+# the command that runs an analysis):
+#   <date>_<dataset.id>_<dataset.version>_multi_tax_results/
+# Both go to output.dir, the repository root when that is empty.
 *_saved_learners/
 *_multi_tax_results/
-# Everything a container run writes: cFMD download cache, run folders, HTML reports.
+# Everything a container run writes when started from the repository root with
+# the documented command, which mounts out/ at /work/out: run folders, HTML
+# reports and, for the cFMD configs, the cFMD download cache.
 /out/
 
-# R session artefacts
+# R's own files: command history, saved workspace, RStudio project files, and
+# the file R draws plots into when no plot window is open.
 .Rhistory
 .RData
 .Rproj.user/
 *.Rproj
 Rplots.pdf
 
-# Quarto render output (a direct render of the notebook is covered by analysis/.gitignore)
+# Quarto output: the output and cache folders of a Quarto project (_site/,
+# _freeze/), Quarto's working folder, a report's companion _files/ folder, and
+# the reports the wrapper writes (tabflux_<dataset.version>_<level>.html).
 _site/
 _freeze/
 /.quarto/
 *_files/
 tabflux_*.html
 
-# IDE
+# Editor settings (VS Code)
 .vscode/
 
-# Environment / secrets
+# Secrets: .Renviron holds the access tokens (TABPFN_TOKEN, HF_TOKEN; see
+# .Renviron.example); .env is the same kind of file for other tools.
 .Renviron
 .env
 
-# OS
+# Operating-system files (macOS Finder, Windows thumbnails)
 .DS_Store
 Thumbs.db
 
 # Quarto intermediate left behind when a render is interrupted
 *.rmarkdown
 
-# Input data never enter the repository: only the README that describes the layout.
+# Input data never enter the repository. input/README.md is the one tracked
+# file: it describes the layout and keeps the folder in a fresh clone, where
+# TabFlux needs it to recognise the project root.
 input/*
 !input/README.md
 
-# Scratch configs for smoke renders (config_smoke_x.yaml, config_cfmd_x_smoke.yaml, ...)
+# Scratch configs of smoke runs (quick, reduced test runs), such as
+# config_smoke_x.yaml or config_cfmd_x_smoke.yaml
 config_*smoke*.yaml
 
-# MkDocs build output
+# The documentation website that `mkdocs build` writes
 site/

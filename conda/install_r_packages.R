@@ -1,32 +1,58 @@
 #!/usr/bin/env Rscript
 
-# Install the R packages used by the TabFlux workflow into the active Conda
-# environment. This keeps project dependencies isolated from the main system.
+# =============================================================================
+# Installer of the R packages TabFlux needs (conda/install_r_packages.R)
+# =============================================================================
+# Why: TabFlux calls a few dozen CRAN packages (mlr3 and its extensions, the
+#   learners, data handling, figures) and mlr3extralearners, which holds the
+#   TabPFN learner and is not on CRAN. One script installs them for the image
+#   and for a workstation, so both get the same list of packages.
+# Used by: the Dockerfile at image build (dated CRAN snapshot,
+#   PIN_MLR3EXTRALEARNERS=1, CUDA=cpu, INSTALL_R_TORCH=1); by hand in the
+#   tabflux-r conda environment (conda/README.md).
+# Usage, from the project root, with the environment active:
+#   Rscript conda/install_r_packages.R
+#   CUDA=cpu INSTALL_R_TORCH=1 Rscript conda/install_r_packages.R   # for mlp
+# Environment variables:
+#   PIN_MLR3EXTRALEARNERS  "1": mlr3extralearners at fixed commits (block 6);
+#                          otherwise its current release (block 7)
+#   INSTALL_R_TORCH        "1": also libtorch, for mlp (block 8)
+#   CUDA                   read by torch::install_torch() in block 8: "cpu" =
+#                          the CPU build of libtorch, as in the image
+#   CONDA_PREFIX           set by `conda activate`; turns on block 3
+# Packages already installed are left as they are, except the eight that
+# block 6 always installs.
+# =============================================================================
 
-# Respect a repository the caller has already chosen. The container sets a
-# date-pinned Posit repository that serves PRECOMPILED Linux binaries; hard
-# coding the CRAN source mirror here would override it and rebuild ~540
-# packages from source, which is both slow and the reason R environments break
-# on machines with different system libraries. "@CRAN@" is R's placeholder for
-# "no mirror chosen yet".
+# ---- 1. CRAN repository -----------------------------------------------------
+# Keep a repository the caller has set: the Dockerfile sets a dated Posit
+# snapshot of precompiled Linux binaries, and replacing it would compile every
+# package (about 500) from source, slowly and against the machine's own
+# system libraries. With none set (empty, or "@CRAN@", R's placeholder for
+# "no mirror chosen yet"), use the CRAN cloud mirror.
 current_cran <- getOption("repos")[["CRAN"]]
 if (is.null(current_cran) || identical(current_cran, "@CRAN@") || !nzchar(current_cran)) {
   options(repos = c(CRAN = "https://cloud.r-project.org"))
 }
 message("Installing R packages from: ", getOption("repos")[["CRAN"]])
 
-# The CRAN packages the workflow calls by name: the ones step 02 attaches (the
-# base_pkgs list in scripts/steps/02_methods_and_libraries.R, apart from base
-# R's parallel; plus mlr3fairness when a protected attribute is set, mlr3torch
-# for the MLP and reticulate for TabPFN), the ones the step files, R/ helpers
-# and scripts use without listing them there (conflicted, R.utils for .csv.gz
-# input, digest, lgr, readr, stringr, yaml), the learners' own packages
-# (xgboost, torch) and the installers (pacman, remotes). The other learner
-# back-ends (glmnet; e1071 for the SVM) are not listed: mlr3learners names them
-# as optional packages ("Suggests"), and dependencies = TRUE below installs
-# those along with it. evaluate and knitr, which the step runner needs, are
-# installed further down, in a call of their own.
-# Keep this list and base_pkgs in step when a package is added or dropped.
+# ---- 2. The CRAN packages to install ----------------------------------------
+# The CRAN packages block 4 installs by name:
+#   - the packages step 02 (scripts/steps/02_methods_and_libraries.R)
+#     attaches: its base_pkgs list, mlr3fairness (with a protected
+#     attribute, dataset.pta), mlr3torch (mlp) and reticulate (TabPFN);
+#     parallel, also in base_pkgs, comes with R and is not in this list;
+#   - used without being in base_pkgs: conflicted, R.utils (.csv.gz input),
+#     digest, lgr, readr, stringr, yaml;
+#   - the learners' own packages (xgboost; torch for mlp) and the installers
+#     (pacman, remotes).
+# Other CRAN packages TabFlux calls by name are not listed here: they arrive
+# with the packages above (e.g. ggplot2 and dplyr with tidyverse, mlr3 with
+# mlr3learners), are installed in block 5 (knitr, evaluate), or are optional,
+# used only when installed (svglite, for SVG copies of figures; rstudioapi).
+# glmnet and e1071 (the SVM) are absent on purpose: mlr3learners lists them
+# as optional packages ("Suggests"), which dependencies = TRUE in block 4
+# installs with it. When base_pkgs in step 02 changes, change this list too.
 cran_packages <- c(
   "callr", "compositions", "conflicted", "data.table",
   "emoa", "factoextra", "fastVoteR",
@@ -40,6 +66,13 @@ cran_packages <- c(
   "xgboost", "yaml", "zCompositions"
 )
 
+# ---- 3. kknn, smotefamily and igraph from conda-forge (conda only) ----------
+# install_conda_r_packages(): installs conda-forge packages (r-<name>, from
+# conda_r_package_map below) into the active conda environment, leaving the
+# packages already there unchanged (--freeze-installed). Does nothing and
+# returns FALSE outside a conda environment (CONDA_PREFIX unset, as in the
+# image) or without a conda program. A failed install only warns: block 4
+# then installs the packages from CRAN.
 install_conda_r_packages <- function(packages) {
   conda_prefix <- Sys.getenv("CONDA_PREFIX", unset = "")
   conda_exe <- Sys.getenv("CONDA_EXE", unset = Sys.which("conda"))
@@ -70,6 +103,11 @@ install_conda_r_packages <- function(packages) {
   invisible(TRUE)
 }
 
+# kknn (the k-nearest-neighbours learner) and smotefamily (oversampling of
+# the smaller class, preprocessing.smote) both need igraph, compiled code
+# linked to system libraries; conda-forge serves the three ready-built.
+# tabflux-r.yml lists them, so in an environment made from it nothing
+# happens here.
 conda_r_package_map <- c(
   igraph = "r-igraph",
   kknn = "r-kknn",
@@ -87,6 +125,10 @@ if (length(missing_conda_r_packages)) {
   install_conda_r_packages(unname(conda_r_package_map[missing_conda_r_packages]))
 }
 
+# ---- 4. Install the missing CRAN packages -----------------------------------
+# After block 3, so what conda-forge has just supplied counts as installed.
+# dependencies = TRUE also installs the optional packages ("Suggests") of each
+# one, the learner back-ends of mlr3learners among them.
 missing_packages <- cran_packages[!vapply(
   cran_packages,
   requireNamespace,
@@ -98,15 +140,14 @@ if (length(missing_packages)) {
   install.packages(missing_packages, dependencies = TRUE)
 }
 
-# evaluate and knitr, for the step runner (R/tabflux_runner_helpers.R): it
-# records what each step prints and draws with evaluate, and lays that out in
-# the report with knitr, as Quarto does for a chunk. Both normally arrive with
-# the packages above (knitr comes with tidyverse, evaluate with knitr), so this
-# call usually installs nothing; it only makes sure they are there. They get a
-# call of their own, WITHOUT dependencies = TRUE: that option would also
-# install every optional package ("Suggests") the two name - for knitr that
-# includes rgl, magick, JuliaCall and tikzDevice - which the runner never uses
-# and which would only make the image bigger.
+# ---- 5. evaluate and knitr, for the step runner and the report --------------
+# The step runner (scripts/tabflux_run_level.R) records what each step prints
+# and draws with evaluate (run_step() in R/tabflux_runner_helpers.R); the
+# report lays that out with knitr. Both usually arrive in block 4 (knitr
+# through tidyverse, evaluate with knitr), so this call only makes sure. No
+# dependencies = TRUE here: it would add every optional package of knitr (rgl,
+# magick, JuliaCall, tikzDevice and more), which TabFlux never uses and which
+# would only make the image bigger.
 runner_packages <- c("evaluate", "knitr")
 missing_runner_packages <- runner_packages[!vapply(
   runner_packages,
@@ -119,23 +160,24 @@ if (length(missing_runner_packages)) {
   install.packages(missing_runner_packages)
 }
 
-# mlr3extralearners (the TabPFN wrapper) is not on CRAN, and neither are seven
-# packages it needs, all from its developers, mlr-org. Two ways to install them:
-#
-# - The Docker image (its Dockerfile sets PIN_MLR3EXTRALEARNERS=1): each of the
-#   eight at a fixed commit of its GitHub repository, the code the 1.6.0 image
-#   had. The image takes every CRAN package from a dated snapshot, so these
-#   eight must not change either: a newer mlr3extralearners may need newer
-#   CRAN packages than the snapshot has, or train differently.
-# - Anywhere else, e.g. a conda environment, which takes CRAN packages as they
-#   are today: the current builds from mlr-org's r-universe, which fit today's
-#   CRAN packages (see the r-universe block further down).
+# ---- 6. mlr3extralearners at fixed commits (PIN_MLR3EXTRALEARNERS=1) --------
+# mlr3extralearners (it holds the TabPFN learner) is not on CRAN, and neither
+# are seven packages it needs, all from its developers, mlr-org. Two ways to
+# install them, chosen by PIN_MLR3EXTRALEARNERS:
+#   - "1", set by the Dockerfile: each of the eight at a fixed commit of its
+#     GitHub repository (this block). The image takes every CRAN package from
+#     a dated snapshot, so these eight must not move either: a newer
+#     mlr3extralearners may need newer CRAN packages than the snapshot has,
+#     or train differently.
+#   - anything else, e.g. in a conda environment, whose CRAN packages are
+#     current: the current release from mlr-org's r-universe, which fits
+#     today's CRAN packages (block 7).
 pin_mlr3extralearners <- identical(Sys.getenv("PIN_MLR3EXTRALEARNERS"), "1")
 
 if (pin_mlr3extralearners) {
-  # The eight packages and their commits, read from the 1.6.0 image (the
-  # Version and RemoteSha fields of each installed DESCRIPTION file; the
-  # version is in the comment). They are listed in install order: each needs
+  # The eight packages and their commits, as installed in the TabFlux 1.6.0
+  # image (the Version and RemoteSha fields of each installed DESCRIPTION
+  # file; the version is in the comment). Listed in install order: each needs
   # only packages above it, or CRAN ones.
   pinned_mlr_org_packages <- c(
     ooplah            = "4d88a65d349ba524060229704adcee25ec7bf4f8",  # 0.2.0
@@ -148,10 +190,10 @@ if (pin_mlr3extralearners) {
     mlr3extralearners = "c512a293fe6d06af07898b0a742e446bdd23c5e8"   # 1.7.0
   )
 
-  # The CRAN packages the eight need: their Depends, Imports and LinkingTo
-  # fields, without base R and without the eight themselves. They come first,
-  # with their own dependencies, from the CRAN repository already set (the
-  # snapshot, in the image); most were installed above.
+  # Their CRAN dependencies, installed first: the Depends, Imports and
+  # LinkingTo fields of the eight, without base R and without the eight
+  # themselves. They come with their own dependencies from the repository of
+  # block 1 (the snapshot, in the image); most are there after block 4.
   mlr_org_cran_needs <- c(
     "checkmate", "cmprsk", "data.table", "ggplot2", "mlr3", "mlr3misc",
     "mlr3pipelines", "paradox", "R6", "Rcpp", "riskRegression", "survdistr",
@@ -167,15 +209,16 @@ if (pin_mlr3extralearners) {
     install.packages(missing_cran_needs)
   }
 
-  # Download each package's source code at its commit, then install that file.
-  # The address is GitHub's plain archive download, not its API, so the API's
-  # limit of 60 requests an hour without a token does not apply. repos = NULL
-  # means "install this file only": everything it needs is installed by now.
-  # install.packages() only warns when an installation fails, so each package
-  # is checked right after, and the script stops (and the image build with it)
-  # if one is missing. The warning "skipping pax global extended headers" for
-  # each file is harmless: GitHub writes the commit id into such a header,
-  # and R's own unpacking skips it.
+  # Download each package's source at its commit, then install that file:
+  #   - the address is GitHub's plain archive download, not its API, so the
+  #     API's limit of 60 requests an hour without a token does not apply;
+  #   - repos = NULL installs this file only: what it needs is there by now;
+  #   - install.packages() only warns when an installation fails, so each
+  #     package is checked right after, and the script stops (and the image
+  #     build with it) if one is missing;
+  #   - the warning "skipping pax global extended headers" for each file is
+  #     harmless: GitHub writes the commit id into such a header, and R's own
+  #     unpacking skips it.
   source_dir <- tempfile("mlr_org_sources_")
   dir.create(source_dir)
   for (pkg in names(pinned_mlr_org_packages)) {
@@ -193,10 +236,14 @@ if (pin_mlr3extralearners) {
   unlink(source_dir, recursive = TRUE)
 }
 
-# The r-universe way, used when PIN_MLR3EXTRALEARNERS is not 1. r-universe
-# serves mlr3extralearners (and its dependencies) the same way CRAN does, so
-# install.packages() can fetch a build instead of compiling a GitHub checkout;
-# remotes::install_github stays as the fallback when r-universe is unreachable.
+# ---- 7. mlr3extralearners, current release (PIN_MLR3EXTRALEARNERS not 1) ----
+# Only when mlr3extralearners is missing. mlr-org's r-universe is a package
+# repository like CRAN that holds it and its non-CRAN dependencies, so one
+# install.packages() call installs them all, without the GitHub API (in a
+# conda environment as source code, compiled here like CRAN packages). If
+# that fails, remotes installs the latest GitHub release with its optional
+# packages. That route uses the GitHub API: 60 requests an hour without a
+# token (remotes reads one from GITHUB_PAT or GITHUB_TOKEN).
 if (!pin_mlr3extralearners &&
     !requireNamespace("mlr3extralearners", quietly = TRUE)) {
   ok <- tryCatch({
@@ -210,8 +257,11 @@ if (!pin_mlr3extralearners &&
   }
 }
 
-# Install the torch backend only when explicitly requested. Most workflows in
-# this repository do not need it, and it is a larger download.
+# ---- 8. libtorch, for the mlp learner (INSTALL_R_TORCH=1) -------------------
+# The torch R package (block 4) needs its back-end, libtorch, as a separate,
+# large download; only the mlp learner uses it, and step 02 stops an mlp run
+# without it. The CUDA variable picks the build: the image sets CUDA=cpu, as
+# mlp trains on CPU only.
 if (identical(Sys.getenv("INSTALL_R_TORCH", unset = "0"), "1")) {
   if (!torch::torch_is_installed()) {
     torch::install_torch()

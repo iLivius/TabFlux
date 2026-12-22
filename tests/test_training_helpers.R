@@ -1,45 +1,72 @@
-# Tests for R/tabflux_training_helpers.R: the MLP tuning setup, the
-# class-prior correction, the stop when tuning produced no usable setting
-# (after which train_methods() has stopped its worker processes), the
-# test for a search space with a single setting (TabPFN is then fitted once),
-# the stop when a TabPFN fit fails, and with preprocessing.learner_fallback the
-# majority-class stand-in that answers instead and is counted, the check that
-# keeps a saved TabPFN model from 1.6.0 or earlier from being reused, the
-# reading of the stand-in's answers from a learner's log, the order of a
-# prediction's rows after the stand-in answered for some samples, the
-# warnings and records of each result (stand_in.csv,
-# metrics/stand_in_log.csv), the count in the tuning warning, the per-learner
-# seeds (one random stream per learner), the warning when the training part
-# of an inner (tuning) fold has no sample of a class (also for a tuning read
-# back from disk, and with preprocessing.smote: adasyn, whose text needs the
-# learner that train_methods() hands to the check), the warning for glmnet
-# about an inner or outer fold whose training part keeps a single sample of
-# a class, the text of the warning about an outer fold whose training part
-# lacks a class, which names the learners that stop there
-# (outer_fold_class_warning_text()), that every class balancing setting
-# step 10 tunes exists on its pipeop and that step 10 stops a run in which
-# preprocessing.smote: blsmote would balance, the class balancing of
-# smote and adasyn that lowers K where a training part keeps too few samples
-# of the smaller class (PipeOpSmoteCapped, PipeOpADASCapped), also in a
-# worker process, and its notes, that a package a run loads
-# (mlr3fselect) does not make the stand-in answer, that the stand-in's answers
-# in the worker processes of permutation importance and of SHAP reach the
-# main R process (build_predict_probabilities(), collect_stand_in_rows(),
-# build_explain_sample() in R/tabflux_prediction_helpers.R), and that
-# parallel workers know the column role of mlr3fairness (loaded with
-# dataset.pta) once add_mlr3_worker_package() has put it on mlr3's list.
-# Run from the project root: Rscript tests/test_training_helpers.R
+# =============================================================================
+# Tests for the training helpers (R/tabflux_training_helpers.R)
+# =============================================================================
+# What it protects and why: the helpers that build, tune, refit and save the
+#   learners (steps 10, 13 and 14), and the checks of the majority-class
+#   stand-in (preprocessing.learner_fallback: a dummy model that ignores the
+#   taxa and answers with the class frequencies when a learner's fit or
+#   prediction fails; checked in steps 13 to 15, 18 and 19). A fault here is
+#   hard to spot: it gives numbers that look normal but are wrong (an
+#   untuned learner, a dummy's chance-level scores under a learner's name,
+#   results that change with the other learners picked), or it stops a run
+#   without saying why. The sections:
+#   1. tuning set-up: the MLP's search space, tuner and stopping rule; the
+#      class-prior correction; TabPFN's single setting;
+#   2. no silent errors: a tuning with no scored setting and a failed TabPFN
+#      fit stop the run; a TabPFN model saved by TabFlux 1.6.0 or earlier is
+#      fitted again instead of reused;
+#   3. the stand-in: its answers found in the learners' logs (also in the
+#      worker processes of permutation importance and SHAP), counted, warned
+#      about and recorded (stand_in.csv, metrics/stand_in_log.csv);
+#   4. one random stream per learner (learner_seed());
+#   5. warnings about inner and outer folds whose training part lacks a
+#      class or keeps a single sample of it (glmnet, svm, adasyn);
+#   6. class balancing: the settings step 10 tunes, its stop for blsmote, and
+#      PipeOpSmoteCapped / PipeOpADASCapped, which lower K, with their notes;
+#   7. packages that add column roles (mlr3 sorts the columns of a task into
+#      roles such as feature, target and group): mlr3fselect and
+#      mlr3fairness, behind the stand-in and in parallel workers.
+#   TabPFN is never fitted: classif.debug, a test learner of mlr3 that fails
+#   on request, plays it.
+# Run from the repository root, with the R packages of the TabFlux image:
+#   Rscript tests/test_training_helpers.R
+# or in the image (CI builds one from the checkout and runs each test file
+#   in it). The image's working folder /work holds its own copy of R/,
+#   scripts/ and tests/; to test this checkout instead, mount it there:
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 \
+#     Rscript tests/test_training_helpers.R
+# Result: one "PASS: <check>" line per check, then "All training-helper tests
+#   passed." No check is skipped. The first failed check stops the script
+#   with the error of stopifnot() (exit status 1); the last PASS line shows
+#   how far it got. Some sections start two worker processes. Every file the
+#   tests write goes to R's temporary folder.
+# =============================================================================
+
+# The mlr3 packages the helpers call (step 02 attaches them in a run;
+# mlr3torch, for the MLP, only when mlp is picked).
 suppressMessages({library(mlr3); library(mlr3tuning); library(mlr3torch); library(mlr3pipelines)
                   library(mlr3learners); library(mlr3hyperband); library(paradox); library(data.table)})
 source(file.path("R", "tabflux_config_helpers.R"))   # report_note() / report_warning(), used by the helpers below
-source(file.path("R", "tabflux_training_helpers.R"))
+source(file.path("R", "tabflux_training_helpers.R"))   # the helpers under test
 source(file.path("R", "tabflux_prediction_helpers.R"))   # build_predict_probabilities(), collect_stand_in_rows(), build_explain_sample()
 source(file.path("R", "tabflux_evaluation_helpers.R"))   # fit_inner_folds_to_groups(), check_saved_inner_folds(), called by train_methods()
-# call a helper with only the arguments it declares, so the test does not
-# depend on argument order
+
+# Call helper f with only those of the named arguments it declares (the
+# others are dropped), so a check keeps working when a helper's argument
+# list changes.
 call_declared <- function(f, ...) { a <- list(...); do.call(f, a[intersect(names(a), names(formals(f)))]) }
 
-# ── one search space in both modes, and no Hyperband budget in it ────────────
+# ── the MLP: one search space in both modes, no Hyperband budget ─────────────
+# The MLP is tuned by random search over one family of networks (constant
+# width: the same number of units in every layer; one dropout rate: the
+# share of units switched off at random in training), not by Hyperband.
+# Hyperband first scores many settings at a low "budget" (a cheap version
+# of the fit, e.g. a forest with few trees) and spends more on the best;
+# width and batch size do not work as such a budget, so no parameter may
+# carry the "budget" tag. The learning rate is capped at 1e-2, weight decay
+# (a penalty on large weights) is fixed on the learner (not searched), and
+# the number of epochs (passes over the training rows) is found by early
+# stopping.
 sp_fast <- call_declared(get_learner_search_params, method = "mlp", fast_tuning = TRUE,  num_feat = 100, num_obs = 900)
 sp_full <- call_declared(get_learner_search_params, method = "mlp", fast_tuning = FALSE, num_feat = 100, num_obs = 900)
 stopifnot(identical(names(sp_fast), names(sp_full)))
@@ -58,6 +85,8 @@ stopifnot(identical(ss_fast$ids(tags = "internal_tuning"), "classif.mlp.epochs")
 cat("PASS: epochs stay internally tuned\n")
 
 # ── random search with a fixed evaluation count ──────────────────────────────
+# Random search has no schedule of its own: a fixed number of settings stops
+# it (get_terminator_for_method()).
 for (fm in c(TRUE, FALSE)) {
   tn <- get_tuner_for_method(method = "mlp", fast_tuning = fm, num_threads = 4L, num_jobs = 4L)
   stopifnot(inherits(tn, "TunerBatchRandomSearch") || grepl("RandomSearch", class(tn)[1]))
@@ -67,6 +96,13 @@ for (fm in c(TRUE, FALSE)) {
 cat("PASS: random search, 40 settings in fast mode and 80 in full mode\n")
 
 # ── the learner stops on log-loss, checks every epoch, one torch thread ──────
+# The MLP learner as build_classification_learners() makes it: the weight
+# decay of its optimiser (AdamW) set explicitly (0.01); early stopping on the
+# validation measure listed first, which must be log-loss (defined per
+# sample; balanced accuracy misleads on a validation slice that lacks a
+# class), checked every epoch, stopping after 10 epochs without any
+# improvement; one torch thread per fit, as the tuning already runs fits in
+# parallel.
 lr <- build_classification_learners(methods = c(mlp = "MLP"), num_jobs = 8L, seed = 1L)$learners[["mlp"]]
 stopifnot(identical(lr$param_set$values$opt.weight_decay, 0.01))
 cat("PASS: weight decay is set explicitly on the learner\n")
@@ -76,14 +112,17 @@ cat("PASS: early stopping watches log-loss first; one torch thread per fit\n")
 
 
 # ── the class-prior correction ───────────────────────────────────────────────
-# Predicted category = largest probability divided by the class's training
-# frequency, the decision that maximises balanced accuracy. It must change the
-# labels only, never the probabilities, and treat a class absent from training
-# as never boosted.
+# With evaluation.prior_correction, the predicted class is the one with the
+# largest probability divided by the class's frequency in the training rows:
+# for calibrated probabilities, the decision that maximises balanced
+# accuracy. It must change the labels only, never the probabilities, and
+# never boost a class absent from training (its threshold is 1).
 th <- class_prior_threshold(c("a", "a", "a", "b"), c("a", "b", "c"))
 stopifnot(isTRUE(all.equal(unname(th), c(0.75, 0.25, 1))), identical(names(th), c("a", "b", "c")))
 cat("PASS: thresholds are the training frequencies, 1 for an unseen class\n")
 
+# On an unbalanced subset of iris, the corrected labels must equal
+# argmax(probability / training frequency), computed by hand.
 set.seed(3)
 tk <- mlr3::tsk("iris")$filter(c(1:50, 51:66, 101:106))          # 50 / 16 / 6: unbalanced
 lr <- mlr3::lrn("classif.ranger", predict_type = "prob", num.trees = 150); lr$train(tk)
@@ -94,6 +133,9 @@ manual <- colnames(before)[max.col(sweep(before, 2, as.numeric(prior), "/"), tie
 stopifnot(identical(as.character(pr2$response), manual), isTRUE(all.equal(pr2$prob, before)))
 cat("PASS: apply_prior_correction() = argmax(prob / prior), probabilities untouched\n")
 
+# The tuning measure scores the corrected decision, with the class
+# frequencies of the rows the model was trained on. It keeps the id
+# "classif.bacc", the column name the tuning archive and its readers use.
 m <- MeasureClassifBaccPrior$new()
 stopifnot(identical(m$id, "classif.bacc"))
 rr <- mlr3::resample(tk, lr, mlr3::rsmp("holdout", ratio = 0.7))
@@ -103,12 +145,15 @@ want <- mlr3measures::bacc(pred$truth, apply_prior_correction(pred$clone(deep = 
 stopifnot(isTRUE(all.equal(unname(got), want)))
 cat("PASS: the tuning measure scores the corrected decision with the training rows' frequencies\n")
 
+# tuning_measures() uses that measure only with prior_correction on.
 ms <- tuning_measures(c("classif.bacc", "classif.logloss"), prior_correction = TRUE)
 stopifnot(inherits(ms[[1]], "MeasureClassifBaccPrior"), identical(ms[[2]]$id, "classif.logloss"))
 ms0 <- tuning_measures(c("classif.bacc", "classif.logloss"), prior_correction = FALSE)
 stopifnot(!inherits(ms0[[1]], "MeasureClassifBaccPrior"))
 cat("PASS: tuning_measures() swaps in the corrected balanced accuracy only when asked\n")
 
+# TabPFN's balance_probabilities divides its probabilities by the training
+# class frequencies, a correction no other learner gets: it must be off.
 suppressMessages(library(mlr3extralearners))   # registers classif.tabpfn; Python is not started
 tp <- build_classification_learners(methods = c(tabpfn = "TabPFN"), num_jobs = 1L, seed = 1L)$learners$tabpfn
 stopifnot(isFALSE(tp$param_set$values$balance_probabilities))
@@ -117,16 +162,16 @@ cat("PASS: TabPFN does not correct its own probabilities (balance_probabilities 
 
 # ── a tuning run in which every evaluation failed stops the run ──────────────
 # When tuning produces no scored setting, train_methods() must stop and name
-# the method, not publish an untuned learner that the Benchmark chunk would
-# then train with its default settings. A saved tuning archive whose Pareto
-# front is empty stands in for such a run: train_methods() finds it on disk
-# (the "archive present, learner missing" resume path), goes straight to the
-# refit, and must stop there. glmnet on iris keeps the set-up cheap; nothing
-# is tuned. (Failed fits do not lead to an empty front: with learner_fallback
-# off the first failure stops the tuning, before the archive is saved; with it
-# on, the majority-class stand-in scores every failed fit, and its answers are
-# counted instead, see further down. The stop guards against a saved archive
-# that holds no scored setting.) This stand-in archive keeps no task and no
+# the method. Going on would publish an untuned learner (in memory and on
+# disk), which step 14 (scripts/steps/14_benchmark.R) would then fit with its
+# default settings. A saved tuning archive with no scored setting (an empty
+# Pareto front) takes the place of such a tuning: train_methods() finds it
+# on disk (archive present, model missing), goes straight to the refit and
+# must stop there. glmnet on iris keeps it cheap; nothing is tuned. (Failed
+# fits do not lead here: with learner_fallback off the first failure stops
+# the tuning before the archive is saved; with it on, the majority-class
+# stand-in scores every failed fit. The stop guards against a saved archive
+# that holds no scored setting.) This fake archive keeps no task and no
 # inner folds, so the check for inner folds without a class cannot run on it
 # and says so in a note ("could not run").
 failed_dir <- file.path(tempdir(), "failed_tuning")
@@ -137,6 +182,8 @@ empty_archive <- list(
 )
 saveRDS(empty_archive, file.path(failed_dir, "glmnet_tuned_instance.rds"))
 
+# train_methods() on that folder: tuning_error is NULL if it returns, else
+# its error text.
 iris_task <- mlr3::tsk("iris")
 iris_stats <- get_training_task_stats(iris_task, target_col = "Species")
 published <- new.env()
@@ -166,12 +213,12 @@ cat("PASS: the error names the method and says every tuning evaluation failed\n"
 stopifnot(!exists("glmnet_tuned_learner", envir = published, inherits = FALSE),
           !file.exists(file.path(failed_dir, "glmnet_tuned_learner.rds")))
 cat("PASS: no untuned learner is published or saved\n")
-# The same stop with two tuning workers: train_methods() has started them for
-# glmnet (future's multisession plan; it prints "Parallel workers for glmnet
-# : 2") when it stops. However it ends, it must set the plan back to
-# sequential, which stops them (on.exit()). Before, it did so only after the
-# last method, so when the steps are run by hand, a stop left the workers
-# running in the R session and the plan set for whatever ran next.
+# The same stop with two tuning workers, which train_methods() has started
+# for glmnet (future's multisession plan; it prints "Parallel workers for
+# glmnet : 2"). However it ends, train_methods() must set the plan back to
+# sequential, which stops the workers (on.exit()). Otherwise, with the steps
+# run by hand, a stop would leave them running in the R session, and the
+# plan set for whatever runs next.
 future::plan(future::sequential)
 printed <- capture.output(parallel_stop <- tryCatch(train_methods(
   methods = c(glmnet = "glmnet"),
@@ -195,10 +242,12 @@ stopifnot(inherits(parallel_stop, "error"), startsWith(conditionMessage(parallel
 cat("PASS: when train_methods() stops with an error, the plan is back to sequential, which stops its workers\n")
 
 # ── one-setting search spaces (TabPFN is fitted once instead of per fold) ─────
-# train_methods() scores TabPFN's setting once, on the training rows, when the
-# joint search space holds a single setting. The detector must say yes for both
-# TabPFN generations, and no as soon as anything has a real range, or the
-# preprocessing knobs would silently stop being tuned for TabPFN.
+# When the joint search space holds a single setting, train_methods() fits
+# TabPFN once on the training rows instead of once per inner fold.
+# search_space_has_one_setting() decides that: it must say yes for both
+# TabPFN generations (v3.5, v2.5) and no as soon as any parameter has a real
+# range; otherwise the preprocessing settings would silently stop being
+# tuned for TabPFN.
 stopifnot(search_space_has_one_setting(do.call(ps, tabpfn_search_params("v3.5"))))
 stopifnot(search_space_has_one_setting(do.call(ps, tabpfn_search_params("v2.5"))))
 cat("PASS: both TabPFN search spaces hold exactly one setting\n")
@@ -208,21 +257,23 @@ stopifnot(!search_space_has_one_setting(ps(n = p_int(8, 8), frac = p_dbl(0.1, 0.
 cat("PASS: a real range (number, integer or yes/no) makes it more than one setting\n")
 
 # ── a failed TabPFN fit stops the run; no dummy inside the pipeline answers ──
-# TabPFN runs in a separate R process (prepare_method_learner()). mlr3 can let
-# a majority-class dummy answer when a fit in such a process fails; for TabPFN
-# that must never happen unrecorded, or the run reports the dummy's
-# chance-level scores as TabPFN's. Before 1.7.0 it did happen, without a
-# warning: the dummy sat on the learner inside the preprocessing graph, and
-# the check on the tuning archive only saw the failures of the graph as a
-# whole. Here classif.debug, a test learner from mlr3, stands in for TabPFN:
-# error_train = 1 makes it fail in training, error_predict = 1 in prediction
-# (where TabPFN does most of its work), predict_missing = 0.5 returns no
-# probabilities for half the samples. It gets TabPFN's settings from
-# prepare_method_learner(), sits behind a one-step graph, gets the stand-in of
-# learner_fallback or none (set_stand_in()) as train_methods() gives it, and
-# is tuned once on the training rows, as train_methods() tunes TabPFN. Its
-# parameter x does nothing and only gives the tuner one setting to try. Each
+# TabPFN runs in a separate R process (prepare_method_learner()), and mlr3
+# runs a learner there only with a fallback model, which answers when the
+# learner fails. A majority-class dummy in that place, inside the pipeline,
+# would answer unrecorded, and the run would report its chance-level scores
+# as TabPFN's. So TabPFN's fallback (LearnerClassifNoStandIn) never answers:
+# every failure raises an error.
+# classif.debug plays TabPFN here: error_train = 1 makes it fail in training,
+# error_predict = 1 in prediction (where TabPFN does most of its work),
+# predict_missing = 0.5 returns no probabilities for half the samples. Each
 # fit runs in a separate R process, so this takes a few seconds.
+#
+# tune_like_tabpfn(): tune a test learner the way train_methods() tunes
+# TabPFN: TabPFN's settings (prepare_method_learner()), behind a one-step
+# graph, with the stand-in of learner_fallback or none (set_stand_in()), its
+# one setting fitted once on the training rows ("insample"). The learner's
+# parameter x does nothing; it gives the tuner one setting to try. Returns
+# the tuning instance; a failure stops with its error.
 tune_like_tabpfn <- function(debug_learner, learner_fallback = FALSE) {
   debug_learner <- prepare_method_learner("tabpfn", debug_learner, eval_metrics = NULL)
   debug_graph <- as_learner(po("scale") %>>% debug_learner)
@@ -231,11 +282,13 @@ tune_like_tabpfn <- function(debug_learner, learner_fallback = FALSE) {
                      msrs(c("classif.bacc", "classif.logloss")), trm("evals", n_evals = 1),
                      search_space = ps(classif.debug.x = p_dbl(0, 1)),
                      store_benchmark_result = TRUE, store_models = FALSE)
-  # the tuner's progress lines and mlr3's "Canceling all iterations" warning
-  # are not needed here; an error still comes through
+  # Drop the tuner's progress lines and the warning "Canceling all
+  # iterations" (from future.apply, which runs mlr3's fits); an error still
+  # comes through.
   invisible(capture.output(suppressWarnings(tnr("grid_search", resolution = 1)$optimize(debug_tuning))))
   debug_tuning
 }
+# A failure in training, then one in prediction: each must stop the tuning.
 for (stage in c("train", "predict")) {
   failing_learner <- lrn("classif.debug", predict_type = "prob")
   failing_learner$param_set$set_values(.values = stats::setNames(list(1), paste0("error_", stage)))
@@ -257,6 +310,7 @@ missing_error <- tryCatch({
 }, error = function(e) conditionMessage(e))
 stopifnot(!is.null(missing_error), startsWith(missing_error, "TabPFN returned no probabilities"))
 cat("PASS: samples returned without probabilities stop the tuning; no dummy inside the pipeline answers for them\n")
+# Without errors the same learner is tuned as usual.
 working_tuning <- tune_like_tabpfn(lrn("classif.debug", predict_type = "prob"))
 stopifnot(nrow(working_tuning$archive$data) == 1, sum(working_tuning$archive$data$errors) == 0)
 cat("PASS: the same learner without errors is tuned as usual\n")
@@ -283,21 +337,22 @@ for (stage in c("train", "predict")) {
                               expected_cause[[stage]])))
 }
 cat("PASS: with learner_fallback, a TabPFN-style learner that fails in training or in prediction is answered for by the stand-in, and counted with its cause\n")
+# The same for samples returned without probabilities.
 stand_in_tuning <- tune_like_tabpfn(lrn("classif.debug", predict_type = "prob", predict_missing = 0.5),
                                     learner_fallback = TRUE)
 fits <- tuning_stand_in_fits(stand_in_tuning)
 stopifnot(fits$n_answered == 1,
           fits$cause == "the prediction failed: TabPFN returned no probabilities for some samples (NaN)")
 cat("PASS: with learner_fallback, samples TabPFN returns without probabilities are answered for by the stand-in, and counted\n")
-# Kept: the records further down use it as a tuning with the stand-in but
-# without an answer of it.
+# Without errors the stand-in gives no answer. working_stand_in_tuning is
+# used again further down, as a tuning with the stand-in but no answer.
 working_stand_in_tuning <- tune_like_tabpfn(lrn("classif.debug", predict_type = "prob"), learner_fallback = TRUE)
 stopifnot(tuning_stand_in_fits(working_stand_in_tuning)$n_answered == 0)
 cat("PASS: with learner_fallback, a TabPFN-style learner without errors has no stand-in answer\n")
-# The same in a fitted pipeline, as in steps 14 to 19: for samples returned
-# without probabilities TabPFN's own fallback raises an error, so the whole
-# prediction fails and the stand-in answers for all samples, not only for
-# those without probabilities.
+# The same in a fitted pipeline, as in steps 14, 15, 18 and 19: for samples
+# returned without probabilities TabPFN's own fallback raises an error, so
+# the whole prediction fails and the stand-in answers for all samples, not
+# only for those without probabilities.
 nan_learner <- prepare_method_learner("tabpfn", lrn("classif.debug", predict_type = "prob", predict_missing = 0.5),
                                       eval_metrics = NULL)
 nan_pipeline <- set_stand_in(as_learner(po("scale") %>>% nan_learner), TRUE)
@@ -309,12 +364,13 @@ stopifnot(identical(nan_answer$samples, "all"),
 cat("PASS: with learner_fallback, a fitted TabPFN-style pipeline that returns samples without probabilities is answered for by the stand-in for all samples\n")
 
 # ── a saved TabPFN model from 1.6.0 or earlier is not reused ─────────────────
-# TabFlux 1.6.0 saved TabPFN with a majority-class stand-in
-# (classif.featureless) as its fallback model. train_methods() must fit TabPFN
-# again rather than reuse such a file, or one that cannot be read; a model
-# saved with LearnerClassifNoStandIn is reused. saved_learner_is_current()
-# makes that decision. classif.debug stands in for TabPFN again; nothing is
-# trained, because the fallback model is set before training.
+# A TabPFN model saved by TabFlux 1.6.0 or earlier carries a majority-class
+# stand-in (classif.featureless) as TabPFN's fallback model, inside the
+# pipeline, where it could answer unrecorded. train_methods() must fit
+# TabPFN again rather than reuse such a file, or one that cannot be read; a
+# model saved with LearnerClassifNoStandIn is reused.
+# saved_learner_is_current() decides. classif.debug plays TabPFN again;
+# nothing is trained, because the fallback model is set before training.
 saved_dir <- file.path(tempdir(), "saved_tabpfn")
 dir.create(saved_dir, showWarnings = FALSE)
 current_file <- file.path(saved_dir, "current_tuned_learner.rds")
@@ -322,13 +378,13 @@ current_inner <- prepare_method_learner("tabpfn", lrn("classif.debug", predict_t
 saveRDS(as_learner(po("scale") %>>% current_inner), current_file)
 old_file <- file.path(saved_dir, "old_tuned_learner.rds")
 old_inner <- lrn("classif.debug", predict_type = "prob")
-old_inner$encapsulate("callr", fallback = lrn("classif.featureless", predict_type = "prob"))   # as 1.6.0 did
+old_inner$encapsulate("callr", fallback = lrn("classif.featureless", predict_type = "prob"))   # as TabFlux 1.6.0 saved it
 saveRDS(as_learner(po("scale") %>>% old_inner), old_file)
 broken_file <- file.path(saved_dir, "broken_tuned_learner.rds")
 writeLines("a file cut short", broken_file)
-# A model saved now with learner_fallback on: TabPFN keeps its own fallback,
-# which never answers, and the recorded stand-in sits behind the whole
-# pipeline. It is reused.
+# A model saved with learner_fallback on, as train_methods() saves it:
+# TabPFN keeps its own fallback, which never answers, and the recorded
+# stand-in sits behind the whole pipeline. It is reused.
 fallback_file <- file.path(saved_dir, "fallback_tuned_learner.rds")
 fallback_inner <- prepare_method_learner("tabpfn", lrn("classif.debug", predict_type = "prob"), eval_metrics = NULL)
 saveRDS(set_stand_in(as_learner(po("scale") %>>% fallback_inner), TRUE), fallback_file)
@@ -352,16 +408,18 @@ stopifnot(identical(run_folder_file_label(file.path(saved_dir, "outer_fold_03", 
           identical(run_folder_file_label(file.path(saved_dir, "tabpfn_tuned_learner.rds")),
                     "tabpfn_tuned_learner.rds"))
 cat("PASS: a file in an outer fold's folder is named outer_fold_NN/<file>, one in the run folder by its name\n")
+# Only TabPFN's saved model is checked: another learner's file is reused
+# without being read, even a broken one.
 stopifnot(isTRUE(saved_learner_is_current(broken_file, "ranger")))
 cat("PASS: the saved models of the other learners are not checked here\n")
 
 # ── the tuning warning counts the stand-in's fits out of all fits ────────────
 # With preprocessing.learner_fallback, the majority-class stand-in scores a
-# failed fit and train_methods() warns. Each setting is fitted once per inner
-# fold. Here classif.debug fails in training with probability 0, 0.5 or 1 (3
-# settings, each evaluated once on 4 folds = 12 fits; the setting at 1 fails
-# all 4): the warning must count the answered fits out of 12, not out of the
-# 3 settings, and agree with the archive's own count of failed fits.
+# failed fit and train_methods() warns. Each setting is fitted once per
+# inner fold, so the warning counts fits, not settings. Here classif.debug
+# fails in training with probability 0, 0.5 or 1 (3 settings x 4 folds = 12
+# fits; the setting at 1 fails all 4): the count must be out of 12 and agree
+# with the archive's own count of failed fits.
 fallback_debug <- lrn("classif.debug", predict_type = "prob", error_train = to_tune(c(0, 0.5, 1)))
 fallback_debug$encapsulate("evaluate", fallback = lrn("classif.featureless", predict_type = "prob"))
 fallback_tuning <- ti(tsk("sonar"), fallback_debug, rsmp("cv", folds = 4), msr("classif.bacc"),
@@ -374,6 +432,7 @@ fits_message <- tuning_stand_in_message("debug", fits)
 stopifnot(n_failed >= 4, n_failed <= 8, fits$n_answered == n_failed, fits$n_fits == 12,
           startsWith(fits_message, sprintf("debug, tuning: the majority-class stand-in answered for %d of 12 fits (3 evaluations, each fitted on 4 inner folds); the first time because the fit failed: ", n_failed)))
 cat("PASS: the tuning warning counts the stand-in's fits out of evaluations x inner folds\n")
+# No warning for a tuning in which the stand-in answered for no fit.
 stopifnot(is.null(tuning_stand_in_message("debug", tuning_stand_in_fits(working_stand_in_tuning))))
 cat("PASS: no warning when the stand-in answered for no fit\n")
 # A saved tuning, read back as train_methods() reads it on a resumed run,
@@ -396,13 +455,16 @@ stopifnot(sum(missing_tuning$archive$data$errors) == 0, missing_fits$n_answered 
 cat("PASS: fits with samples returned without probabilities are counted, which the archive's errors column misses\n")
 
 # ── reading the stand-in's answers from a learner's log ──────────────────────
-# The checks of steps 14 to 19 read the log of a fitted pipeline learner
-# (stand_in_answer(), fit_failed(), stand_in_calls()). Here classif.debug sits
-# behind a one-step graph, with the stand-in that set_stand_in() gives every
-# learner: the safety net "evaluate", in this R session.
-# mlr3 would also print each failure to the console; that is switched off
-# here. It does not change what is written to the learners' logs.
+# The stand-in checks of steps 13 to 15, 18 and 19 read the log of a fitted
+# pipeline learner (stand_in_answer(), fit_failed(), stand_in_calls()). Here
+# classif.debug sits behind a one-step graph, with the stand-in that
+# set_stand_in() gives every learner (safety net "evaluate", run in this
+# R session). mlr3's printing of each failure to the console is switched
+# off; the learners' logs are written all the same.
 lgr::get_logger("mlr3")$set_threshold("off")
+# debug_pipeline(): classif.debug with the settings given (error_train,
+# predict_missing, ...) behind a one-step graph (scaling), a pipeline
+# learner like TabFlux's.
 debug_pipeline <- function(...) {
   as_learner(po("scale") %>>% lrn("classif.debug", predict_type = "prob", ...))
 }
@@ -448,17 +510,18 @@ stopifnot(identical(answer$samples, "missing"),
           answer$cause == "the learner returned samples without probabilities",
           answered_samples_text(answer$samples, 150) == "the samples returned without probabilities (some or all of the 150)")
 cat("PASS: samples without probabilities are answered by the stand-in, recorded as the samples returned without probabilities\n")
-# The order of the predictions. When the stand-in answered for the samples
-# returned without probabilities, mlr3 puts its rows after the learner's own,
-# so the rows of the prediction are no longer in the order of the samples
-# predicted. Steps 18 (predict_newdata()) and 19 (predict()) match them back
-# by row id. The reference is the same learner without the stand-in: it keeps
-# the samples in order and leaves NaN where it returned no probabilities.
-# classif.debug draws its probabilities, and the samples it leaves without,
-# at random, so the same seed before both predictions gives both the same
-# draws. Matched by row id, each sample must hold the learner's own answer,
-# or the stand-in's (the iris class frequencies, 1/3 each) where the learner
-# returned none. Taken by position, as before, this fails.
+# The order of a prediction's rows. When the stand-in answers for the
+# samples returned without probabilities, mlr3 puts its rows after the
+# learner's own, so the rows are no longer in the order of the samples.
+# Step 18 (predict_newdata()) and step 19 (build_predict_probabilities())
+# match them back by row id. The reference is the same learner without the
+# stand-in: it keeps the samples in order and leaves NaN where it returned
+# no probabilities. classif.debug draws its probabilities, and the samples
+# it leaves without, at random, so the same seed before both predictions
+# gives both the same draws. Matched by row id, each sample must hold the
+# learner's own answer, or the stand-in's (the iris class frequencies, 1/3
+# each) where the learner returned none. Taken by position instead, the
+# check fails.
 no_stand_in <- debug_pipeline(predict_missing = 0.5)
 no_stand_in$train(iris_task)
 iris_features <- iris_task$data(cols = iris_task$feature_names)
@@ -486,9 +549,11 @@ invisible(working_fit$predict(iris_task))
 stopifnot(!fit_failed(working_fit), log_rows(working_fit) > rows_before,
           is.null(stand_in_answer(working_fit, rows_before)), stand_in_calls(working_fit, rows_before) == 0)
 cat("PASS: a learner's own messages in the log are not taken for stand-in answers\n")
-# A warning whose message has several strings (mlr3misc's warningf() makes
-# such warnings) stays in the log as it is: the checks must read it, and find
-# no stand-in answer in it.
+# A warning whose message has several strings (mlr3misc's warningf() with
+# several values) stays in the log as it is: the checks must read it, and
+# find no stand-in answer in it. two_line_warning() is the function
+# po("colapply") runs on each column: it raises such a warning and returns
+# the column unchanged.
 two_line_warning <- function(x) {
   warning(structure(class = c("warning", "condition"),
                     list(message = c("line one", "line two"), call = NULL)))
@@ -514,11 +579,12 @@ cat("PASS: with learner_fallback off, a model saved with the stand-in loses it, 
 
 # ── the records: stand_in.csv and metrics/stand_in_log.csv ───────────────────
 # record_stand_in() keeps one row per learner and result in a folder's
-# stand_in.csv, replacing it on a new record and removing it when the
-# stand-in did not answer; the file stays, with its header only when empty.
-# gather_stand_in_log() collects the run folder's rows and the folds', in
-# that order, the folds' named, keeps only the run's methods, and always
-# writes metrics/stand_in_log.csv.
+# stand_in.csv: a new record replaces the row, a result the stand-in did not
+# answer for removes it, and the file stays, with its header only when
+# empty. gather_stand_in_log() collects the rows of the run folder, then
+# those of the outer folds (named "outer fold <i>, ..."), keeps only the
+# run's methods, leaves out the rows "none", and always writes
+# metrics/stand_in_log.csv. Below: a run folder with two outer folds.
 record_run <- file.path(tempdir(), "stand_in_record_run")
 unlink(record_run, recursive = TRUE)
 dir.create(file.path(record_run, "metrics"), recursive = TRUE)
@@ -545,6 +611,7 @@ stopifnot(identical(names(log_file), c("method", "where", "answered", "cause")),
           identical(log_file$where, c("tuning", "outer fold 2, test part")),
           identical(log_table$where, log_file$where))
 cat("PASS: gather_stand_in_log() lists the run folder's rows, then the folds', named, for the run's methods only, without the rows 'none'\n")
+# A run folder in which the stand-in never answered.
 empty_run <- file.path(tempdir(), "stand_in_record_empty")
 unlink(empty_run, recursive = TRUE)
 dir.create(file.path(empty_run, "metrics"), recursive = TRUE)
@@ -572,14 +639,17 @@ stopifnot(is.null(report_stand_in_answer(working_fit, rows_before, "glmnet", "te
 cat("PASS: report_stand_in_answer() warns and records an answer, and clears the record when there is none\n")
 
 # The other reports, one per kind of result. Each must warn, naming the
-# learner and the result, and write its row in stand_in.csv; or, when the
-# stand-in did not answer, give no warning and clear the row:
+# learner and the result, and write its row in stand_in.csv; when the
+# stand-in did not answer, it gives no warning and clears the row:
 #   report_tuning_stand_in()      - after tuning ("tuning"); in a fold's
 #                                   folder the warning names the fold;
 #   report_final_model_stand_in() - after the final fit ("final model");
-#   report_importance_skip()      - no importance for a failed fit;
+#   report_importance_skip()      - no importance for a failed fit (step 19
+#                                   calls it only then: it always warns);
 #   report_importance_stand_in()  - stand-in answers during the importance.
 # The learners and tunings are those of the sections above.
+# catch_warnings(): run expr; return its value and the texts of the warnings
+# it gave (muffled, so not printed).
 catch_warnings <- function(expr) {
   texts <- character()
   value <- withCallingHandlers(expr, warning = function(w) {
@@ -588,11 +658,15 @@ catch_warnings <- function(expr) {
   })
   list(value = value, warnings = texts)
 }
+# read_record(): the rows of <dir>/stand_in.csv, every column read as text.
+# reports_dir: a run folder with one outer fold's folder, outer_fold_03.
 read_record <- function(dir) read.csv(file.path(dir, "stand_in.csv"), colClasses = "character")
 reports_dir <- file.path(tempdir(), "stand_in_reports")
 unlink(reports_dir, recursive = TRUE)
 dir.create(file.path(reports_dir, "outer_fold_03"), recursive = TRUE)
 
+# report_tuning_stand_in(): in the run folder, in a fold's folder, and for a
+# tuning without answers.
 tuning_report <- catch_warnings(report_tuning_stand_in("debug", fallback_tuning, reports_dir))
 tuning_row <- read_record(reports_dir)
 stopifnot(length(tuning_report$warnings) == 1,
@@ -606,6 +680,7 @@ quiet_tuning <- catch_warnings(report_tuning_stand_in("debug", working_stand_in_
 stopifnot(length(quiet_tuning$warnings) == 0, nrow(read_record(reports_dir)) == 0)
 cat("PASS: report_tuning_stand_in() warns and records the tuning's answers, names a fold's tuning, and clears the record when there are none\n")
 
+# report_final_model_stand_in(): a failed final fit, then a good one.
 final_report <- catch_warnings(report_final_model_stand_in(failed_fit, "glmnet", reports_dir))
 final_row <- read_record(reports_dir)
 stopifnot(isTRUE(final_report$value), length(final_report$warnings) == 1,
@@ -616,6 +691,8 @@ good_final <- catch_warnings(report_final_model_stand_in(working_fit, "glmnet", 
 stopifnot(isFALSE(good_final$value), length(good_final$warnings) == 0, nrow(read_record(reports_dir)) == 0)
 cat("PASS: report_final_model_stand_in() warns and records a failed final fit, and clears the record after a good one\n")
 
+# report_importance_skip(); then report_importance_stand_in() on two failed
+# predictions, and on a good one.
 skip_report <- catch_warnings(report_importance_skip(failed_fit, "glmnet", reports_dir))
 skip_row <- read_record(reports_dir)
 stopifnot(length(skip_report$warnings) == 1,
@@ -638,26 +715,30 @@ cat("PASS: report_importance_skip() and report_importance_stand_in() warn and re
 
 # ── permutation importance: the stand-in's answers in worker processes ───────
 # iml's permutation importance (FeatureImp, step 19) makes most of its
-# predictions in worker processes, with copies of the model: the logs of those
-# copies, where mlr3 notes each answer of the stand-in, stay in the workers.
-# The prediction function of build_predict_probabilities() therefore sends the
-# log rows of each answer as a signal, and collect_stand_in_rows() gathers
-# them in this R process (both R/tabflux_prediction_helpers.R). The claims,
-# with a pipeline whose learner fails 30% of its predictions at random
+# predictions in worker processes, with copies of the model; the logs of
+# those copies, where mlr3 notes each answer of the stand-in, stay in the
+# workers. So the prediction function of build_predict_probabilities() sends
+# the log rows of each answer back as a signal, and collect_stand_in_rows()
+# gathers them in this R process (both R/tabflux_prediction_helpers.R).
+# Set-up: a pipeline whose learner fails 30% of its predictions at random
 # (classif.debug, error_predict = 0.3) behind the stand-in, on iris with the
-# target renamed "target" as in TabFlux's tasks:
-#   1. in two worker processes the rows sent back count the stand-in's
-#      answers, while the model's own log in this R process misses those made
-#      in the workers;
-#   2. the count is the same as in this R process alone, where the model's own
-#      log sees every prediction: nothing is lost on the way back. (The
-#      learner draws its failures from the random stream of each taxon, the
-#      same wherever the taxon is shuffled.)
+# target renamed "target" as in TabFlux's tasks. Claims:
+#   1. in two worker processes, the rows sent back count the stand-in's
+#      answers, while the model's own log in this R process misses those
+#      made in the workers;
+#   2. the count equals that of a run in this R process alone, where the
+#      model's own log sees every prediction: nothing is lost on the way
+#      back (iml gives each feature, a taxon in a run, its own random
+#      stream, so the same predictions fail wherever it is shuffled);
 #   3. report_importance_stand_in() warns and records them from those rows;
 #   4. the workers print no mlr3 log lines when this R process prints none
-#      (mlr3's log is switched off above): the function takes this session's
-#      threshold into them.
+#      (mlr3's log is switched off above): the prediction function takes
+#      this R session's log threshold into them.
 suppressMessages(library(iml))
+# The task, the model behind the stand-in, and iml's Predictor with the
+# prediction function of build_predict_probabilities(), as in step 19, but
+# without step 19's cache (cache_reference_predictions(); the SHAP section
+# below uses it).
 perm_data <- as.data.table(iris)
 setnames(perm_data, "Species", "target")
 perm_task <- as_task_classif(perm_data, target = "target", id = "iris_perm")
@@ -670,13 +751,15 @@ perm_predict <- build_predict_probabilities(perm_task$feature_names, perm_templa
 perm_x <- as.data.frame(perm_task$data(cols = perm_task$feature_names))
 perm_predictor <- Predictor$new(model = perm_model, data = perm_x, y = perm_task$truth(),
                                 predict.function = perm_predict, type = "prob")
-# One permutation importance, as step 19 runs it: the count of answers in the
-# rows sent back, and in the model's own log in this R process. With seed 4,
-# the first prediction, which FeatureImp makes in this R process before the
-# workers start, gets no answer from the stand-in, so the workers are the
-# first to read the stand-in messages: they have them only because
-# build_predict_probabilities() takes them with force() (without it, they
-# would look for stand_in_log_messages, which a worker does not have).
+# One permutation importance, as step 19 runs it (seed set right before
+# FeatureImp). Returns the stand-in's answers counted in the rows sent back
+# (sent_back) and in the model's own log in this R process (own_log), and
+# the rows themselves (log). With seed 4, the first prediction, which
+# FeatureImp makes in this R process before the workers start, gets no
+# answer, so the workers are the first to read the stand-in messages: they
+# have them only because build_predict_probabilities() takes them with
+# force() (without it, they would look for stand_in_log_messages, which a
+# worker does not have).
 permutation_with_stand_in <- function() {
   set.seed(4L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
   rows_before <- log_rows(perm_model)
@@ -690,23 +773,27 @@ future::plan(future::multisession, workers = 2)
 # keep it to check claim 4.
 worker_output <- capture.output(perm_in_workers <- permutation_with_stand_in())
 future::plan(future::sequential)
-# Run in this R process, FeatureImp has future attach every package loaded so
-# far (see the comment above future::plan() in step 19). One of them, ps
-# (tools to list processes), has a function ps() that would then hide
-# paradox's ps(), with which train_methods() builds the search spaces in the
-# sections below. So take the packages this run attaches off the search path
-# again.
+# Run in this R process, FeatureImp has future attach every package loaded
+# so far (see the comment above future::plan(sequential) in step 19). One of
+# them, ps (tools to list processes), has a function ps() that would then
+# hide paradox's ps(), with which train_methods() builds the search spaces
+# in the sections below. So take the packages this run attaches off the
+# search path again.
 attached_before <- search()
 perm_in_session <- permutation_with_stand_in()
 for (attached in setdiff(search(), attached_before)) detach(attached, character.only = TRUE)
+# Claim 1.
 stopifnot(perm_in_workers$sent_back > 0, perm_in_workers$own_log == 0)
 cat(sprintf("PASS: in two worker processes, %d answers of the stand-in come back; the model's own log saw %d of them\n",
             perm_in_workers$sent_back, perm_in_workers$own_log))
+# Claim 4.
 stopifnot(!any(grepl("[mlr3]", worker_output, fixed = TRUE)))
 cat("PASS: the workers print no mlr3 log lines, like this R process\n")
+# Claim 2.
 stopifnot(perm_in_session$sent_back == perm_in_session$own_log,
           perm_in_workers$sent_back == perm_in_session$sent_back)
 cat("PASS: the same count as in this R process alone, where the model's own log sees every prediction\n")
+# Claim 3.
 perm_report <- catch_warnings(report_importance_stand_in(perm_in_workers$log, 0L, "debug", reports_dir,
                                                          "permutation importance"))
 perm_row <- read_record(reports_dir)
@@ -718,24 +805,29 @@ stopifnot(perm_report$value == perm_in_workers$sent_back, length(perm_report$war
 cat("PASS: report_importance_stand_in() warns and records the answers sent back\n")
 
 # ── SHAP: the stand-in's answers in worker processes ─────────────────────────
-# For the R learners with more than one thread, step 19 shares the samples
-# SHAP explains out to worker processes (build_explain_sample(),
-# R/tabflux_prediction_helpers.R), where, as for permutation importance, the
-# logs of the copies of the model stay. Step 19 therefore counts the
-# stand-in's answers the same way: it runs the stored prediction of the
-# whole table, and then the samples, inside collect_stand_in_rows(), on both
-# paths. The claims, with the pipeline above that fails 30% of its
-# predictions at random:
-#   1. in two worker processes the rows sent back count the stand-in's
+# For the R learners with execution.num_threads above 1, step 19 shares the
+# samples SHAP explains out to worker processes (build_explain_sample(),
+# R/tabflux_prediction_helpers.R); as for permutation importance, the logs
+# of the model copies stay there. Step 19 therefore runs the stored
+# prediction of the whole table, then the samples, inside
+# collect_stand_in_rows(), on both paths. With the pipeline above (30% of
+# its predictions fail at random), claims:
+#   1. in two worker processes, the rows sent back count the stand-in's
 #      answers, while the model's own log in this R process sees only the
 #      answer to the stored prediction, which is made here;
-#   2. the count is the same as in this R process alone, where the model's
-#      own log sees every prediction (each sample starts from its own seed,
-#      so the same predictions fail wherever it runs);
+#   2. the count equals that of a run in this R process alone, where the
+#      model's own log sees every prediction (each sample starts from its
+#      own seed, so the same predictions fail wherever it runs);
 #   3. report_importance_stand_in() warns and records them from those rows.
 # With seed 1 the stored prediction fails, and of the six samples below,
 # those at rows 2, 59 and 120 do (found by trying): 4 answers in all.
 shap_positions <- c(2L, 30L, 59L, 81L, 120L, 133L)   # rows of perm_x to explain, like step 19's shap_row_ids
+# SHAP of the samples at shap_positions, as step 19 computes it: the stored
+# prediction first, then the samples, in worker processes (in_workers TRUE,
+# under the plan the caller set) or one after another in this R process.
+# Returns the stand-in's answers counted in the rows sent back (sent_back),
+# in the model's own log (own_log) and for the stored prediction alone
+# (reference_answers), and the rows (log).
 shap_with_stand_in <- function(in_workers) {
   cached <- cache_reference_predictions(perm_predict, perm_x)
   predictor <- Predictor$new(model = perm_model, data = perm_x, y = perm_task$truth(),
@@ -756,17 +848,21 @@ shap_with_stand_in <- function(in_workers) {
   list(sent_back = stand_in_calls_in_log(sent_back), own_log = stand_in_calls(perm_model, rows_before),
        reference_answers = stand_in_calls_in_log(reference_run$log), log = sent_back)
 }
+# Once in two worker processes, once in this R process alone.
 future::plan(future::multisession, workers = 2)
 shap_in_workers <- shap_with_stand_in(in_workers = TRUE)
 future::plan(future::sequential)
 shap_in_session <- shap_with_stand_in(in_workers = FALSE)
+# Claim 1.
 stopifnot(shap_in_workers$reference_answers == 1, shap_in_workers$sent_back == 4,
           shap_in_workers$own_log == shap_in_workers$reference_answers)
 cat(sprintf("PASS: SHAP in two worker processes: %d answers of the stand-in come back; the model's own log saw %d of them (the stored prediction's)\n",
             shap_in_workers$sent_back, shap_in_workers$own_log))
+# Claim 2.
 stopifnot(shap_in_session$sent_back == shap_in_session$own_log,
           shap_in_workers$sent_back == shap_in_session$sent_back)
 cat("PASS: the same count as for SHAP in this R process alone, where the model's own log sees every prediction\n")
+# Claim 3.
 shap_report <- catch_warnings(report_importance_stand_in(shap_in_workers$log, 0L, "debug", reports_dir, "SHAP"))
 shap_row <- read_record(reports_dir)
 stopifnot(shap_report$value == shap_in_workers$sent_back, length(shap_report$warnings) == 1,
@@ -793,42 +889,50 @@ cat("PASS: the warnings name a fold's results, count with the right noun, and sh
 
 # ── one random stream per learner ────────────────────────────────────────────
 # Every learner tunes and refits from its own seed (learner_seed()), derived
-# from the stage's seed and the learner's NAME. Checked here: the seeds are
+# from the stage seed and the learner's name, so its results do not depend
+# on the other learners picked or on their order. Checked: the seeds are
 # distinct and fixed, every learner TabFlux offers has one, the generator
-# kind is pinned, and - the point of it all - a learner's tuning and refit come
-# out identical whether or not another learner was tuned before it in the same
-# stage, and whether its tuning ran in this call or was read back from disk.
+# kind is pinned, and a learner's tuning and refit are identical whether or
+# not another learner was tuned before it in the same stage, and whether its
+# tuning ran in this call or was read back from disk.
+# First the seeds of every learner in the table, from stage seed 242.
 all_seeds <- unlist(lapply(names(learner_seed_numbers), function(m)
   c(learner_seed(242L, m, "tune"), learner_seed(242L, m, "refit"))))
 stopifnot(!anyDuplicated(all_seeds), all(all_seeds > 242L), all(all_seeds - 242L < 100L))
 cat("PASS: every learner gets two distinct seeds, all within 100 of the stage seed\n")
+# A learner's seed = stage seed + 10 x its number in learner_seed_numbers
+# (+ 1 for the refit); ranger is number 4: 242 + 40 = 282, refit 283.
 stopifnot(identical(learner_seed(242L, "ranger", "tune"), 282L),
           identical(learner_seed(242L, "ranger", "refit"), 283L))
 cat("PASS: a learner's seed is fixed by its name (ranger: stage + 40, refit stage + 41)\n")
-# The list of offered learners (all_methods) is defined in step 02 of the run
-# (scripts/steps/02_methods_and_libraries.R; it was the notebook's "sourcing
-# pkgs" chunk). Read it from there.
+# The learners TabFlux offers (all_methods) are listed in step 02
+# (scripts/steps/02_methods_and_libraries.R): read the list from there.
 step_lines <- readLines(file.path("scripts", "steps", "02_methods_and_libraries.R"))
 list_start <- grep("^all_methods <- list\\(", step_lines)
 list_end <- list_start + which(grepl("^\\)", step_lines[(list_start + 1):length(step_lines)]))[1]
 offered_methods <- sub("^\\s*([a-z0-9_]+)\\s*=.*$", "\\1", step_lines[(list_start + 1):(list_end - 1)])
-# every offered learner needs a number; the table may hold more (the
-# featureless dummy model the tests use, and retired learners, whose numbers
-# must never be handed out again)
+# Every offered learner needs a number. The table may hold more: featureless
+# (the dummy model the tests use) and any retired learner, whose number is
+# never handed out again.
 stopifnot(length(offered_methods) > 0, all(offered_methods %in% names(learner_seed_numbers)))
 cat("PASS: every learner step 02 offers (all_methods) has a seed number\n")
+# A learner missing from the table stops, with a pointer to the table.
 unknown_learner <- tryCatch(learner_seed(1L, "catboost"), error = function(e) conditionMessage(e))
 stopifnot(is.character(unknown_learner), grepl("learner_seed_numbers", unknown_learner))
 cat("PASS: a learner without a number stops with a pointer to the table\n")
+# set_learner_seed() sets the generator kind as well as the seed: started
+# from another kind (L'Ecuyer-CMRG), it gives the same draws twice and
+# leaves Mersenne-Twister set.
 RNGkind("L'Ecuyer-CMRG")
 set_learner_seed(242L, "kknn", "tune"); draws_1 <- runif(5); kind_after <- RNGkind()[1]
 set_learner_seed(242L, "kknn", "tune"); draws_2 <- runif(5)
 stopifnot(identical(draws_1, draws_2), identical(kind_after, "Mersenne-Twister"))
 cat("PASS: set_learner_seed() repeats the same draws and pins the generator kind\n")
 
-# A small grouped table: 6 groups (fields) x 10 samples, two classes, 12 taxa
-# of which 2 carry the class signal. With 6 groups the inner resampling is
-# leave-one-group-out, as in the MetaFlux demo. kknn + ranger keep it quick.
+# A small grouped table: 6 groups (fields) x 10 samples, two classes, 12
+# taxa of which 2 carry the class signal. With 6 groups the inner folds are
+# leave-one-group-out, as in the amplicon demo. kknn and ranger keep it
+# quick.
 set.seed(7)
 n_toy <- 60
 toy <- as.data.frame(matrix(rnorm(n_toy * 12), n_toy, 12))
@@ -840,6 +944,9 @@ toy$group <- rep(sprintf("field%d", 1:6), each = 10)
 toy_task <- mlr3::as_task_classif(toy, target = "target", id = "toy")
 toy_task$set_col_roles("group", "group")
 toy_stats <- get_training_task_stats(toy_task)
+# tune_toy(): tune `methods` on the toy task with train_methods() into
+# folder `dir`, as step 13 does (here with fast tuning, the prior correction
+# on and stage seed 242); printed output is dropped.
 tune_toy <- function(methods, dir) {
   dir.create(dir, showWarnings = FALSE, recursive = TRUE)
   invisible(capture.output(train_methods(
@@ -855,8 +962,13 @@ tune_toy <- function(methods, dir) {
     assign_env = new.env(), prior_correction = TRUE, seed = 242L
   )))
 }
+# ranger_scores(), ranger_probs(): read back from `dir` the balanced
+# accuracy of every setting in ranger's tuning archive, and the
+# probabilities of its saved model on the toy task.
 ranger_scores <- function(dir) readRDS(file.path(dir, "ranger_tuned_instance.rds"))$archive$data$classif.bacc
 ranger_probs <- function(dir) readRDS(file.path(dir, "ranger_tuned_learner.rds"))$predict(toy_task)$prob
+# ranger tuned after kknn in one folder, and alone in another, from
+# different random states before the call.
 dir_both  <- file.path(tempdir(), "seeds_kknn_then_ranger")
 dir_alone <- file.path(tempdir(), "seeds_ranger_alone")
 unlink(c(dir_both, dir_alone), recursive = TRUE)
@@ -869,8 +981,9 @@ cat("PASS: ranger's tuning is the same with or without kknn tuned before it\n")
 probs_alone <- ranger_probs(dir_alone)
 stopifnot(identical(ranger_probs(dir_both), probs_alone))
 cat("PASS: ranger's refit model is the same with or without kknn tuned before it\n")
-# Re-render with the archive kept and the model gone: train_methods() refits
-# from the saved archive without tuning, and must give the same model.
+# A rerun with the archive kept and the model deleted: train_methods()
+# refits from the saved archive without tuning, and must give the same
+# model.
 invisible(file.remove(file.path(dir_alone, "ranger_tuned_learner.rds")))
 set.seed(5)
 tune_toy(c(ranger = "Random Forest"), dir_alone)
@@ -880,17 +993,17 @@ cat("PASS: a refit from the saved tuning archive gives the same model as the fir
 # ── an inner fold whose training part lacks a class is reported ──────────────
 # With dataset.group set, the inner (tuning) folds hold out whole groups and
 # are not stratified by class, so a class found in one group only is missing
-# from the training part of the fold that holds that group out. train_methods()
-# draws the inner folds, checks them (report_inner_folds_without_class()), and
-# only then tunes. Before 1.7.0 the check ran before the folds were drawn,
-# failed, and was silenced, so it never warned; with the check put back before
-# the folds are drawn, the first test below fails.
-# The toy table: 6 groups (fields) x 6 samples, classes a and b in every field,
-# class c (4 samples) in field 6 only. With 6 groups the inner folds are
-# leave-one-group-out, so 1 of the 6 trains without c. The same table without
-# the grouping column, stratified by class as step 09 sets it up, must give no
-# warning. kknn with the full grid (at most 5 values of k) keeps each tuning
-# to a few seconds.
+# from the training part of the fold that holds that group out.
+# train_methods() draws the inner folds, checks them
+# (report_inner_folds_without_class()) and only then tunes; checked before
+# the folds are drawn, the check could not run and the first test below
+# would fail.
+# The toy table: 6 groups (fields) x 6 samples, classes a and b in every
+# field, class c (4 samples) in field 6 only. With 6 groups the inner folds
+# are leave-one-group-out, so 1 of the 6 trains without c. The same table
+# without the grouping column, stratified by class as step 09 sets it up,
+# must give no warning. kknn with the full grid (at most 5 values of k)
+# keeps each tuning to a few seconds.
 set.seed(11)
 n_rare <- 36
 rare <- as.data.frame(matrix(rnorm(n_rare * 4), n_rare, 4))
@@ -905,13 +1018,14 @@ rare_plain_table <- rare[, setdiff(names(rare), "group")]
 rare_plain_task <- mlr3::as_task_classif(rare_plain_table, target = "target", id = "rare_plain")
 rare_plain_task$set_col_roles("target", c("target", "stratum"))
 
-# Tune one learner on one of these tasks with train_methods() and collect,
-# without printing them, the warnings and the notes (messages) it gives. An
-# error (glmnet cannot be fitted on a fold without a class) ends the tuning;
-# what was collected until then is kept.
-# The last five arguments are for the adasyn checks further down; their
-# defaults give the plain three-class tuning used first: no preprocessing,
-# no stand-in, the class-prior correction on.
+# Tune one learner on one of these tasks with train_methods(), into folder
+# `dir`, and collect, without printing them, the warnings and the notes
+# (messages) it gives. An error ends the tuning (glmnet cannot be fitted on
+# a fold without a class); what was collected until then is kept, with the
+# error text. The last five arguments are for the class-balancing checks
+# further down; their defaults give a plain multi-class tuning: no
+# preprocessing, no stand-in, the class-prior correction on.
+# Returns list(warnings, notes, error).
 tune_rare <- function(method, task, table, dir,
                       preprocessing_pipe = mlr3pipelines::po("nop"), preproc_params = list(),
                       learner_fallback = FALSE, target_type = "multi-class", prior_correction = TRUE) {
@@ -948,10 +1062,14 @@ tune_rare <- function(method, task, table, dir,
   )
   list(warnings = warning_texts, notes = note_texts, error = error_text)
 }
+# The expected start of the warning: 1 of the 6 leave-one-group-out folds
+# trains without c.
 rare_found_text <- "kknn, tuning: in 1 of 6 inner folds the training part has no sample of class c."
 rare_dir <- file.path(tempdir(), "inner_fold_classes")
 unlink(rare_dir, recursive = TRUE)
 
+# Grouped: exactly one such warning, with the advice to merge or drop such
+# classes, and no "could not run" note.
 grouped_run <- tune_rare("kknn", rare_grouped_task, rare, file.path(rare_dir, "grouped"))
 stopifnot(sum(startsWith(grouped_run$warnings, rare_found_text)) == 1,
           any(grepl("Merge or drop classes found in only one or two groups.", grouped_run$warnings, fixed = TRUE)),
@@ -972,6 +1090,7 @@ stopifnot(identical(resumed_rare_run$warnings, grouped_run$warnings),
           identical(unname(tools::md5sum(rare_instance_file)), saved_file_before))
 cat("PASS: a rerun that reads the saved tuning back gives the same warning, draws no random numbers and leaves the file as it was\n")
 
+# Without groups, stratified by class: no warning.
 plain_run <- tune_rare("kknn", rare_plain_task, rare_plain_table, file.path(rare_dir, "plain"))
 stopifnot(!any(grepl("the training part has no sample of", plain_run$warnings, fixed = TRUE)),
           !any(grepl("could not run", plain_run$notes, fixed = TRUE)),
@@ -986,10 +1105,10 @@ stopifnot(sum(startsWith(glmnet_rare_run$warnings, sub("^kknn", "glmnet", rare_f
           any(grepl("or set preprocessing.learner_fallback: true", glmnet_rare_run$warnings, fixed = TRUE)))
 cat("PASS: glmnet is warned before its first fit, with the advice to turn on preprocessing.learner_fallback\n")
 
-# The check on its own. In an outer fold's folder the warning names the fold,
-# and the check draws no random numbers. A check that cannot run (here: the
-# folds are not drawn yet) gives a note with the reason and no warning; before
-# 1.7.0 that case was silent.
+# The check on its own. In an outer fold's folder the warning names the
+# fold, and the check draws no random numbers. A check that cannot run
+# (here: the folds are not drawn yet) gives a note with the reason and no
+# warning.
 drawn_folds <- mlr3::rsmp("loo")$instantiate(rare_grouped_task)
 set.seed(6)
 random_state_before <- .Random.seed
@@ -1027,6 +1146,8 @@ cat("PASS: a class missing from the whole task is not reported for every inner f
 # stops with "Model is empty!"), which is always the case on a binary target;
 # the warning then says the run stops, as for glmnet. With two classes left
 # (the three-class toy) svm is fitted, and the warning says so.
+# The binary toy, used again further down: pos = the 4 samples of class c
+# (field 6 only), neg = all others.
 rare_binary <- rare
 rare_binary$target <- factor(ifelse(rare$target == "c", "pos", "neg"), levels = c("neg", "pos"))
 rare_binary_task <- mlr3::as_task_classif(rare_binary, target = "target", id = "rare_binary")
@@ -1041,16 +1162,17 @@ stopifnot(identical(svm_binary_check$value, 1L),
           grepl("svm is fitted on such a fold without that class", svm_three_class_check$warnings, fixed = TRUE))
 cat("PASS: svm on a fold left with a single class: the warning says the run stops; with two classes left it says svm is fitted\n")
 
-# With preprocessing.smote: adasyn, step 10 puts po("adas") into the
-# learner's graph. It cannot balance a training part that lacks one of the two
-# classes and stops there, before the learner is fitted, whatever the learner
-# (or, with preprocessing.learner_fallback, the stand-in answers). The warning
-# must say so, with the learner_fallback advice, also for kknn, which on its
-# own is fitted without the class. The rest of the advice depends on the
-# learner: kknn is fitted on such a fold under another balancing method, so
-# the warning offers preprocessing.smote none, smote or balance; glmnet stops
-# there whatever balancing runs before it, so the warning says so and leaves
-# preprocessing.smote out of the advice.
+# With preprocessing.smote: adasyn, step 10 puts ADASYN into the learner's
+# graph (PipeOpADASCapped, id "adas"; here po("adas"), which the check finds
+# by the same id). ADASYN cannot balance a training part that lacks one of
+# the two classes and stops there, before the learner is fitted, whatever
+# the learner (or, with preprocessing.learner_fallback, the stand-in
+# answers). The warning must say so, with the learner_fallback advice, also
+# for kknn, which on its own is fitted without the class. The rest of the
+# advice depends on the learner: kknn is fitted on such a fold under another
+# balancing method, so the warning offers preprocessing.smote none, smote or
+# balance; glmnet stops there whatever balancing runs before it, so the
+# warning says so and leaves preprocessing.smote out of the advice.
 adasyn_text <- "The class balancing of preprocessing.smote: adasyn cannot run on such a fold"
 adasyn_learner <- as_learner(po("adas") %>>% lrn("classif.kknn"))
 adasyn_check <- catch_warnings(report_inner_folds_without_class("kknn", rare_binary_task, binary_folds, rare_dir,
@@ -1072,22 +1194,27 @@ stopifnot(identical(adasyn_glmnet_check$value, 1L),
 cat("PASS: with adasyn and glmnet the warning says glmnet would stop there too, and leaves preprocessing.smote out of the advice\n")
 
 # The checks above hand the learner to report_inner_folds_without_class()
-# directly. In a run, train_methods() hands it over, from two places: before
+# directly. In a run, train_methods() hands it over from two places: before
 # a new tuning, and for a tuning read back from disk. If either passed no
-# learner (or the bare graph, which is not a GraphLearner), the warning would
-# lose the adasyn text and every check above would still pass. So tune kknn
-# on the binary toy with the graph step 10 builds on a grouped binary target:
-# the group role dropped, then po("adas"), its neighbour count fixed at 2.
+# learner, or the bare graph instead of the GraphLearner (the graph wrapped
+# as one learner), the warning would lose the adasyn text and every check
+# above would still pass. So tune kknn on the binary toy with the graph
+# step 10 builds for adasyn on a grouped binary target: the group role
+# dropped, then ADASYN (here po("adas"), as above), its neighbour count
+# fixed at 2.
 #   - With preprocessing.learner_fallback false, the check warns before the
-#     first fit; adas then stops the tuning on the fold without pos (that
-#     error is adas's own behaviour and is not checked).
+#     first fit; ADASYN then stops the tuning on the fold without pos (its
+#     own behaviour, not checked).
 #   - With learner_fallback true, the stand-in answers for that fold and the
 #     tuning is saved; a rerun into the same folder reads it back and must
 #     warn the same way.
+# adasyn_pipe() and adasyn_params: the graph of that run and its only tuned
+# setting, K, fixed at 2.
 adasyn_pipe <- function() {
   po("colroles", new_role = list(group = character(0))) %>>% po("adas")
 }
 adasyn_params <- list(adas.K = p_int(2L, 2L))
+# tune_rare() for kknn on the binary toy with that graph, into `dir`.
 tune_rare_adasyn <- function(dir, learner_fallback) {
   tune_rare("kknn", rare_binary_task, rare_binary, dir,
             preprocessing_pipe = adasyn_pipe(), preproc_params = adasyn_params,
@@ -1134,13 +1261,13 @@ cat("PASS: two missing classes: the warning counts the folds that lack at least 
 
 # A fold whose training part keeps a single sample of a class: glmnet needs
 # at least two samples of each class and stops there ("1 or 0
-# observations"); svm, kknn, ranger, xgboost and mlp are fitted. Up to 1.7.0
-# the check counted only classes with no sample, so glmnet stopped without
-# a warning. Here class c has its 4 samples in field 6 and one more in
-# field 5: the leave-one-group-out fold that holds out field 6 keeps that
-# one sample, and no fold lacks c (the returned number stays 0). With
-# po("classbalancing") (preprocessing.smote: balance) in front, the sample
-# is copied and glmnet is fitted, so there is no warning.
+# observations"), which a count of missing classes alone would not catch;
+# svm, kknn, ranger, xgboost and mlp are fitted. Here class c has its 4
+# samples in field 6 and one more in field 5: the leave-one-group-out fold
+# that holds out field 6 keeps that one sample, and no fold lacks c (the
+# returned number stays 0). With po("classbalancing") (preprocessing.smote:
+# balance) in front, the sample is copied and glmnet is fitted, so there is
+# no warning.
 one_left <- rare
 one_left$target[one_left$group == "field5"][1] <- "c"
 one_left_task <- mlr3::as_task_classif(one_left, target = "target", id = "one_left")
@@ -1166,12 +1293,13 @@ cat("PASS: in a tuning, glmnet is warned about the single sample before it stops
 
 # ── the warning about an outer fold whose training part lacks a class ────────
 # run_outer_evaluation() (R/tabflux_evaluation_helpers.R) gives it with the
-# text of outer_fold_class_warning_text(). Up to 1.7.0 it said only that the
-# class's samples are scored wrong. On such a training part glmnet, svm left
-# with a single class and every learner with preprocessing.smote: adasyn stop
-# the run, and the check for inner folds says nothing there, so the warning
-# must name them, quote their errors and give the advice of the inner warning
-# (tested above). With no learner that stops, the text stays as it was.
+# text of outer_fold_class_warning_text(). On such a training part glmnet,
+# svm left with a single class and every learner with preprocessing.smote:
+# adasyn stop the run, and the inner-fold check says nothing there (the
+# class is missing from the whole training part). So the warning names
+# them, quotes their errors and gives the inner warning's advice (tested
+# above). With no learner that stops, it keeps its short form: what was
+# found and what to change.
 text_before_outer_advice <- "Outer fold 2: class(es) c occur in the held-out part but not in the training part; every such sample will be scored wrong. Add groups that carry them, or raise preprocessing.min_samples_per_class."
 outer_kknn_ranger <- outer_fold_class_warning_text(2L, "c", 2L, c("kknn", "ranger"))
 outer_three_classes <- outer_fold_class_warning_text(2L, "c", 2L, c("glmnet", "kknn", "svm"))
@@ -1213,10 +1341,10 @@ cat("PASS: the outer-fold warning about a single sample names glmnet; without gl
 # balancing and the search ranges of its settings, named
 # "<pipeop id>.<parameter>". A name the pipeop does not have is not an error
 # in a tuning: mlr3tuning sets it without checking and the pipeop never sees
-# it. Up to 1.7.0 step 10 tuned "blsmote.dup_size", while po("blsmote") calls
-# that setting dupSize, so the tuning searched a setting with no effect. The
-# names are read from the step file itself (every argument name that starts
-# with smote., blsmote. or adas.), so a new or renamed setting is checked too.
+# it, so the tuning would search a setting with no effect (po("blsmote"),
+# for one, calls its new-sample count dupSize, not dup_size). The names are
+# read from the step file itself (every argument name that starts with
+# smote., blsmote. or adas.), so a new or renamed setting is checked too.
 step10_file <- file.path("scripts", "steps", "10_prepare_modeling_inputs.R")
 step10_tokens <- utils::getParseData(parse(step10_file, keep.source = TRUE))
 balancing_setting_names <- unique(step10_tokens$text[step10_tokens$token == "SYMBOL_SUB" &
@@ -1233,15 +1361,19 @@ for (setting_name in balancing_setting_names) {
 stopifnot(length(balancing_setting_names) >= 6, length(unknown_settings) == 0)
 cat("PASS: every balancing setting step 10 tunes (smote.K, blsmote.dupSize, adas.K, ...) is a setting of its pipeop\n")
 
-# blsmote's balancing (Borderline-SMOTE, smotefamily) stops whenever a
-# training part has K or fewer minority samples near the class border, which
-# the tuning cannot avoid; step 10 therefore stops a run in which blsmote would
-# balance, and names the methods that work. Where it would not balance, the
-# run goes on as before: on three classes blsmote becomes "balance", on even
-# classes "none". Step 10 is run here as the step runner runs it, in one
-# environment that holds what the earlier steps would have made (a small
-# table with two taxa) and the settings of step 03.
+# Borderline-SMOTE (preprocessing.smote: blsmote, smotefamily) stops
+# whenever a training part has K or fewer minority samples near the class
+# border, which the tuning cannot avoid; so step 10 stops a run in which
+# blsmote would balance, and names the methods that work. Where it would
+# not balance, the run goes on: on three classes blsmote becomes "balance",
+# on even classes "none". Step 10 runs here with sys.source(), in a new
+# environment that holds what the earlier steps would have made (task_train,
+# dataset_attr and tab: a small table with two taxa) and the settings of
+# step 03.
 suppressMessages(library(ggplot2))   # step 10 draws the class bar chart with ggplot2
+# run_step10(): run step 10 for one preprocessing.smote value and one
+# target. Returns the environment after the step, or the error that stopped
+# it.
 run_step10 <- function(smote_setting, target_values, prior_correction = FALSE) {
   set.seed(4)
   step_table <- data.frame(taxon01 = rnorm(length(target_values)), taxon02 = rnorm(length(target_values)),
@@ -1262,11 +1394,14 @@ run_step10 <- function(smote_setting, target_values, prior_correction = FALSE) {
     step_env
   }, error = function(e) e)
 }
+# blsmote where it would balance (binary, 40 : 10): the run stops.
 blsmote_uneven <- run_step10("blsmote", c(rep("neg", 40), rep("pos", 10)))
 stopifnot(inherits(blsmote_uneven, "error"),
           startsWith(conditionMessage(blsmote_uneven), "preprocessing.smote = 'blsmote' cannot be used"),
           grepl("Set preprocessing.smote to smote, adasyn or balance.", conditionMessage(blsmote_uneven), fixed = TRUE))
 cat("PASS: step 10 stops a run in which blsmote would balance, and names smote, adasyn and balance\n")
+# blsmote where it would not balance (three classes, even classes), and
+# smote on the uneven target: the run goes on.
 blsmote_three_classes <- run_step10("blsmote", c(rep("a", 40), rep("b", 10), rep("c", 10)))
 blsmote_even <- run_step10("blsmote", c(rep("neg", 25), rep("pos", 25)))
 smote_uneven <- run_step10("smote", c(rep("neg", 40), rep("pos", 10)))
@@ -1276,17 +1411,19 @@ stopifnot(is.environment(blsmote_three_classes), identical(blsmote_three_classes
 cat("PASS: blsmote on three classes still becomes balance and on even classes none, and smote still runs\n")
 
 # ── class balancing that lowers K where a training part keeps few samples ───
-# SMOTE and ADASYN (smotefamily, inside po("smote") and po("adas")) make each
-# new sample between a sample of the smaller class and one of its K nearest
-# neighbours in that class, so they need K + 1 such samples. With K or fewer
-# they can make rows of missing values, on which glmnet, kknn, svm and mlp
-# stop and ranger and xgboost are fitted without a word. Up to 1.7.0 step 10
-# tuned K from 2 up to 5 with po("smote") and po("adas"), although the
-# training part of a fold can keep fewer samples. Step 10 now uses
-# PipeOpSmoteCapped and PipeOpADASCapped (R/tabflux_training_helpers.R),
-# which lower K to the samples minus one in such a fit, or leave the part
-# unbalanced when there are too few even for the smallest K (SMOTE 1,
-# ADASYN 2). The toy tasks: 40 samples "neg" and a few "pos".
+# SMOTE and ADASYN (smotefamily, inside po("smote") and po("adas")) make
+# each new sample between a sample of the smaller class and one of its K
+# nearest neighbours in that class, so they need K + 1 such samples. With K
+# or fewer they can make rows of missing values, on which glmnet, kknn, svm
+# and mlp stop and ranger and xgboost are fitted without a word. Step 10
+# tunes K from 2 up to at most 5, but the training part of a fold can keep
+# fewer samples. So step 10 uses PipeOpSmoteCapped and PipeOpADASCapped
+# (R/tabflux_training_helpers.R), which lower K to the samples minus one in
+# such a fit, or leave the part unbalanced when there are too few even for
+# the smallest K (SMOTE 1, ADASYN 2). The toy tasks: 40 samples "neg" and a
+# few "pos" (balancing_task()).
+# balancing_task(): two taxa, 40 samples "neg" and n_pos samples "pos"
+# (fixed seed).
 balancing_task <- function(n_pos) {
   set.seed(21)
   balancing_table <- data.frame(taxon01 = rnorm(40 + n_pos), taxon02 = rnorm(40 + n_pos),
@@ -1299,8 +1436,8 @@ balanced_rows <- function(pipeop, task) {
   pipeop$train(list(task$clone(deep = TRUE)))[[1]]$data()
 }
 # With enough samples (10 "pos", K = 5) the rows are exactly those of
-# po("smote") and po("adas"): a run in which every fit had enough samples
-# keeps its numbers.
+# po("smote") and po("adas"): where K fits, the capped pipeops change
+# nothing.
 task_pos10 <- balancing_task(10)
 stopifnot(identical(balanced_rows(PipeOpSmoteCapped$new(param_vals = list(K = 5, dup_size = 2)), task_pos10),
                     balanced_rows(po("smote", K = 5, dup_size = 2), task_pos10)),
@@ -1337,6 +1474,8 @@ stopifnot(inherits(smote_uneven$training_preprocessing_pipe$pipeops[["smote"]], 
 cat("PASS: step 10 builds the graph with PipeOpSmoteCapped and PipeOpADASCapped, ids smote and adas\n")
 # The fits of a tuning run in worker processes, where these helpers are not
 # sourced: the pipeop must work there from what the learner carries.
+# capped_learner(k): kknn behind PipeOpSmoteCapped with smote.K = k, as one
+# pipeline learner (used again by the notes below).
 capped_learner <- function(k) {
   graph_learner <- mlr3::as_learner(PipeOpSmoteCapped$new() %>>% mlr3::lrn("classif.kknn", predict_type = "prob"))
   graph_learner$param_set$values$smote.K <- k
@@ -1351,14 +1490,14 @@ cat("PASS: a learner holding PipeOpSmoteCapped is fitted in a worker process wit
 # The notes. The fits run in worker processes, so the notes come from the
 # main R process: report_inner_folds_without_class() gives one per tuning
 # when some inner folds keep too few samples for the largest K tried
-# (inner_folds_k_note_text()), and run_outer_evaluation() one per learner and
-# outer fold whose refit lowers the chosen K (outer_fold_k_note_text()). On
-# the grouped binary toy above (pos: 4 samples, all in field 6, 6 fields),
-# the 5 leave-one-group-out folds that keep pos keep 4 samples of it, too
-# few for K = 5; the fold without pos is the missing-class warning's case.
-# The notes an expression gives (report_note() outside a report is an R
-# message, whose text ends with a newline, dropped here); its warnings are
-# muffled.
+# (inner_folds_k_note_text()), and run_outer_evaluation() one per learner
+# and outer fold whose refit lowers the chosen K (outer_fold_k_note_text()).
+# On the binary toy above (pos: 4 samples, all in field 6, 6 fields), the 5
+# leave-one-group-out folds that keep pos keep 4 samples of it, too few for
+# K = 5; the fold without pos is the missing-class warning's case.
+# catch_notes(): the notes an expression gives, as texts (report_note()
+# outside a report is an R message, whose text ends with a newline, dropped
+# here); its warnings are muffled.
 catch_notes <- function(expr) {
   texts <- character()
   value <- withCallingHandlers(suppressWarnings(expr), message = function(m) {
@@ -1367,7 +1506,11 @@ catch_notes <- function(expr) {
   })
   texts
 }
+# A search space with smote.K only, from 2 to largest_k.
 k_search_space <- function(largest_k) paradox::ps(smote.K = paradox::p_int(2L, largest_k))
+# The note comes for the capped learner with K up to 5; none without a
+# search space, with K up to 3 (4 samples are enough), or with po("smote"),
+# which does not lower K.
 binary_k_notes <- catch_notes(report_inner_folds_without_class("kknn", rare_binary_task, binary_folds, rare_dir,
                                                                 learner = capped_learner(2L), search_space = k_search_space(5L)))
 binary_k_text <- "kknn, tuning: in 5 of 6 inner folds the training part keeps only 4 samples of its smaller class, too few for the class balancing of preprocessing.smote: smote with K up to 5, which needs K + 1 of them. In those folds a larger K is lowered to the number of samples minus one."
@@ -1382,7 +1525,8 @@ stopifnot(identical(binary_k_notes, binary_k_text),
 cat("PASS: the note on K counts the inner folds with too few samples for the largest K tried; no search space, a K that fits or po('smote') give none\n")
 # pos with 1 sample in field 5 and 2 in field 6: the fold that holds out
 # field 6 keeps a single sample, so the note adds that such a part is left
-# unbalanced (ADASYN: two samples or fewer).
+# unbalanced (ADASYN: two samples or fewer). adas_learner: kknn behind
+# PipeOpADASCapped.
 few_pos <- rare_binary
 few_pos$target <- factor(rep("neg", nrow(few_pos)), levels = c("neg", "pos"))
 few_pos$target[few_pos$group == "field5"][1] <- "pos"
@@ -1414,15 +1558,19 @@ stopifnot(identical(outer_fold_k_note_text(2L, "kknn", capped_learner(4L), task_
 cat("PASS: the outer-fold note names the fold, the chosen K and the K used, and is left out where K fits\n")
 # In a tuning: train_methods() hands the search space to the check before a
 # new tuning and for a tuning read back from disk. Tuned with K from 2 to 5
-# on the grouped binary toy, kknn is fitted on every fold; with po("smote")
-# instead, rows of missing values could stop it. dup_size (new samples per
-# real one) is fixed at 1, the lowest value step 10 tunes: with its default,
-# 0 ("enough to balance the classes"), SMOTE stops with "invalid arguments"
-# on the fold left with a single class (the missing-class warning's case),
-# with po("smote") as before.
+# on the binary toy, kknn is fitted on every fold (with po("smote") instead,
+# rows of missing values could stop it). dup_size (new samples per real one)
+# is fixed at 1, the lowest value step 10 tunes: with its default, 0
+# ("enough to balance the classes"), SMOTE stops with "invalid arguments" on
+# the fold left with a single class (the missing-class warning's case),
+# which PipeOpSmoteCapped hands to po("smote") unchanged.
+# capped_smote_pipe(): the graph step 10 builds for smote on a grouped task,
+# with dup_size fixed at 1.
 capped_smote_pipe <- function() {
   po("colroles", new_role = list(group = character(0))) %>>% PipeOpSmoteCapped$new(param_vals = list(dup_size = 1L))
 }
+# tune_rare() for kknn on the binary toy with that graph, K from 2 to 5,
+# into `dir`.
 tune_rare_capped <- function(dir) {
   tune_rare("kknn", rare_binary_task, rare_binary, dir,
             preprocessing_pipe = capped_smote_pipe(), preproc_params = list(smote.K = p_int(2L, 5L)),
@@ -1438,14 +1586,14 @@ cat("PASS: a tuning with K up to 5 on folds with 4 samples runs through, with th
 
 # ── with learner_fallback, the packages of a run do not trip the stand-in ────
 # A run loads mlr3fselect (step 02), which adds a column role
-# ("always_included") to every task. TabFlux 1.6.0 and earlier ran every
-# learner but TabPFN behind the stand-in in a new R process ("callr"), which
-# for a prediction does not load mlr3fselect and so does not know that role:
-# the first steps of the preprocessing pipeline (ppl("robustify") and
-# po("colapply"), as step 10 builds them) then failed at every prediction,
-# and the stand-in answered all of them. With the net of
-# set_stand_in() ("evaluate") the pipeline must predict on its own. Loaded at
-# the end of the file: the role is then on every task made after this line.
+# ("always_included") to every task. set_stand_in() runs the pipeline in
+# this R session (safety net "evaluate"), where mlr3fselect is loaded. Run
+# in a new R process instead ("callr"), a prediction does not load
+# mlr3fselect, the role is unknown there, and the first steps of the
+# preprocessing pipeline (ppl("robustify") and po("colapply"), as step 10
+# builds them) fail at every prediction, so the stand-in answers all of
+# them. Here the pipeline must fit and predict on its own. Loaded at the end
+# of the file: the role is then on every task made after this line.
 suppressMessages(library(mlr3fselect))
 role_task <- tsk("sonar")
 stopifnot("always_included" %in% names(role_task$col_roles))
@@ -1463,18 +1611,18 @@ cat("PASS: with mlr3fselect loaded, the preprocessing pipeline behind the stand-
 
 # ── with dataset.pta, parallel workers know mlr3fairness's column role ───────
 # A run with dataset.pta loads mlr3fairness (step 02), which adds the column
-# role "pta" to every task. Before each fit in a parallel worker, mlr3 has the
-# worker load the packages on mlr_reflections$loaded_packages, and mlr3fairness
-# does not put itself there: the workers did not know the role, the steps of
-# ppl("robustify") rejected the task (they rewrite its column roles), and
-# every parallel tuning fit of such a graph failed. Step 02 now calls
-# add_mlr3_worker_package("mlr3fairness"). resample() runs its folds in the
-# workers the way tuning does (both go through mlr3's benchmark machinery, on
-# the future plan set here: 2 worker processes). First the failure without
-# the helper, which shows that the folds really run in workers that lack the
-# package; then the same folds with it, plain and behind the stand-in, which
-# must not answer. Loaded at the end of the file, after mlr3fselect: the role
-# is then on every task made after this line.
+# role "pta" to every task. Before each fit in a parallel worker, mlr3 has
+# the worker load the packages on mlr_reflections$loaded_packages, and
+# mlr3fairness does not put itself there. Without it, the workers do not
+# know the role, the steps of ppl("robustify") reject the task (they rewrite
+# its column roles), and every parallel fit of such a graph fails; so
+# step 02 calls add_mlr3_worker_package("mlr3fairness"). resample() runs its
+# folds in the workers the way tuning does (both go through mlr3's benchmark
+# machinery, on the future plan set here: 2 worker processes). First the
+# failure without the helper, which shows that the folds really run in
+# workers that lack the package; then the same folds with it, plain and
+# behind the stand-in, which must not answer. Loaded at the end of the file,
+# after mlr3fselect: the role is then on every task made after this line.
 suppressMessages(library(mlr3fairness))
 pta_task <- tsk("sonar")
 stopifnot("pta" %in% names(pta_task$col_roles))
@@ -1488,6 +1636,7 @@ without_helper <- suppressWarnings(tryCatch(resample(pta_task, pta_pipeline, pta
 stopifnot(inherits(without_helper, "error"),
           grepl("extra elements {'pta'}", conditionMessage(without_helper), fixed = TRUE))
 cat("PASS: without mlr3fairness on mlr3's list, parallel workers reject a task with the 'pta' role\n")
+# With the helper: the same folds, plain and behind the stand-in.
 add_mlr3_worker_package("mlr3fairness")
 stopifnot("mlr3fairness" %in% mlr_reflections$loaded_packages)
 with_helper <- resample(pta_task, pta_pipeline, pta_folds)
@@ -1496,6 +1645,7 @@ pta_behind_stand_in <- set_stand_in(pta_pipeline$clone(deep = TRUE), TRUE)
 with_stand_in <- resample(pta_task, pta_behind_stand_in, pta_folds)
 stopifnot(nrow(with_stand_in$errors) == 0)
 cat("PASS: with add_mlr3_worker_package(), the same folds run in the workers, also behind the stand-in, which does not answer\n")
+# Back to no worker processes.
 future::plan(future::sequential)
 
 cat("\nAll training-helper tests passed.\n")
