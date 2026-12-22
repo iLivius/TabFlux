@@ -159,10 +159,11 @@ docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   release (metadata and 107 profiles), 5.3 MB for the demo's 18 datasets, plus the
   [TabPFN weights](../getting-started/installation.md#tabpfn-weights). The run folder
   takes 557 MB for the full run and 74 MB for the demo (1 MB = 1,000,000 bytes).
-- **Memory.** Peak memory was not measured. It grows with the number of parallel workers, each a separate
-  R process with its own copy of the data. With less memory, lower `execution.num_jobs`
-  (tuning, steps 13–14) or `execution.num_threads` (SHAP, step 19); what a killed run or
-  worker prints: [Memory, workers and run time](../troubleshooting.md#memory-workers-and-run-time).
+- **Memory.** The demo held up to 11.3 GB on 16 threads; the full run was not measured. Memory
+  grows with the number of parallel workers, each a separate R process with its own copy of
+  the data. With less memory, lower `execution.num_jobs` (tuning, steps 13–14) or
+  `execution.num_threads` (SHAP, step 19); what a killed run or worker prints:
+  [Memory, workers and run time](../troubleshooting.md#memory-workers-and-run-time).
 
 ## Practicalities
 

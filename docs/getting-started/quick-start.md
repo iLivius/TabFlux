@@ -52,12 +52,18 @@ cached, no key is needed ([TabPFN weights](installation.md#tabpfn-weights)).
 | chance level of balanced accuracy (the mean of the per-class recalls) | 1/4 = 0.250 | 1/2 = 0.500 |
 | SHAP: training samples explained | 100 | 30 |
 | run time | 7 min (cFMD download already cached) | 31 min |
+| most memory held, on 16 threads | 11.3 GB | 9.8 GB |
 
 SGB = species-level genome bin, MetaPhlAn's species unit; ASV = amplicon sequence variant, one
 exact sequence. Selection is repeated in every outer fold, so taxa kept differ between folds
 and from the final model. Run time = wall clock of the whole `docker run` on one GPU
 ([the workstation](../cfmd/running.md#what-it-costs)). Taxa kept and run time: cFMD demo
 (cFMD v1.3.2, SGB) and amplicon demo (PRJNA562911, genus), TabFlux 1.7.0, one run each.
+Memory = all R and Python processes of the run together, read every 5 s, in one run each on 16
+of the workstation's 32 threads. The cFMD demo needs the most while its 16 tuning workers run,
+about 0.6 GB each, so fewer threads (`execution.num_threads`) need less memory; the amplicon
+demo while SHAP explains TabPFN, in one process at a time whatever the number of threads
+([Memory, workers and run time](../troubleshooting.md#memory-workers-and-run-time)).
 
 ## What just happened
 

@@ -248,8 +248,10 @@ training table; while it explains a sample it needs iml's table of 2 ×
 `shap_sample_size` × taxa rows, one column per taxon. Memory grows with
 `shap_sample_size` and with the square of the taxa explained: small with feature
 selection (`preprocessing.selecting: true`, as shipped), large without (906 genera in
-the amplicon demo). Where memory is short, lower `num_threads`, `shap_sample_size` or
-the number of taxa.
+the amplicon demo). Selection can also keep many taxa: with 904 taxa in the final model
+(random forest, SGB level, three cFMD v1.3.2 datasets) and four workers, a run needed more
+than 16 GB at 20 draws and 7 GB at 5. Where memory is short, lower `num_threads`,
+`shap_sample_size` or the number of taxa.
 
 SHAP's data count twice against `execution.future_globals_max_gb`, so step 19 uses
 workers only when the limit exceeds twice their size plus 1 MB; otherwise it falls back

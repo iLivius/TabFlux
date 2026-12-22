@@ -90,8 +90,12 @@ jobs:
       # - Random forest only: without a TabPFN licence token every TabPFN fit
       #   fails and the run stops by design, so this run says nothing about
       #   TabPFN.
-      # - SHAP cut to 20 explained samples and 20 draws per SHAP value (10 each
+      # - SHAP cut to 20 explained samples and 5 draws per SHAP value (10 each
       #   for TabPFN): this tests that SHAP runs, not its ranking of the taxa.
+      #   Few draws also keep the memory low. The final model of this small run
+      #   has 904 taxa, and SHAP's table grows with the draws and with the square
+      #   of the taxa, once in each of the four worker processes: with 20 draws
+      #   the run needs more than the 16 GB this runner has, with 5 draws 7 GB.
       # - dataset.version "ci" marks the output folder names.
       # GITHUB_TOKEN: listing the cFMD release is a GitHub API call, limited to
       # 60 per hour per IP address without a token, which a shared cloud runner
@@ -103,7 +107,7 @@ jobs:
             Rscript -e 'cfg <- yaml::read_yaml("config_cfmd_demo.yaml");
                         cfg$methods$pick <- list("ranger");
                         cfg$input$cfmd$datasets <- list("AlvarezOrdonezA_xxxx","DeFilippisF_xxxx","SequinoG_2024_b");
-                        cfg$importance$shap_max_rows <- 20L; cfg$importance$shap_sample_size <- 20L;
+                        cfg$importance$shap_max_rows <- 20L; cfg$importance$shap_sample_size <- 5L;
                         cfg$importance$tabpfn_shap_max_rows <- 10L; cfg$importance$tabpfn_shap_sample_size <- 10L;
                         cfg$dataset$version <- "ci";
                         yaml::write_yaml(cfg, "/work/out/config_ci.yaml")' \
