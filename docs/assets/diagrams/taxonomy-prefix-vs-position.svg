@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="864pt" height="446.4pt" viewBox="0 0 864 446.4" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 446.4 
+L 864 446.4 
+L 864 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 42.48 144 
+L 821.52 144 
+Q 831.6 144 831.6 133.92 
+L 831.6 85.68 
+Q 831.6 75.6 821.52 75.6 
+L 42.48 75.6 
+Q 32.4 75.6 32.4 85.68 
+L 32.4 133.92 
+Q 32.4 144 42.48 144 
+z
+" clip-path="url(#pb831757a91)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 42.48 339.84 
+L 821.52 339.84 
+Q 831.6 339.84 831.6 329.76 
+L 831.6 325.44 
+Q 831.6 315.36 821.52 315.36 
+L 42.48 315.36 
+Q 32.4 315.36 32.4 325.44 
+L 32.4 329.76 
+Q 32.4 339.84 42.48 339.84 
+z
+" clip-path="url(#pb831757a91)" style="fill: #f5f7f8; stroke: #f5f7f8; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="line2d_1">
+    <path d="M 32.4 183.6 
+L 831.6 183.6 
+" clip-path="url(#pb831757a91)" style="fill: none; stroke: #d2dce1; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="text_1">
+    <text style="fill: #172a3a; font: 700 20px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="30.640625" transform="rotate(-0 32.4 30.640625)">One taxonomy string, read two ways</text>
+   </g>
+   <g id="text_2">
+    <text style="fill: #526372; font: 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="55.703125" transform="rotate(-0 32.4 55.703125)">Amplicon demo (PRJNA562911): its most abundant ASV, as MetaFlux wrote it from SILVA 144</text>
+   </g>
+   <g id="text_3">
+    <text style="fill: #172a3a; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="97.018242" transform="rotate(-0 46.8 97.018242)">ASV_2743823e7602</text>
+   </g>
+   <g id="text_4">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="212.4" y="97.137422" transform="rotate(-0 212.4 97.137422)">d__Bacteria;k__Pseudomonadati;p__Pseudomonadota;</text>
+   </g>
+   <g id="text_5">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="212.4" y="125.937422" transform="rotate(-0 212.4 125.937422)">c__Alphaproteobacteria;o__Hyphomicrobiales--other;f__Rhizobiaceae</text>
+   </g>
+   <g id="text_6">
+    <text style="fill: #526372; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="172.925156" transform="rotate(-0 46.8 172.925156)">rank</text>
+   </g>
+   <g id="text_7">
+    <text style="fill: #526372; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="165.6" y="172.872422" transform="rotate(-0 165.6 172.872422)">read by position (6th = genus)</text>
+   </g>
+   <g id="text_8">
+    <text style="fill: #172a3a; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="504" y="172.872422" transform="rotate(-0 504 172.872422)">read by prefix (what TabFlux does)</text>
+   </g>
+   <g id="text_9">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="205.325156" transform="rotate(-0 46.8 205.325156)">kingdom</text>
+   </g>
+   <g id="text_10">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="165.6" y="205.325156" transform="rotate(-0 165.6 205.325156)">position 1: Bacteria</text>
+   </g>
+   <g id="text_11">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="504" y="205.137422" transform="rotate(-0 504 205.137422)">k__: Pseudomonadati</text>
+   </g>
+   <g id="text_12">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="230.525156" transform="rotate(-0 46.8 230.525156)">phylum</text>
+   </g>
+   <g id="text_13">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="165.6" y="230.525156" transform="rotate(-0 165.6 230.525156)">position 2: Pseudomonadati</text>
+   </g>
+   <g id="text_14">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="504" y="230.337422" transform="rotate(-0 504 230.337422)">p__: Pseudomonadota</text>
+   </g>
+   <g id="text_15">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="255.725156" transform="rotate(-0 46.8 255.725156)">class</text>
+   </g>
+   <g id="text_16">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="165.6" y="255.725156" transform="rotate(-0 165.6 255.725156)">position 3: Pseudomonadota</text>
+   </g>
+   <g id="text_17">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="504" y="255.537422" transform="rotate(-0 504 255.537422)">c__: Alphaproteobacteria</text>
+   </g>
+   <g id="text_18">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="280.925156" transform="rotate(-0 46.8 280.925156)">order</text>
+   </g>
+   <g id="text_19">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="165.6" y="280.925156" transform="rotate(-0 165.6 280.925156)">position 4: Alphaproteobacteria</text>
+   </g>
+   <g id="text_20">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="504" y="280.737422" transform="rotate(-0 504 280.737422)">o__: Hyphomicrobiales--other</text>
+   </g>
+   <g id="text_21">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="306.125156" transform="rotate(-0 46.8 306.125156)">family</text>
+   </g>
+   <g id="text_22">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="165.6" y="306.125156" transform="rotate(-0 165.6 306.125156)">position 5: Hyphomicrobiales--other</text>
+   </g>
+   <g id="text_23">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="504" y="305.937422" transform="rotate(-0 504 305.937422)">f__: Rhizobiaceae</text>
+   </g>
+   <g id="text_24">
+    <text style="fill: #172a3a; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="331.219688" transform="rotate(-0 46.8 331.219688)">genus</text>
+   </g>
+   <g id="text_25">
+    <text style="fill: #a54447; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="165.6" y="331.272422" transform="rotate(-0 165.6 331.272422)">position 6: Rhizobiaceae, a family</text>
+   </g>
+   <g id="text_26">
+    <text style="fill: #172a3a; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="504" y="331.137422" transform="rotate(-0 504 331.137422)">no g__: unassigned</text>
+   </g>
+   <g id="text_27">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="356.525156" transform="rotate(-0 46.8 356.525156)">species</text>
+   </g>
+   <g id="text_28">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="165.6" y="356.525156" transform="rotate(-0 165.6 356.525156)">no position 7: unassigned</text>
+   </g>
+   <g id="text_29">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="504" y="356.337422" transform="rotate(-0 504 356.337422)">no s__: unassigned</text>
+   </g>
+   <g id="text_30">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="388.737422" transform="rotate(-0 32.4 388.737422)">From phylum down every rank is one position off: SILVA 144 puts k__ after d__.</text>
+   </g>
+   <g id="text_31">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="417.725156" transform="rotate(-0 32.4 417.725156)">At genus level this ASV has no name, so its reads are dropped: 1,112,736 of the demo’s 8,073,951 reads (13.8 %).</text>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="pb831757a91">
+   <rect x="0" y="0" width="864" height="446.4"/>
+  </clipPath>
+ </defs>
+</svg>

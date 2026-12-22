@@ -1,9 +1,13 @@
 # Template for ~/.Renviron on a workstation (conda) install: the environment
 # variables that tell TabFlux which TabPFN environment and weights to use, and
-# the tokens the weights need. An environment variable is a named setting kept
-# outside any script; R and TabPFN's Python both read them.
-# Not used in the container: the image sets TABPFN_PYTHON and
-# TABPFN_NO_BROWSER itself, and `docker run -e TABPFN_TOKEN` passes the token.
+# the tokens the weights need: TABPFN_TOKEN (Prior Labs API key) for the
+# TabPFN 3.5 weights, HF_TOKEN (Hugging Face access token) for the v2.5
+# weights. An environment variable is a named setting kept outside any
+# script; R and TabPFN's Python both read them.
+# Not needed in the container: the image sets TABPFN_PYTHON and
+# TABPFN_NO_BROWSER itself, and `docker run -e TABPFN_TOKEN` passes the token
+# (add `-e HF_TOKEN` for v2.5). The dev container does read the repository's
+# .Renviron (below): a TABPFN_PYTHON line there replaces the image's Python.
 #
 # How: copy the lines you need into ~/.Renviron (your home folder), remove the
 # leading "# " and fill in your values. R reads ~/.Renviron only when it
@@ -39,9 +43,11 @@
 # runtime.tabpfn.hf_token.
 
 # TabPFN 3.5, the default (environment from conda/tabflux-tabpfn35-gpu.yml).
-# TABPFN_TOKEN is the API key of your Prior Labs account. Accept the licence
-# once on that account (ux.priorlabs.ai); the package uses the key to confirm
-# the acceptance before it downloads the 3.5 weights.
+# TABPFN_TOKEN is an API key of your Prior Labs account. On
+# platform.priorlabs.ai, accept the TabPFN-3.5 licence under Licenses, then
+# create the key under API Keys: the site shows it only once, and it expires
+# after 30 days unless you choose otherwise. The package uses the key to
+# confirm the acceptance before it downloads the 3.5 weights.
 # TABPFN_NO_BROWSER=1 stops the package from trying to open a browser for that
 # acceptance, which a run started by the wrapper cannot do.
 # TABPFN_CONDA_ROOT=/path/to/miniconda3

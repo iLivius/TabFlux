@@ -15,6 +15,11 @@
   white-space: nowrap;
 }
 
+/* Message tables (Troubleshooting) quote whole messages in the first column: let them wrap. */
+.md-typeset .tf-messages table:not([class]) td:first-child code {
+  white-space: normal;
+}
+
 /* ── Accent colour ───────────────────────────────────────────────────────────
  * The palette's deep purple carries the navigation and the links, where text
  * contrast matters. Neon green appears only as the underline a link grows on

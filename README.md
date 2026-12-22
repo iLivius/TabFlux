@@ -36,13 +36,13 @@
 | [Your own data](https://iLivius.github.io/TabFlux/getting-started/your-data/) | the three input files and the settings that matter |
 | [Evaluation design](https://iLivius.github.io/TabFlux/workflow/evaluation/) | why the reported numbers can be trusted |
 | [Configuration](https://iLivius.github.io/TabFlux/reference/configuration/) | every key in `config.yaml` |
-| [Case study](https://iLivius.github.io/TabFlux/cfmd/) | 4,000 public food metagenomes, no local data needed |
+| [Case study](https://iLivius.github.io/TabFlux/cfmd/) | 3,680 public food metagenomes, no local data needed |
 
 TabFlux belongs to the [BioFlux](https://github.com/stars/iLivius/lists/bioflux) family of workflows, next to [BacFlux](https://github.com/iLivius/BacFlux) and [MetaFlux](https://github.com/iLivius/MetaFlux).
 
 ## Quick start
 
-The TabPFN 3.5 weights download only after a one-time licence acceptance on a [Prior Labs](https://ux.priorlabs.ai) account. Register, accept the licence, and export the API key once in your shell (`export TABPFN_TOKEN=...`) before the first run: without it the download fails, and the run stops at the first TabPFN fit with TabPFN's licence error. Once the weights sit in the mounted cache, later runs do not need the token.
+The TabPFN 3.5 weights download only after a one-time licence acceptance on a [Prior Labs](https://platform.priorlabs.ai) account: accept the TabPFN-3.5 licence under Licenses, create a key under API Keys (shown once; it expires after 30 days by default), and export it in your shell (`export TABPFN_TOKEN=...`) before the first run. With neither a key nor cached weights, the run stops at step 02 within seconds. Once the weights sit in the mounted cache, later runs do not need the key.
 
 ```bash
 mkdir -p out ~/.cache/tabpfn
@@ -87,7 +87,7 @@ Machine-readable metadata is in [`CITATION.cff`](CITATION.cff). TabFlux stands o
 
 Developed at the [AIT Austrian Institute of Technology](https://www.ait.ac.at). TabFlux grew out of the **MICROSUPPRESS** project (*The role of wheat microbiomes in stress suppressiveness*), funded by the [Austrian Science Fund (FWF)](https://www.fwf.ac.at/en), project [P 36288](https://www.fwf.ac.at/en/research-radar/10.55776/P36288).
 
-Much of the road from a single notebook to v1.6.0 — the nested evaluation, the container, the cFMD module and the documentation — was travelled with [Claude Code](https://claude.com/claude-code). Anthropic provided six months of Claude Max through their Open Source programme, and the scale of that rewrite would not have been realistic without it. Every line was reviewed by the authors.
+Much of the road from a single notebook to v1.7.0 — the nested evaluation, the container, the cFMD module, the step files and the documentation — was travelled with [Claude Code](https://claude.com/claude-code). Anthropic provided six months of Claude Max through their Open Source programme, and the scale of that rewrite would not have been realistic without it. Every line was reviewed by the authors.
 
 ## License
 

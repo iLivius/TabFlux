@@ -7,17 +7,9 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
 - **The analysis now runs as 19 R step files; the move changes no result.** The 19
   chunks of the former notebook are now the step files
   `scripts/steps/01_project_setup.R` to `19_feature_importance.R`. The code is the same,
-  line for line, apart from seven messages that spoke of the notebook, its chunks or
-  rendering, three comments in step 13, the comments on `num_jobs: auto` in steps 03 and
-  09, and the lines of steps 02, 03, 10, 13 to 15 and 17 to 19 changed by nineteen fixes
-  and changes (*Fixed: worker processes kept running after a step stopped*, *SHAP
-  explains its samples in worker processes* and the three entries after it, *Fixed: a
-  failed TabPFN fit stops the run*, *Fixed: a method whose final model cannot be loaded
-  or refit stops the run*, *Every answer of the majority-class stand-in is recorded* and
-  the six entries after it, *Fixed: an explicit `evaluation.inner` never reached the
-  final models*, *Fixed: a run stopped while saving a file left the file cut short*,
-  *Fixed: `preprocessing.smote: blsmote` stopped the run* and the entry after it, and
-  *The report names files relative to the run folder*, below); each file starts with a
+  line for line, apart from the messages that spoke of the notebook, its chunks or
+  rendering, and the lines changed by the fixes and changes below. The code comments
+  were rewritten (*Manual and code comments rewritten*, below). Each file starts with a
   header saying what the step takes in, does and produces, and which steps must run
   before it. For each taxonomic level the wrapper starts the step runner
   (`scripts/tabflux_run_level.R`), which runs the 19 steps one after another in one R
@@ -95,13 +87,17 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   output for public 16S amplicon reads. The input tables are in
   `tests/data/metaflux_PRJNA562911/`; the image ships them and the config. See *The
   amplicon demo* on the documentation page *Quick start*.
-- **SHAP on TabPFN about three times faster, same values.** For every explained sample
-  iml asked again for two predictions it only uses for its printout (the sample itself
-  and the whole background table); each TabPFN call starts a fresh process (~10 s).
-  These now come from one stored prediction of the background table, so each sample
-  costs one call instead of three. The Shapley values do not change (unit test on a toy
-  model: identical values, 4 calls instead of 9 for 3 samples). On the cFMD case study,
-  SHAP and the report take 17 min instead of 51.
+- **SHAP asks TabPFN for one prediction per explained sample instead of three; same
+  values.** For every explained sample iml asked again for two predictions it only uses
+  for its printout (the sample itself and the whole background table). These now come
+  from one stored prediction of the background table, so the model is called once per
+  explained sample plus once for that prediction, instead of three times per sample.
+  Each TabPFN call starts a fresh process; on average a call took about 14 s in the
+  amplicon demo and about 19 s in the cFMD case study, on an RTX 4090 (step 19's time
+  divided by its number of calls). The call left for each sample predicts SHAP's
+  made-up samples, two per draw and taxon, so the share of time saved falls as more
+  taxa are explained. The Shapley values do not change (unit test on a toy model:
+  identical values, 4 calls instead of 9 for 3 samples).
 - **SHAP explains its samples in worker processes for the R learners; same values.**
   With `execution.num_threads` above 1, step 19 now shares the samples SHAP explains out
   to `num_threads` worker R processes (at most one per sample, and no more than the
@@ -112,24 +108,20 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   the same SHAP files as before). The printed model-call count and the answers of the
   majority-class stand-in (with `preprocessing.learner_fallback: true`) come back from
   the workers. Memory use grows with `num_threads`: each worker loads every package of
-  the run (about 0.4 GB) and, while it explains a sample, needs what one sample takes,
+  the run and, while it explains a sample, needs what one sample takes,
   which grows with `shap_sample_size` and with the square of the number of taxa
-  explained (small with feature selection; see *Cost* in the importance docs). On the
-  amplicon demo (genus level, ranger only, no feature selection: 906 taxa; 8 explained
-  samples, `shap_sample_size: 10`), step 19 took 50 s with `num_threads: 4` instead of
-  2.6 min. `mlp` and `tabpfn`, whose fitted model lives outside R, and runs with
-  `num_threads: 1` explain the samples one after another as before. So do runs whose
-  workers would receive more than `execution.future_globals_max_gb` allows (the model,
-  the training table and the function that explains a sample, which future counts
-  twice), with a note naming the setting to raise.
+  explained (small with feature selection; see *Cost* in the importance docs). `mlp`
+  and `tabpfn`, whose fitted model lives outside R, and runs with `num_threads: 1`
+  explain the samples one after another as before. So do runs whose workers would
+  receive more than `execution.future_globals_max_gb` allows (the model, the training
+  table and the function that explains a sample, which future counts twice), with a
+  note naming the setting to raise.
 - **Step 19's worker processes compute on one thread each; same values, faster.** Each
   worker process of SHAP and of permutation importance ran data.table (the table package
   of mlr3 and iml) on half the machine's cores, so with many workers far more threads
   ran than there are cores. Each worker now starts with `OMP_NUM_THREADS=1`, which gives
   data.table one thread; the run's own R process (and TabPFN in it) and the tuning
-  workers keep their threads. On a 32-core machine (amplicon demo at order level,
-  glmnet, 40 explained samples, `num_threads: auto`, so 32 workers), step 19 took 1.6
-  min instead of 4.5, with the same SHAP values.
+  workers keep their threads.
 - **Fixed: permutation importance stopped the run when `num_threads` was far above the
   cores.** Step 19 started `execution.num_threads` worker processes for permutation
   importance, however few cores the run may use; with more than three times as many
@@ -148,11 +140,17 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   with a higher value reuses the saved tuning and models.
 - **TabPFN's fixed setting is fitted once, not once per inner fold.** TabPFN has no
   real hyperparameters, so scoring its single setting on every inner fold chose nothing
-  and cost about 20 s per fold (26 min of the amplicon demo). It is now fitted once on
-  the training rows, which still stops the run when TabPFN cannot run, unless
-  `preprocessing.learner_fallback` is on (see the fixes below). On the cFMD case study,
-  TabPFN's tuning over the five outer folds takes 3 min instead of 11; with the faster
-  SHAP above, the whole run takes 52 min instead of 1 h 37 min.
+  and only cost time. It is now fitted once on the training rows, which still
+  stops the run when TabPFN cannot run, unless `preprocessing.learner_fallback` is on
+  (see the fixes below). TabPFN is scored on the inner folds, like every other learner,
+  when step 10 adds settings to tune: the share of taxa a filter keeps (with
+  `preprocessing.filtering: "varcor"` or `"infogain"` and `selecting: false`) or the K
+  of SMOTE or ADASYN class balancing. With this change, the faster SHAP above and the
+  fixes below, the cFMD case study now runs in 1 h 11 min instead of 1 h 37 min, and the
+  cFMD demo in 7 min instead of 34 (1.6.0 times from its documentation; 1.7.0 times with
+  the cFMD download already cached). The two case-study runs also select different
+  numbers of taxa: the final model keeps 175 in 1.7.0 and 15 in 1.6.0, so SHAP explains
+  more taxa in 1.7.0.
 - **Fixed: a failed TabPFN fit stops the run, with TabPFN's own error.** TabPFN runs in
   a separate R process, behind a majority-class stand-in that answered when a fit
   failed. The check added in 1.6.0, which should then stop the run, never fired: the
@@ -583,7 +581,9 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   its own seed, and the raw values are saved as `<method>_shap_values.rds` with what
   they depend on (training and explained samples, SHAP settings, seed, and the model's
   settings, R package versions and probabilities); a rerun that finds all of it
-  unchanged reads them back, which for TabPFN saves about 10 s per explained sample.
+  unchanged reads them back, which for TabPFN saves one model call per explained sample
+  (about 14 s in the amplicon demo and about 19 s in the cFMD case study: step 19's time
+  divided by its number of calls).
   With `preprocessing.learner_fallback: true`, values computed while the
   majority-class stand-in answered some of SHAP's predictions are flagged in the report
   and not saved (see *Every answer of the majority-class stand-in is recorded*, above).
@@ -1068,6 +1068,14 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   interrupt test could pass without seeing a worker. The fixes above came with tests of
   their own, in part in the new `tests/test_preprocess_steps.R`: there are now 13 test
   files.
+- **Manual and code comments rewritten.** Most pages of the documentation now open with
+  what they cover, the problem they deal with and how TabFlux handles it, and give the
+  rationale with references, tables, figures from the demo runs and diagrams of the
+  workflow. The diagrams are drawn by Python scripts kept in
+  `docs/assets/diagrams/src/`, so they can be redrawn; matplotlib is needed only for
+  that, not to build the site. A new chapter, *What's new in 1.7.0*, under *About*,
+  compares 1.6.0 and 1.7.0, mostly in tables. The comments in the code were rewritten as
+  well, with no change to the code.
 
 ## 1.6.0 — 2026-09-29
 

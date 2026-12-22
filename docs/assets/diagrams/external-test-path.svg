@@ -1,0 +1,294 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="864pt" height="496.8pt" viewBox="0 0 864 496.8" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 496.8 
+L 864 496.8 
+L 864 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 42.48 212.4 
+L 274.32 212.4 
+Q 284.4 212.4 284.4 202.32 
+L 284.4 96.48 
+Q 284.4 86.4 274.32 86.4 
+L 42.48 86.4 
+Q 32.4 86.4 32.4 96.48 
+L 32.4 202.32 
+Q 32.4 212.4 42.48 212.4 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 316.08 212.4 
+L 547.92 212.4 
+Q 558 212.4 558 202.32 
+L 558 96.48 
+Q 558 86.4 547.92 86.4 
+L 316.08 86.4 
+Q 306 86.4 306 96.48 
+L 306 202.32 
+Q 306 212.4 316.08 212.4 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 589.68 212.4 
+L 821.52 212.4 
+Q 831.6 212.4 831.6 202.32 
+L 831.6 96.48 
+Q 831.6 86.4 821.52 86.4 
+L 589.68 86.4 
+Q 579.6 86.4 579.6 96.48 
+L 579.6 202.32 
+Q 579.6 212.4 589.68 212.4 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 286.40127 108 
+Q 295.202994 108 302.104061 108 
+" clip-path="url(#p5e9ca1168d)" style="fill: none; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+    <path d="M 295.304061 104.6 
+L 302.104061 108 
+L 295.304061 111.4 
+L 295.304061 104.6 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #526372; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 560.00127 108 
+Q 568.802994 108 575.704061 108 
+" clip-path="url(#p5e9ca1168d)" style="fill: none; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+    <path d="M 568.904061 104.6 
+L 575.704061 108 
+L 568.904061 111.4 
+L 568.904061 104.6 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #526372; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 158.4 233.837227 
+Q 158.4 241.200391 158.4 246.662898 
+" clip-path="url(#p5e9ca1168d)" style="fill: none; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+    <path d="M 161.8 239.862898 
+L 158.4 246.662898 
+L 155 239.862898 
+L 161.8 239.862898 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #526372; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 42.48 378 
+L 274.32 378 
+Q 284.4 378 284.4 367.92 
+L 284.4 262.08 
+Q 284.4 252 274.32 252 
+L 42.48 252 
+Q 32.4 252 32.4 262.08 
+L 32.4 367.92 
+Q 32.4 378 42.48 378 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 316.08 378 
+L 547.92 378 
+Q 558 378 558 367.92 
+L 558 262.08 
+Q 558 252 547.92 252 
+L 316.08 252 
+Q 306 252 306 262.08 
+L 306 367.92 
+Q 306 378 316.08 378 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #f0ecfd; stroke: #5b3fd6; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 589.68 378 
+L 821.52 378 
+Q 831.6 378 831.6 367.92 
+L 831.6 262.08 
+Q 831.6 252 821.52 252 
+L 589.68 252 
+Q 579.6 252 579.6 262.08 
+L 579.6 367.92 
+Q 579.6 378 589.68 378 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_11">
+    <path d="M 286.40127 273.6 
+Q 295.202994 273.6 302.104061 273.6 
+" clip-path="url(#p5e9ca1168d)" style="fill: none; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+    <path d="M 295.304061 270.2 
+L 302.104061 273.6 
+L 295.304061 277 
+L 295.304061 270.2 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #526372; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+   </g>
+   <g id="patch_12">
+    <path d="M 560.00127 273.6 
+Q 568.802994 273.6 575.704061 273.6 
+" clip-path="url(#p5e9ca1168d)" style="fill: none; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+    <path d="M 568.904061 270.2 
+L 575.704061 273.6 
+L 568.904061 277 
+L 568.904061 270.2 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #526372; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+   </g>
+   <g id="patch_13">
+    <path d="M 42.48 488.16 
+L 821.52 488.16 
+Q 831.6 488.16 831.6 478.08 
+L 831.6 446.4 
+Q 831.6 436.32 821.52 436.32 
+L 42.48 436.32 
+Q 32.4 436.32 32.4 446.4 
+L 32.4 478.08 
+Q 32.4 488.16 42.48 488.16 
+z
+" clip-path="url(#p5e9ca1168d)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="line2d_1">
+    <path d="M 705.6 212.4 
+L 705.6 231.84 
+L 158.4 231.84 
+L 158.4 237.6 
+" clip-path="url(#p5e9ca1168d)" style="fill: none; stroke: #526372; stroke-width: 1.7"/>
+   </g>
+   <g id="text_1">
+    <text style="fill: #172a3a; font: 700 20px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="30.640625" transform="rotate(-0 32.4 30.640625)">Scoring an external test set</text>
+   </g>
+   <g id="text_2">
+    <text style="fill: #526372; font: 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="55.703125" transform="rotate(-0 32.4 55.703125)">Step 18: samples from another study, predicted by the final models; nothing is fitted again</text>
+   </g>
+   <g id="text_3">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="111.863125" transform="rotate(-0 46.8 111.863125)">1  Same rank</text>
+   </g>
+   <g id="text_4">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="134.765156" transform="rotate(-0 46.8 134.765156)">summed to the modelled rank</text>
+   </g>
+   <g id="text_5">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="154.925156" transform="rotate(-0 46.8 154.925156)">ASV level: needs sequence IDs</text>
+   </g>
+   <g id="text_6">
+    <text style="fill: #a54447; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="175.085156" transform="rotate(-0 46.8 175.085156)">SGB level: the run stops early,</text>
+   </g>
+   <g id="text_7">
+    <text style="fill: #a54447; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="195.245156" transform="rotate(-0 46.8 195.245156)">in step 03, before any training</text>
+   </g>
+   <g id="text_8">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="320.4" y="111.808438" transform="rotate(-0 320.4 111.808438)">2  Match the training taxa</text>
+   </g>
+   <g id="text_9">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="320.4" y="134.765156" transform="rotate(-0 320.4 134.765156)">shared: kept</text>
+   </g>
+   <g id="text_10">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="320.4" y="154.925156" transform="rotate(-0 320.4 154.925156)">missing here: set to 0</text>
+   </g>
+   <g id="text_11">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="320.4" y="175.085156" transform="rotate(-0 320.4 175.085156)">never seen: dropped, counted</text>
+   </g>
+   <g id="text_12">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="320.4" y="195.057422" transform="rotate(-0 320.4 195.057422)">list: reference_features.csv</text>
+   </g>
+   <g id="text_13">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="594" y="111.863125" transform="rotate(-0 594 111.863125)">3  Check each sample</text>
+   </g>
+   <g id="text_14">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="594" y="134.765156" transform="rotate(-0 594 134.765156)">reads in the training taxa</text>
+   </g>
+   <g id="text_15">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="594" y="154.925156" transform="rotate(-0 594 154.925156)">flag: below the shallowest</text>
+   </g>
+   <g id="text_16">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="594" y="175.085156" transform="rotate(-0 594 175.085156)">training sample</text>
+   </g>
+   <g id="text_17">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="594" y="195.245156" transform="rotate(-0 594 195.245156)">0 reads: no prediction</text>
+   </g>
+   <g id="text_18">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="277.463125" transform="rotate(-0 46.8 277.463125)">4  Normalise each sample</text>
+   </g>
+   <g id="text_19">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="300.365156" transform="rotate(-0 46.8 300.365156)">same method and pseudocount;</text>
+   </g>
+   <g id="text_20">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="320.525156" transform="rotate(-0 46.8 320.525156)">total: reads in the training taxa</text>
+   </g>
+   <g id="text_21">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="340.685156" transform="rotate(-0 46.8 340.685156)">or all reads of the sample</text>
+   </g>
+   <g id="text_22">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="360.657422" transform="rotate(-0 46.8 360.657422)">relative_to: level / all_reads</text>
+   </g>
+   <g id="text_23">
+    <text style="fill: #5b3fd6; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="320.4" y="277.463125" transform="rotate(-0 320.4 277.463125)">5  Cut, then predict</text>
+   </g>
+   <g id="text_24">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="320.4" y="300.365156" transform="rotate(-0 320.4 300.365156)">keep the selected taxa;</text>
+   </g>
+   <g id="text_25">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="320.4" y="320.525156" transform="rotate(-0 320.4 320.525156)">each final model z-scores them</text>
+   </g>
+   <g id="text_26">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="320.4" y="340.685156" transform="rotate(-0 320.4 340.685156)">with its training means and SDs,</text>
+   </g>
+   <g id="text_27">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="320.4" y="360.845156" transform="rotate(-0 320.4 360.845156)">then predicts; nothing refitted</text>
+   </g>
+   <g id="text_28">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="594" y="277.463125" transform="rotate(-0 594 277.463125)">6  Decide and score</text>
+   </g>
+   <g id="text_29">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="594" y="300.365156" transform="rotate(-0 594 300.365156)">prior correction: training shares</text>
+   </g>
+   <g id="text_30">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="594" y="320.525156" transform="rotate(-0 594 320.525156)">scored: labelled with a training</text>
+   </g>
+   <g id="text_31">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="594" y="340.685156" transform="rotate(-0 594 340.685156)">class, 2 or more samples;</text>
+   </g>
+   <g id="text_32">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="594" y="360.845156" transform="rotate(-0 594 360.845156)">95 % bootstrap interval (1,000)</text>
+   </g>
+   <g id="text_33">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="399.725156" transform="rotate(-0 32.4 399.725156)">Why 4 before 5: by default, shares are taken over all training taxa, as in training;</text>
+   </g>
+   <g id="text_34">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="419.885156" transform="rotate(-0 32.4 419.885156)">cutting to the selected taxa first would make every share larger.</text>
+   </g>
+   <g id="text_35">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="457.137422" transform="rotate(-0 46.8 457.137422)">metrics/: external_predictions.csv (a row per sample and model; samples without a prediction once),</text>
+   </g>
+   <g id="text_36">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="476.577422" transform="rotate(-0 46.8 476.577422)">external_test_metrics.csv and _ci.csv, _by_group.csv (test_group), per_class_recall_external.csv</text>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p5e9ca1168d">
+   <rect x="0" y="0" width="864" height="496.8"/>
+  </clipPath>
+ </defs>
+</svg>

@@ -69,19 +69,21 @@ TABPFN_TOKEN=...
 TABPFN_NO_BROWSER=1
 ```
 
-- **Where:** `~/.Renviron` or the shell environment. A project-level
-  `.Renviron` is read at start-up only by an R started in the project folder:
-  the wrapper (`scripts/run_multi_tax_levels.R`) if you start it there, but
-  not the step runner it starts in `analysis/`, which inherits the values the
-  wrapper read. Step 02 reads the file itself in TabPFN runs, after it has
-  chosen the Python and model version but before Python starts, so only
-  `HF_TOKEN`, `TABPFN_TOKEN` and `TABPFN_NO_BROWSER` are reliably picked up
-  from there.
+- **Where:** `~/.Renviron`, the project's `.Renviron` or the shell
+  environment. A project-level `.Renviron` is read at start-up only by an R
+  started in the project folder: the wrapper (`scripts/run_multi_tax_levels.R`)
+  if you start it there, but not the step runner it starts in `analysis/`.
+  Step 02 therefore reads `~/.Renviron` and then the project's `.Renviron`
+  itself in TabPFN runs (the project's lines win), before it chooses the
+  Python and the model version, so it sees every line of this block in
+  either file.
 - **No comment after a value:** R keeps it as part of the value.
   `.Renviron.example` has the same block, commented.
-- **`TABPFN_TOKEN`:** the API key of a Prior Labs account. Accept the licence
-  once on that account; the package uses the key to confirm the acceptance
-  before it downloads the 3.5 weights. `TABPFN_NO_BROWSER=1` stops it from
+- **`TABPFN_TOKEN`:** an API key of a Prior Labs account (platform.priorlabs.ai:
+  accept the TabPFN-3.5 licence under Licenses, then create the key under
+  API Keys; it is shown only once and expires after 30 days unless you choose
+  otherwise). The package uses the key to confirm the acceptance before it
+  downloads the 3.5 weights. `TABPFN_NO_BROWSER=1` stops it from
   trying to open a browser for that acceptance, which a run started by the
   wrapper cannot do.
 - **TabPFN v2.5:** `tabflux-tabpfn-gpu`, `v2.5`, and `HF_TOKEN=hf_xxx`, a

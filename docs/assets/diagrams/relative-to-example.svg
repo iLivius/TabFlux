@@ -1,0 +1,216 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="864pt" height="374.4pt" viewBox="0 0 864 374.4" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 374.4 
+L 864 374.4 
+L 864 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 198 162 
+L 201.6 162 
+L 201.6 126 
+L 198 126 
+z
+" clip-path="url(#p3945c47065)" style="fill: #172a3a"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 201.6 162 
+L 448.265443 162 
+L 448.265443 126 
+L 201.6 126 
+z
+" clip-path="url(#p3945c47065)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 195.48 116.262 
+L 204.84 116.262 
+L 200.16 124.218 
+z
+" clip-path="url(#p3945c47065)" style="fill: #172a3a"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 198 248.4 
+L 405.983745 248.4 
+L 405.983745 212.4 
+L 198 212.4 
+z
+" clip-path="url(#p3945c47065)" style="fill: #172a3a"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 405.983745 248.4 
+L 486 248.4 
+L 486 212.4 
+L 405.983745 212.4 
+z
+" clip-path="url(#p3945c47065)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 195.48 202.662 
+L 204.84 202.662 
+L 200.16 210.618 
+z
+" clip-path="url(#p3945c47065)" style="fill: #172a3a"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 32.4 308.88 
+L 45.36 308.88 
+L 45.36 295.92 
+L 32.4 295.92 
+z
+" clip-path="url(#p3945c47065)" style="fill: #172a3a"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 331.2 308.88 
+L 344.16 308.88 
+L 344.16 295.92 
+L 331.2 295.92 
+z
+" clip-path="url(#p3945c47065)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 34.2 318.582 
+L 43.56 318.582 
+L 38.88 326.538 
+z
+" clip-path="url(#p3945c47065)" style="fill: #172a3a"/>
+   </g>
+   <g id="line2d_1">
+    <path d="M 200.16 114.48 
+L 200.16 104.4 
+" clip-path="url(#p3945c47065)" style="fill: none; stroke: #526372; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_2">
+    <path d="M 200.16 200.88 
+L 200.16 190.8 
+" clip-path="url(#p3945c47065)" style="fill: none; stroke: #526372; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_3">
+    <path d="M 604.8 250.56 
+L 820.8 250.56 
+" clip-path="url(#p3945c47065)" style="fill: none; stroke: #d2dce1; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="text_1">
+    <text style="fill: #172a3a; font: 700 20px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="30.71875" transform="rotate(-0 32.4 30.71875)">Same </text>
+   </g>
+   <g id="text_2">
+    <text style="fill: #172a3a; font: italic 700 20px 'DejaVu Sans', sans-serif; text-anchor: start" x="101.7" y="30.71875" transform="rotate(-0 101.7 30.71875)">Variovorax </text>
+   </g>
+   <g id="text_3">
+    <text style="fill: #172a3a; font: 700 20px 'DejaVu Sans', sans-serif; text-anchor: start" x="229.68" y="30.71875" transform="rotate(-0 229.68 30.71875)">reads, two divisors</text>
+   </g>
+   <g id="text_4">
+    <text style="fill: #526372; font: 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="55.703125" transform="rotate(-0 32.4 55.703125)">Amplicon demo (PRJNA562911, genus), TabFlux 1.7.0: two roots, similar </text>
+   </g>
+   <g id="text_5">
+    <text style="fill: #526372; font: italic 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="540.9" y="55.703125" transform="rotate(-0 540.9 55.703125)">Variovorax </text>
+   </g>
+   <g id="text_6">
+    <text style="fill: #526372; font: 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="620.1" y="55.703125" transform="rotate(-0 620.1 55.703125)">read counts</text>
+   </g>
+   <g id="text_7">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="137.728438" transform="rotate(-0 32.4 137.728438)">Healthy root</text>
+   </g>
+   <g id="text_8">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="157.805156" transform="rotate(-0 32.4 157.805156)">SRR10043900 · field 8</text>
+   </g>
+   <g id="text_9">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: middle" x="324.932722" y="147.725156" transform="rotate(-0 324.932722 147.725156)">no genus name: 51,719 reads</text>
+   </g>
+   <g id="text_10">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="198" y="93.725156" transform="rotate(-0 198 93.725156)">457 named at genus, 37 of them </text>
+   </g>
+   <g id="text_11">
+    <text style="fill: #172a3a; font: italic 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="425.07" y="93.725156" transform="rotate(-0 425.07 93.725156)">Variovorax</text>
+   </g>
+   <g id="text_12">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="455.465443" y="147.725156" transform="rotate(-0 455.465443 147.725156)">52,176 reads</text>
+   </g>
+   <g id="text_13">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="224.183125" transform="rotate(-0 32.4 224.183125)">Diseased root</text>
+   </g>
+   <g id="text_14">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="244.205156" transform="rotate(-0 32.4 244.205156)">SRR10043893 · field 6</text>
+   </g>
+   <g id="text_15">
+    <text style="fill: #ffffff; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: middle" x="301.991872" y="234.125156" transform="rotate(-0 301.991872 234.125156)">43,361 named at genus</text>
+   </g>
+   <g id="text_16">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="198" y="180.125156" transform="rotate(-0 198 180.125156)">40 of them </text>
+   </g>
+   <g id="text_17">
+    <text style="fill: #172a3a; font: italic 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="276.3" y="180.125156" transform="rotate(-0 276.3 180.125156)">Variovorax</text>
+   </g>
+   <g id="text_18">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="493.2" y="234.125156" transform="rotate(-0 493.2 234.125156)">60,043 reads</text>
+   </g>
+   <g id="text_19">
+    <text style="fill: #172a3a; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: middle" x="662.4" y="88.685156" transform="rotate(-0 662.4 88.685156)">level (default)</text>
+   </g>
+   <g id="text_20">
+    <text style="fill: #172a3a; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: middle" x="781.2" y="88.497422" transform="rotate(-0 781.2 88.497422)">all_reads</text>
+   </g>
+   <g id="text_21">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: middle" x="662.4" y="108.845156" transform="rotate(-0 662.4 108.845156)">÷ reads at genus</text>
+   </g>
+   <g id="text_22">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: middle" x="781.2" y="108.845156" transform="rotate(-0 781.2 108.845156)">÷ all reads</text>
+   </g>
+   <g id="text_23">
+    <text style="fill: #172a3a; font: 700 16px 'DejaVu Sans', sans-serif; text-anchor: middle" x="662.4" y="148.415" transform="rotate(-0 662.4 148.415)">8.1 %</text>
+   </g>
+   <g id="text_24">
+    <text style="fill: #172a3a; font: 16px 'DejaVu Sans', sans-serif; text-anchor: middle" x="781.2" y="148.415" transform="rotate(-0 781.2 148.415)">0.071 %</text>
+   </g>
+   <g id="text_25">
+    <text style="fill: #172a3a; font: 700 16px 'DejaVu Sans', sans-serif; text-anchor: middle" x="662.4" y="234.815" transform="rotate(-0 662.4 234.815)">0.092 %</text>
+   </g>
+   <g id="text_26">
+    <text style="fill: #172a3a; font: 16px 'DejaVu Sans', sans-serif; text-anchor: middle" x="781.2" y="234.815" transform="rotate(-0 781.2 234.815)">0.067 %</text>
+   </g>
+   <g id="text_27">
+    <text style="fill: #172a3a; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: middle" x="662.4" y="270.125156" transform="rotate(-0 662.4 270.125156)">about 90-fold</text>
+   </g>
+   <g id="text_28">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: middle" x="781.2" y="270.125156" transform="rotate(-0 781.2 270.125156)">about equal</text>
+   </g>
+   <g id="text_29">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="54" y="306.125156" transform="rotate(-0 54 306.125156)">named at genus: kept at this level</text>
+   </g>
+   <g id="text_30">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="352.8" y="305.937422" transform="rotate(-0 352.8 305.937422)">no genus name: counted only by all_reads</text>
+   </g>
+   <g id="text_31">
+    <text style="fill: #172a3a; font: italic 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="54" y="326.285156" transform="rotate(-0 54 326.285156)">Variovorax </text>
+   </g>
+   <g id="text_32">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="130.77" y="326.285156" transform="rotate(-0 130.77 326.285156)">reads, not to scale</text>
+   </g>
+   <g id="text_33">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="349.137422" transform="rotate(-0 32.4 349.137422)">With tss_log the model sees log10 values: −1.09 and −3.03 under level, −3.15 and −3.18 under all_reads.</text>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p3945c47065">
+   <rect x="0" y="0" width="864" height="374.4"/>
+  </clipPath>
+ </defs>
+</svg>
