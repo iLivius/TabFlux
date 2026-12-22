@@ -6,27 +6,30 @@
 #   (mlr3's word for a model type), the R packages, TabFlux's helper functions
 #   and, for TabPFN (a pre-trained model that exists only in Python), the link
 #   from R to its Python. No data is read yet, so a broken set-up (a typo in
-#   methods.pick, mlp without libtorch, a missing TabPFN Python, Python module
-#   or v2.x token) stops the run early. Comes after step 01 (project folder),
-#   before step 03 (run settings).
+#   methods.pick, mlp without libtorch, a missing TabPFN Python, Python module,
+#   v2.x token, or 3.x weights with no key to fetch them) stops the run early.
+#   Comes after step 01 (project folder), before step 03 (run settings).
 #
 # Takes in
 #   - step 01: WORKDIR
 #   - files: the config named by TABFLUX_CONFIG (unset: config.yaml); for
-#     TabPFN also ~/.Renviron and the project's .Renviron (Hugging Face token)
+#     TabPFN also ~/.Renviron and the project's .Renviron (tokens, TABPFN_*)
 # What it does
 #   1. Reads the config into tabflux_config (defaults filled in).
-#   2. Keeps the picked learners as `methods`; stops on an unknown name, on mlp
-#      together with tabpfn, and on mlp without libtorch (torch's backend).
-#   3. TabPFN only: chooses its Python, sets the variables that steer it.
+#   2. Keeps the picked learners as `methods`; stops on an empty list, an
+#      unknown name, mlp together with tabpfn, and mlp without libtorch.
+#   3. TabPFN only: reads the .Renviron files, then chooses its Python and
+#      model version (config first), sets the variables that steer it.
 #   4. Installs missing R packages, attaches them, settles name clashes.
 #   5. TabPFN only: checks for the Hugging Face token, binds R to that Python,
-#      checks that TabPFN's modules import.
+#      checks that TabPFN's modules import and that its 3.x weights are cached
+#      or can be downloaded.
 #   6. Sources nine helper files in R/ (all but the config and runner helpers).
 #   7. With dataset.pta set, has mlr3's parallel workers (extra R processes that
 #      run the tuning fits of steps 13 and 14 side by side) load mlr3fairness.
 # Produces
-#   - tabflux_config -> steps 03 and 04; is_absolute_path() -> step 03
+#   - tabflux_config -> steps 03 and 04, and step 19 (importance.levels, for
+#     its skip note); is_absolute_path() -> step 03
 #   - methods (short name -> label, e.g. ranger = "Random Forest") -> steps 03,
 #     13 to 15, 18 and 19
 #   - the attached packages and helper functions -> every later step
@@ -34,7 +37,8 @@
 #     TabPFN fit and prediction (steps 13 to 15, 18, 19)
 #   - files: none (step 03 creates the run folder); may install R packages
 #   - In the report: notes on outdated config keys, the config file name, the
-#     methods; TabPFN runs: the environment name and the Python-side versions.
+#     methods; TabPFN runs: where its Python came from, the Python-side
+#     versions and the device (GPU or CPU) TabPFN will run on.
 # Random numbers
 #   None in this code. In TabPFN runs reticulate's use_python() draws from R's
 #   generator; harmless, because set.seed(seed) at the start of step 03 resets
@@ -64,7 +68,10 @@ if (!requireNamespace("yaml", quietly = TRUE)) install.packages("yaml")
 # level; unset, the project's config.yaml is read. By hand, set it before this
 # step to read another config.
 source(file.path(WORKDIR, "R", "tabflux_config_helpers.R"))
-config_path <- Sys.getenv("TABFLUX_CONFIG", unset = "config.yaml")
+# path.expand() turns a leading ~ into the home folder, as everywhere else in
+# R; without it "~/my_config.yaml" would count as relative just below and be
+# looked for in a folder literally named ~ inside the project folder.
+config_path <- path.expand(Sys.getenv("TABFLUX_CONFIG", unset = "config.yaml"))
 # A relative config path counts from the project folder, not from R's working
 # folder: the step runner runs every step inside analysis/ (run_step(),
 # R/tabflux_runner_helpers.R), where a bare "config.yaml" would not be found.
@@ -100,9 +107,19 @@ all_methods <- list(
   xgboost = "XGBoost"
 )
 
-# methods.pick as a plain character vector (load_tabflux_config() turns any
-# YAML form of the list into one).
+# methods.pick as a plain character vector of unique names
+# (load_tabflux_config() turns any YAML form of the list into one, splits a
+# comma-separated line and drops repeated names).
 pick_method <- tabflux_config$methods$pick
+
+# An empty list (`pick: []`, or every entry blank) would let steps 03 to 13
+# run with no learner at all and fail only in step 14 with an error that does
+# not say why: stop now, before any data work.
+if (length(pick_method) == 0) {
+  stop("methods.pick is empty: list at least one of ",
+       paste(names(all_methods), collapse = ", "), ", e.g. pick: [ranger].",
+       call. = FALSE)
+}
 
 # Keep only the picked learners. An unknown name is a typo in the config: stop
 # now, before any data work. `methods` (short name -> label) is what later
@@ -139,28 +156,6 @@ if (needs_mlr3torch && !torch::torch_is_installed()) {
 # The picked learners, listed in the report.
 cat("Methods selected:\n"); print(methods)
 
-# Find the Conda installation folder (the one holding envs/), used to build the
-# TabPFN environment's path when neither the config nor TABPFN_CONDA_ROOT
-# gives it. Asks reticulate for the conda program, else the CONDA_EXE
-# variable, else `conda` on the PATH. Returns the folder two levels above the
-# program (<root>/bin/conda), or "" without Conda: fine when the Python or the
-# environment's full path is given (the container image gives the Python),
-# else the Python check further down stops. Called by resolve_tabpfn_runtime().
-detect_conda_root <- function() {
-  conda_bin <- ""
-  # Try reticulate's API first; fall back to env var / PATH lookup.
-  if (requireNamespace("reticulate", quietly = TRUE)) {
-    conda_bin <- tryCatch(reticulate::conda_binary(), error = function(e) "")
-  }
-  if (!nzchar(conda_bin)) {
-    conda_bin <- Sys.getenv("CONDA_EXE", unset = Sys.which("conda"))
-  }
-  if (!nzchar(conda_bin)) {
-    return("")  # no Conda found (see above)
-  }
-  dirname(dirname(conda_bin))  # conda root = two levels above the conda binary
-}
-
 # Work out where TabPFN's Python is. Each answer comes from the config's
 # runtime.tabpfn block first, then from its environment variable
 # (TABPFN_CONDA_ROOT, TABPFN_ENV_NAME, TABPFN_PYTHON), then from a default or
@@ -169,19 +164,26 @@ detect_conda_root <- function() {
 # load_tabflux_config() gives env_name a default, so TABPFN_ENV_NAME counts
 # only when the config sets env_name to "".
 # Input: tabflux_config (above). Returns a list: env_name, conda_root,
-# env_prefix (the environment's folder) and python (its Python program).
-# Called by both TabPFN parts below.
+# env_prefix (the environment's folder), python (its Python program) and
+# python_source (which setting chose the Python: "runtime.tabpfn.python",
+# "TABPFN_PYTHON" or "env_name"; the report note and the "Python not found"
+# stop below name it). Called once, by TabPFN part 1 below; part 2 reuses it.
 resolve_tabpfn_runtime <- function() {
   tabpfn_cfg <- tabflux_config$runtime$tabpfn
-  # Conda root directory (parent of the envs/ folder)
-  conda_root <- tabflux_first_non_empty(
-    tabpfn_cfg$conda_root, Sys.getenv("TABPFN_CONDA_ROOT"), detect_conda_root()
-  )
   # Name (or full path) of the Conda environment holding TabPFN and PyTorch.
   # The default is the TabPFN-3.5 environment, to match the default model
-  # version v3.5 below.
+  # version v3.5 below. Worked out before the Conda root, because the root
+  # search prefers the installation that holds this environment.
   env_name <- tabflux_first_non_empty(
     tabpfn_cfg$env_name, Sys.getenv("TABPFN_ENV_NAME"), default = "tabflux-tabpfn35-gpu"
+  )
+  # Conda root directory (parent of the envs/ folder). The search on this
+  # machine, tabflux_detect_conda_root() (R/tabflux_config_helpers.R), looks
+  # at the active conda first and at reticulate's guess last; it returns ""
+  # without Conda, which is fine when the Python or the environment's full
+  # path is given (the container image gives the Python).
+  conda_root <- tabflux_first_non_empty(
+    tabpfn_cfg$conda_root, Sys.getenv("TABPFN_CONDA_ROOT"), tabflux_detect_conda_root(env_name)
   )
   # The environment's folder: env_name itself when it is an existing folder,
   # else <conda_root>/envs/<env_name>. A full path that does not exist yet
@@ -192,16 +194,19 @@ resolve_tabpfn_runtime <- function() {
   } else {
     file.path(conda_root, "envs", env_name)
   }
-  # Path to the Python binary inside the environment (config > env var > env_prefix)
-  python <- tabflux_first_non_empty(
-    tabpfn_cfg$python, Sys.getenv("TABPFN_PYTHON"), file.path(env_prefix, "bin", "python")
+  # The Python program (config > TABPFN_PYTHON > <env_prefix>/bin/python),
+  # together with the name of the setting that chose it
+  # (tabflux_choose_tabpfn_python(), R/tabflux_config_helpers.R).
+  python_choice <- tabflux_choose_tabpfn_python(
+    tabpfn_cfg$python, Sys.getenv("TABPFN_PYTHON"), env_prefix
   )
 
   list(
     env_name = env_name,
     conda_root = conda_root,
     env_prefix = env_prefix,
-    python = python
+    python = python_choice$python,
+    python_source = python_choice$python_source
   )
 }
 
@@ -209,17 +214,35 @@ resolve_tabpfn_runtime <- function() {
 # TabPFN environment before any package is attached. reticulate reads them
 # when Python starts, and Python can start only once per R session, so they
 # must be right before anything could start it; for the same reason a TabPFN
-# run by hand needs a fresh R session. Part 2 (token, binding, checks) follows
-# once the packages are attached.
+# run by hand needs a fresh R session. Part 2 (token check, binding, checks)
+# follows once the packages are attached.
 if (needs_tabpfn) {
+  # Read ~/.Renviron and then the project's .Renviron first, before anything
+  # is chosen. readRenviron() replaces variables that are already set, so if
+  # the files were read after the choice below, a TABPFN_* line in them
+  # would quietly win over the config. Read here, their TABPFN_*
+  # lines are only the fallback behind the config, as documented.
+  # tabflux_resolve_hf_token() (R/tabflux_config_helpers.R) reads both files
+  # (their variables stay set, e.g. TABPFN_TOKEN, or a GITHUB_TOKEN for step
+  # 03's cFMD download), takes HF_TOKEN or one of two older names, else
+  # runtime.tabpfn.hf_token, and exports the token under all three names.
+  # `token` is checked in part 2 (v2.x weights need it). It is never printed.
+  token <- tabflux_resolve_hf_token(
+    tabpfn_cfg = tabflux_config$runtime$tabpfn,
+    project_dir = WORKDIR
+  )
   tabpfn_runtime <- resolve_tabpfn_runtime()
   # TabPFN generation (which weights to load): the config, else the
   # TABPFN_MODEL_VERSION variable, else v3.5. load_tabflux_config() fills in
   # v3.5 for a missing key, so the variable counts only when the config sets
   # model_version to "".
-  TABPFN_MODEL_VERSION <- tabflux_first_non_empty(
+  chosen_model_version <- tabflux_first_non_empty(
     tabflux_config$runtime$tabpfn$model_version, Sys.getenv("TABPFN_MODEL_VERSION"), default = "v3.5"
   )
+  # Write it as the tabpfn package wants it ("v3.5", not 3.5 or "V3.5"), before
+  # it is exported below and before part 2's token check reads it
+  # (tabflux_normalize_tabpfn_model_version(), R/tabflux_config_helpers.R).
+  TABPFN_MODEL_VERSION <- tabflux_normalize_tabpfn_model_version(chosen_model_version)
   # TabPFN never runs in the parallel workers: mlr3 starts a new R process for
   # each TabPFN fit and prediction ("callr" mode, set in
   # prepare_method_learner(), R/tabflux_training_helpers.R) and, between calls,
@@ -245,6 +268,22 @@ if (needs_tabpfn) {
     RETICULATE_PYTHON = tabpfn_runtime$python,
     PATH = paste(dirname(tabpfn_runtime$python), Sys.getenv("PATH"), sep = .Platform$path.sep)
   )
+  # Keep these choices in the R processes that run TabPFN's fits and
+  # predictions. Any new R process reads a .Renviron when it starts (the one
+  # in its start folder, analysis/, else ~/.Renviron), and its lines replace
+  # the values it inherits from this process: a TABPFN_MODEL_VERSION or
+  # RETICULATE_PYTHON line there would undo the config's choice inside every
+  # fit. R_ENVIRON_USER names the file a new R process reads instead; pointing
+  # it at an empty file makes those processes keep this process's variables.
+  # Nothing is lost: this process has already read both .Renviron files
+  # (top of this block), so their other lines (TABPFN_TOKEN, HF_TOKEN) are
+  # passed on as well. The empty file lives in R's temporary folder, which
+  # exists until this R session ends. In an R session run by hand (RStudio,
+  # Positron) the setting also stays until R is restarted, so any R process
+  # started from it later skips ~/.Renviron: restart R before other work.
+  empty_renviron <- tempfile("empty_Renviron_")
+  file.create(empty_renviron)
+  Sys.setenv(R_ENVIRON_USER = empty_renviron)
   # Put the environment's lib/ folder first in LD_LIBRARY_PATH, the list of
   # folders where Linux looks for shared libraries (e.g. the MKL libraries of
   # the conda-forge PyTorch in the v2.5 environment). A running process cannot
@@ -258,10 +297,18 @@ if (needs_tabpfn) {
     ld_parts <- c(tabpfn_lib_dir, Sys.getenv("LD_LIBRARY_PATH", unset = ""))
     Sys.setenv(LD_LIBRARY_PATH = paste(ld_parts[nzchar(ld_parts)], collapse = .Platform$path.sep))
   }
-  # Name the environment by its last path part: env_name may be a full path
-  # (runtime.tabpfn.env_name), which would show where Conda sits on this
-  # machine; a bare name such as "tabflux-tabpfn35-gpu" stays as it is.
-  report_note("Using TabPFN env: ", basename(tabpfn_runtime$env_name))
+  # Say in the report where TabPFN's Python came from. Only when the
+  # environment name chose it (python_source "env_name") is that environment
+  # the one used: name it by its last path part, because env_name may be a
+  # full path (runtime.tabpfn.env_name), which would show where Conda sits on
+  # this machine; a bare name such as "tabflux-tabpfn35-gpu" stays as it is.
+  # Otherwise (the container's TABPFN_PYTHON, or runtime.tabpfn.python) name
+  # the setting that gave the Python, without the path, for the same reason.
+  if (identical(tabpfn_runtime$python_source, "env_name")) {
+    report_note("Using TabPFN env: ", basename(tabpfn_runtime$env_name))
+  } else {
+    report_note("TabPFN Python given by ", tabpfn_runtime$python_source)
+  }
 }
 
 # ── Package loading ────────────────────────────────────────────────────────────
@@ -367,18 +414,11 @@ if (needs_tabpfn) {
   # 3.x weights need no token: their download is unlocked by a one-time
   # licence acceptance on a Prior Labs account (in the browser; a
   # non-interactive run confirms it with the account's API key in
-  # TABPFN_TOKEN), and only when they are not cached yet. Without a Hugging
-  # Face token, a message says so.
-  # tabflux_resolve_hf_token() reads ~/.Renviron and the project's .Renviron
-  # (their variables stay set, e.g. a GITHUB_TOKEN for step 03's cFMD
-  # download), takes HF_TOKEN or one of two older names, else
-  # runtime.tabpfn.hf_token, and exports the token under all three names.
+  # TABPFN_TOKEN), and only when they are not cached yet; whether they are is
+  # checked once Python runs (end of this block).
+  # `token` was found in part 1 (tabflux_resolve_hf_token()).
   tabpfn_version_key <- tolower(TABPFN_MODEL_VERSION)
   hf_token_required <- !grepl("^v?3", tabpfn_version_key)
-  token <- tabflux_resolve_hf_token(
-    tabpfn_cfg = tabflux_config$runtime$tabpfn,
-    project_dir = WORKDIR
-  )
   if (hf_token_required && !nzchar(token)) {
     stop(
       paste(
@@ -390,28 +430,59 @@ if (needs_tabpfn) {
       )
     )
   }
-  if (!hf_token_required && !nzchar(token)) {
-    message("TabPFN ", TABPFN_MODEL_VERSION,
-            ": no Hugging Face token needed. The weights download after a one-time ",
-            "licence acceptance on a Prior Labs account (a non-interactive run needs ",
-            "the account's API key in TABPFN_TOKEN), or come from ",
-            "the model cache if they are already there.")
-  }
-  
-  # Resolve the paths again and keep them as global objects: the checks below
-  # use them, and they are handy for a look by hand (no later step reads them).
-  tabpfn_runtime <- resolve_tabpfn_runtime()
+
+  # Keep part 1's paths as global objects: the checks below use them, and they
+  # are handy for a look by hand (no later step reads them). They are not
+  # worked out again here: part 1's choice is the one Python and the TabPFN
+  # processes were given.
   TABPFN_ENV_NAME   <- tabpfn_runtime$env_name    # Conda env name (e.g. "tabflux-tabpfn35-gpu")
   TABPFN_CONDA_ROOT <- tabpfn_runtime$conda_root  # Conda installation root
   TABPFN_ENV_PREFIX <- tabpfn_runtime$env_prefix  # Full path to the env directory
   TABPFN_PYTHON     <- tabpfn_runtime$python       # Python binary path inside the env
 
-  # Guard 1: the Python program must exist; the message shows the path tried.
+  # Guard 1: the Python program must exist. The message shows the path tried
+  # and gives the advice that works for the setting that chose it
+  # (tabpfn_runtime$python_source): a config path wins over TABPFN_PYTHON and
+  # env_name, and TABPFN_PYTHON wins over env_name, so advice about a setting
+  # that loses would not help.
   if (!file.exists(TABPFN_PYTHON)) {
-    stop(sprintf(
-      "TabPFN Python not found at '%s'. Set TABPFN_PYTHON or TABPFN_CONDA_ROOT/TABPFN_ENV_NAME correctly.",
-      TABPFN_PYTHON
-    ))
+    python_source <- tabpfn_runtime$python_source
+    if (identical(python_source, "runtime.tabpfn.python")) {
+      python_advice <- paste0(
+        "the path given in runtime.tabpfn.python. Fix that path, or set ",
+        "runtime.tabpfn.python to \"\" so that TABPFN_PYTHON (set in the container) ",
+        "or runtime.tabpfn.env_name decides."
+      )
+    } else if (identical(python_source, "TABPFN_PYTHON")) {
+      python_advice <- paste0(
+        "the path given in the environment variable TABPFN_PYTHON. Fix it, or remove it ",
+        "(from the shell or the .Renviron file that sets it) so that runtime.tabpfn.env_name decides."
+      )
+    } else if (dir.exists(TABPFN_ENV_NAME)) {
+      # env_name route, with env_name the full path of an existing folder:
+      # that folder is the environment (the Conda root plays no part), and
+      # only its Python program is missing.
+      python_advice <- paste0(
+        "inside the environment folder given in runtime.tabpfn.env_name ",
+        "(TABPFN_ENV_NAME only when that is empty), which has no bin/python. ",
+        "Check that this folder is the TabPFN environment (`conda env list` shows the full paths)."
+      )
+    } else {
+      # env_name route: the path was glued together from the environment name
+      # and the Conda root; say which root, or that none was found.
+      if (nzchar(TABPFN_CONDA_ROOT)) {
+        root_text <- paste0("the conda root '", TABPFN_CONDA_ROOT, "'")
+      } else {
+        root_text <- "no conda root (none was found on this machine)"
+      }
+      python_advice <- paste0(
+        "built from runtime.tabpfn.env_name '", TABPFN_ENV_NAME,
+        "' (TABPFN_ENV_NAME only when that is empty) and ", root_text, ". ",
+        "Give the environment's full path in runtime.tabpfn.env_name (`conda env list` shows it), ",
+        "or set runtime.tabpfn.conda_root (or TABPFN_CONDA_ROOT)."
+      )
+    }
+    stop("TabPFN Python not found at '", TABPFN_PYTHON, "', ", python_advice, call. = FALSE)
   }
 
   # Guard 2: Python can start only once per R session. If code run earlier in
@@ -461,28 +532,131 @@ if (needs_tabpfn) {
     e
   })
   if (inherits(import_error, "error")) {
+    import_message <- conditionMessage(import_error)
+    # tabpfn checks TABPFN_MODEL_VERSION when it is imported. If that is what
+    # failed (its message then mentions model_version), the Python is fine
+    # and the setting is wrong: say which setting and what to write.
+    version_hint <- ""
+    if (grepl("model_version", import_message, fixed = TRUE)) {
+      version_hint <- paste0(
+        " Check runtime.tabpfn.model_version (or TABPFN_MODEL_VERSION): it is '",
+        TABPFN_MODEL_VERSION, "'; use one of the names listed above, in quotes, e.g. \"v3.5\"."
+      )
+    }
     stop(sprintf(
-      "Python '%s' failed the TabPFN import check: %s",
+      "Python '%s' failed the TabPFN import check: %s%s",
       bound_python,
-      conditionMessage(import_error)
-    ))
+      import_message,
+      version_hint
+    ), call. = FALSE)
   }
 
   # Record the Python side in the report: the versions of Python, numpy and
-  # the tabpfn package, and the TabPFN model version it will load. Versions
-  # only: paths would show where Python sits on this machine. Python prints
-  # the four lines itself; reticulate passes them on to R's output, so they
-  # reach the report like any printed line.
+  # the tabpfn package, the TabPFN model version it will load, and the device
+  # TabPFN will run on. Versions only: paths would show where Python sits on
+  # this machine. Python prints the five lines itself; reticulate passes them
+  # on to R's output, so they reach the report like any printed line.
+  # The device line: TabPFN is built with device "auto" (R/tabflux_training_helpers.R),
+  # which takes every GPU torch can see, else Apple's GPU (mps), else the
+  # CPU, silently. A docker run without --gpus all therefore runs several
+  # times slower with no other sign of why; this line shows it. It is a plain
+  # line, not a warning: a run on the CPU is a supported choice.
+  # On a GPU the line gives only the number of GPUs, not their names: asking
+  # for a GPU's name makes torch set up CUDA (and claim GPU memory) in this R
+  # process, which runs the steps and lives for the whole run, while the
+  # TabPFN fits run in separate R processes. torch.cuda.is_available() and
+  # device_count() only count the GPUs and leave CUDA unstarted.
   reticulate::py_run_string("
 import platform
 import numpy
 import tabpfn
+import torch
 from tabpfn.settings import settings
 print('Python:', platform.python_version())
 print('numpy:', numpy.__version__)
 print('tabpfn package:', tabpfn.__version__)
 print('model version:', settings.tabpfn.model_version)
+if torch.cuda.is_available():
+    n_gpus = torch.cuda.device_count()
+    print('TabPFN device: GPU (' + str(n_gpus) + ' visible)')
+elif torch.backends.mps.is_available():
+    print('TabPFN device: Apple GPU (mps)')
+else:
+    print('TabPFN device: CPU (torch finds no usable GPU; TabPFN runs several times slower. With Docker, check that docker run has --gpus all.)')
 ")
+
+  # TabPFN 3.x weights: check now, not at the first TabPFN fit in step 13,
+  # that they can be had. They are either already in the model cache
+  # (TABPFN_MODEL_CACHE_DIR; in the container /work/.cache/tabpfn, mounted
+  # from the host), or downloaded in step 13, which needs a Prior Labs key
+  # (TABPFN_TOKEN, or a key file tabpfn saved earlier) or, on a desktop, a
+  # browser for the one-time licence acceptance.
+  # The Python below asks tabpfn itself: resolve_model_path() gives the file
+  # path(s) it will load for the model version it resolved,
+  # get_cached_token() whether a key is there (only "yes" or "no" comes back
+  # to R; the key itself is never read into R or printed), and
+  # TABPFN_NO_BROWSER is read the way tabpfn reads it (set, and not 0, false,
+  # no or off).
+  # These two functions are internal to tabpfn and may change in a later
+  # release; tryCatch() then falls back to a general note, printed only when
+  # no Hugging Face token is set.
+  # Weights missing, no key and no browser: stop here, before any data work.
+  # This stop also applies with preprocessing.learner_fallback: true, where
+  # the run would otherwise finish with the majority-class stand-in answering
+  # for every TabPFN fit.
+  if (!hf_token_required) {
+    weights_check <- tryCatch({
+      reticulate::py_run_string("
+import os
+from tabpfn.settings import settings
+from tabpfn.model_loading import resolve_model_path
+from tabpfn.browser_auth import get_cached_token
+tf_weight_paths = resolve_model_path(None, 'classifier', settings.tabpfn.model_version.value)[0]
+tf_missing = [str(p) for p in tf_weight_paths if not p.exists()]
+tf_has_key = get_cached_token() is not None
+tf_no_browser_value = os.environ.get('TABPFN_NO_BROWSER', '').strip()
+tf_no_browser = bool(tf_no_browser_value) and tf_no_browser_value not in ('0', 'false', 'no', 'off')
+")
+      # tf_missing comes back as an empty list when every file is there,
+      # hence unlist() and length() below.
+      list(
+        missing = unlist(reticulate::py$tf_missing),
+        has_key = isTRUE(reticulate::py$tf_has_key),
+        no_browser = isTRUE(reticulate::py$tf_no_browser)
+      )
+    }, error = function(e) NULL)
+
+    if (is.null(weights_check)) {
+      # The check itself could not run (a changed tabpfn): the general note.
+      if (!nzchar(token)) {
+        message("TabPFN ", TABPFN_MODEL_VERSION,
+                ": no Hugging Face token needed. The weights download after a one-time ",
+                "licence acceptance on a Prior Labs account (a non-interactive run needs ",
+                "the account's API key in TABPFN_TOKEN), or come from ",
+                "the model cache if they are already there.")
+      }
+    } else if (length(weights_check$missing) == 0) {
+      message("TabPFN ", TABPFN_MODEL_VERSION, " weights: found in the model cache; no key needed.")
+    } else if (weights_check$has_key) {
+      message("TabPFN ", TABPFN_MODEL_VERSION, " weights: not in the model cache; step 13 ",
+              "downloads them with the TabPFN key found (needs network access).")
+    } else if (!weights_check$no_browser) {
+      message("TabPFN ", TABPFN_MODEL_VERSION, " weights: not in the model cache and no TabPFN ",
+              "key found; step 13 opens a browser for the one-time licence acceptance ",
+              "(needs network access).")
+    } else {
+      # Only the stop names the folder: it goes to the console and the log,
+      # while the notes above may reach the report, which keeps no paths.
+      missing_file <- weights_check$missing[1]
+      stop("TabPFN ", TABPFN_MODEL_VERSION, " weights are not in the model cache (",
+           dirname(missing_file), ") and no TabPFN key is set, so TabPFN cannot run. ",
+           "Pass the key of a Prior Labs account that accepted the licence ",
+           "(export TABPFN_TOKEN; with Docker, docker run -e TABPFN_TOKEN), ",
+           "or mount the folder holding ", basename(missing_file), " at ",
+           dirname(missing_file), ", or remove tabpfn from methods.pick.",
+           call. = FALSE)
+    }
+  }
 }
 
 # TabFlux's own helper functions, R/tabflux_<name>_helpers.R, and the steps

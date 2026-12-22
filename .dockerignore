@@ -24,8 +24,12 @@ docs/
 # Run folders and cross-level tables of runs on this machine.
 *_saved_learners/
 *_multi_tax_results/
-# Access tokens (see .Renviron.example).
-.Renviron
+# Access tokens (see .Renviron.example) and R's history and saved workspace,
+# in any folder ("**/" also matches the repository root).
+**/.Renviron
+**/.Rhistory
+**/.RData
+**/.env
 # Scratch configs of smoke runs (quick, reduced test runs).
 config_*smoke*.yaml
 # Render leftovers in any folder: HTML reports, their _files/ folders,

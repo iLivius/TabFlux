@@ -56,12 +56,20 @@
     // TabPFN weights go to the mounted host cache. The image's default,
     // /work/.cache/tabpfn, would here be inside the checkout.
     "TABPFN_MODEL_CACHE_DIR": "/home/tabflux/.cache/tabpfn",
-    // Taken from the host when set there. TABPFN_TOKEN, the Prior Labs API
-    // key, is needed only for the first download of the TabPFN weights, and
-    // only when no key is stored in the cache. GITHUB_TOKEN raises GitHub's
-    // API limit (60 calls per hour without it) for the cFMD release listing
-    // in step 03.
+    // Taken from the host when set in the environment VS Code starts from;
+    // the host's ~/.Renviron is not read here. The values are read when the
+    // container is created: after a change, run "Dev Containers: Rebuild
+    // Container". A variable not set on the host arrives empty, which is
+    // harmless.
+    // TABPFN_TOKEN, the Prior Labs API key, is needed only for the first
+    // download of the TabPFN weights, and only when no key is stored in the
+    // cache. HF_TOKEN, the Hugging Face token, is needed only for
+    // runtime.tabpfn.model_version v2.5: step 02 stops without it, even when
+    // the v2.5 weights are already cached. GITHUB_TOKEN raises GitHub's API
+    // limit (60 calls per hour without it) for the cFMD release listing in
+    // step 03.
     "TABPFN_TOKEN": "${localEnv:TABPFN_TOKEN}",
+    "HF_TOKEN": "${localEnv:HF_TOKEN}",
     "GITHUB_TOKEN": "${localEnv:GITHUB_TOKEN}"
   },
 

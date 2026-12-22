@@ -7,14 +7,27 @@
 # Covered, by the step that uses the functions:
 #   - step 05 (scripts/steps/05_import_data.R): ASV IDs from sequences (tests
 #     1-2), taxon names from taxonomy strings or rank columns (3-4), ASV
-#     labels for the figures (4b), counts summed per taxon (5);
+#     labels for the figures (4b), counts summed per taxon (5), the stop for
+#     rank columns shifted by a rank (8), SILVA 132 level-number prefixes
+#     (9), the message and the step 05 stop when no feature is named at
+#     the rank (10);
 #   - step 08 (08_normalize_abundances.R): correction for sequencing depth
 #     (6, 6b);
 #   - step 18 (18_external_test.R): the external test set, built with step
 #     05's code (tests 1-5), lined up with the training taxa (7), then
-#     normalized like the training data (6, 6b).
+#     normalized like the training data (6, 6b);
+#   - steps 05 and 18, reading and checking the input tables: the shared
+#     reader for tables with numbers as sample names (11), repeated sample
+#     names (12), text in count columns (13), repeated metadata IDs (14),
+#     doubtful class labels (15), spaces around class labels (16), example
+#     IDs in the sample-matching messages (17);
+#   - step 18 again, its checks of the external test set: its ASV IDs (18),
+#     sample IDs shared with training (19) and near-miss labels (20);
+#   - the multi-level wrapper (scripts/run_multi_tax_levels.R): the early
+#     check that each requested rank names some feature (21).
 #
-# Run from the repository root (needs base R and the digest package):
+# Run from the repository root (needs base R and the digest and data.table
+# packages):
 #   Rscript tests/test_data_helpers.R
 # or in the TabFlux image, with nothing installed:
 #   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 \
@@ -321,6 +334,448 @@ ok("aligned column order", identical(names(al$data), c("A", "B", "C")))
 ok("novel dropped", identical(al$novel_features, "D"))
 ok("missing zero-filled", identical(al$missing_features, "C") && all(al$data$C == 0))
 ok("coverage math", identical(unname(al$pct_reads_covered), c(50, 50)))
+
+# 8. check_rank_column_prefixes(), through taxon_assignments_at_rank(): rank
+#    columns are read by their names, so a table whose columns are one rank
+#    off would give a family-level model reported as genus. That happens when
+#    a SILVA 144 string (d__ and k__) is split into Kingdom ... Species
+#    columns by position: Kingdom holds d__, Phylum k__, ..., Genus f__ and
+#    Species g__. The prefixes show it, and the run must stop naming the
+#    column. Correctly named columns, a Kingdom column holding the domain
+#    (d__), unprefixed columns and a Genus column with a few cells filled in
+#    from the family must all still be read as before.
+shifted <- data.frame(
+  Kingdom = c("d__Bacteria", "d__Bacteria"),
+  Phylum = c("k__Bacillati", "k__Pseudomonadati"),
+  Family = c("o__Bacillales", "o__Enterobacterales"),
+  Genus = c("f__Bacillaceae", "f__Enterobacteriaceae"),
+  Species = c("g__Bacillus", "g__Pantoea"),
+  stringsAsFactors = FALSE
+)
+shifted_genus <- try(taxon_assignments_at_rank(shifted, "genus"), silent = TRUE)
+ok("shifted rank columns: genus stops and names the column and the prefix found",
+   inherits(shifted_genus, "try-error") &&
+   grepl("Column 'Genus'", shifted_genus, fixed = TRUE) &&
+   grepl("f__ (family), not g__", shifted_genus, fixed = TRUE))
+ok("shifted rank columns: species and phylum stop too",
+   inherits(try(taxon_assignments_at_rank(shifted, "species"), silent = TRUE), "try-error") &&
+   inherits(try(taxon_assignments_at_rank(shifted, "phylum"), silent = TRUE), "try-error"))
+ok("Kingdom column holding the domain (d__) is accepted",
+   identical(taxon_assignments_at_rank(shifted, "kingdom"), c("Bacteria", "Bacteria")))
+named_right <- data.frame(
+  Genus = c("g__Bacillus", "g__Pantoea", "g__Weissella", "f__Rhizobiaceae"),
+  Species = c("s__Bacillus subtilis", "s__", NA, ""),
+  stringsAsFactors = FALSE
+)
+ok("correct prefixes, and a minority of family fill-ins, are read as before",
+   identical(taxon_assignments_at_rank(named_right, "genus"),
+             c("Bacillus", "Pantoea", "Weissella", "Rhizobiaceae")) &&
+   identical(taxon_assignments_at_rank(named_right, "species"),
+             c("Bacillus subtilis", NA, NA, NA)))
+# Genus names without a prefix, plus a few cells filled in from the family:
+# the f__ values are the only prefixed ones, but they are a small minority of
+# the cells, so the column is not shifted and is read as it is.
+unprefixed_genus <- data.frame(
+  Genus = c("Bacillus", "Pantoea", "Weissella", "Lactobacillus", "f__Rhizobiaceae"),
+  stringsAsFactors = FALSE
+)
+ok("unprefixed genera with a few family fill-ins are read as before",
+   identical(taxon_assignments_at_rank(unprefixed_genus, "genus"),
+             c("Bacillus", "Pantoea", "Weissella", "Lactobacillus", "Rhizobiaceae")))
+
+# 9. SILVA 132 strings, as older QIIME 2 classifiers write them: level numbers
+#    D_0__ ... D_6__ instead of rank letters. They are read by position (D_0
+#    to D_6 are the seven positions) and the "D_5__" must be stripped like a
+#    "g__". Otherwise every name keeps its prefix, and "D_5__uncultured" in
+#    two unrelated families is summed into one fake genus.
+silva132 <- c(
+  "D_0__Bacteria;D_1__Firmicutes;D_2__Bacilli;D_3__Bacillales;D_4__Bacillaceae;D_5__Bacillus",
+  "D_0__Bacteria;D_1__Proteobacteria;D_2__Gammaproteobacteria;D_3__Betaproteobacteriales;D_4__Burkholderiaceae;D_5__uncultured",
+  "D_0__Bacteria;D_1__Chloroflexi;D_2__Anaerolineae;D_3__SBR1031;D_4__A4b;D_5__uncultured",
+  "D_0__Bacteria;D_1__Firmicutes;D_2__Clostridia;D_3__Clostridiales;D_4__Lachnospiraceae;D_5__Ambiguous_taxa"
+)
+ok("SILVA 132: genus prefix stripped, 'uncultured' and 'Ambiguous_taxa' unassigned",
+   identical(taxon_from_taxonomy_string(silva132, "genus"), c("Bacillus", NA, NA, NA)))
+ok("SILVA 132: family read at its position, prefix stripped",
+   identical(taxon_from_taxonomy_string(silva132[2:3], "family"), c("Burkholderiaceae", "A4b")))
+ok("SILVA 132: species from the genus and a whole-name species field",
+   identical(taxon_from_taxonomy_string(
+     "D_0__Bacteria;D_1__Firmicutes;D_2__Bacilli;D_3__Lactobacillales;D_4__Lactobacillaceae;D_5__Lactobacillus;D_6__Lactobacillus iners",
+     "species"), "Lactobacillus iners"))
+ok("SILVA 132: ASV label skips the unnamed genus",
+   feature_labels_with_taxonomy("ASV_3", silva132[3]) == "ASV_3 (D_3__SBR1031; D_4__A4b)")
+
+# 10. no_taxon_at_rank_message(): when no feature is named at the requested
+#     rank, step 05 stops with this text. It must name the rank and the
+#     table, and tell the two common causes apart: strings not split by ';'
+#     (a '|' export) and a classifier that never reached the rank. A rank
+#     column with only empty cells or placeholders must not get the ';' hint.
+pipe_table <- data.frame(taxonomy = c("d__Bacteria|p__Bacillota|c__Bacilli|g__Bacillus", "d__Bacteria"))
+pipe_message <- no_taxon_at_rank_message(pipe_table, "genus", "Training")
+ok("no taxon at rank: '|' strings get the separator hint and the longest string",
+   startsWith(pipe_message, "Training data: none of the 2 features is named at the 'genus' rank.") &&
+   grepl("contains ';'", pipe_message, fixed = TRUE) &&
+   grepl("d__Bacteria|p__Bacillota|c__Bacilli|g__Bacillus'", pipe_message, fixed = TRUE))
+no_species_table <- data.frame(taxonomy = c(silva144, "d__Bacteria;p__Bacillota"))
+no_species_message <- no_taxon_at_rank_message(no_species_table, "species", "External test")
+ok("no taxon at rank: ';' strings without the rank get 'choose a higher rank'",
+   startsWith(no_species_message, "External test data: none of the 2 features") &&
+   grepl("g__ and an s__ field", no_species_message, fixed = TRUE) &&
+   grepl("dataset.tax_level", no_species_message, fixed = TRUE) &&
+   !grepl("contains ';'", no_species_message, fixed = TRUE))
+empty_column_message <- no_taxon_at_rank_message(
+  data.frame(Genus = c("g__", "uncultured"), taxonomy = c("x|y", "x|y")), "genus", "Training")
+ok("no taxon at rank: an empty rank column is named, without the ';' hint",
+   grepl("'Genus' column", empty_column_message, fixed = TRUE) &&
+   !grepl("';'", empty_column_message, fixed = TRUE))
+# Species from rank columns: the genera are named, only the Species column is
+# empty. The message must not say the Genus column is empty; it says that no
+# row has both a named Genus and a named Species cell.
+genus_only_message <- no_taxon_at_rank_message(
+  data.frame(Genus = c("g__Bacillus", "g__Lactobacillus"), Species = c(NA, "s__")),
+  "species", "Training")
+ok("no taxon at rank: species with named genera does not blame the Genus column",
+   grepl("both a named 'Genus' cell and a named 'Species' cell", genus_only_message, fixed = TRUE) &&
+   !grepl("hold only", genus_only_message, fixed = TRUE))
+# Kingdom: the message lists the domain prefix d__ too, as it is read.
+no_kingdom_message <- no_taxon_at_rank_message(
+  data.frame(taxonomy = c(";p__Bacillota;c__Bacilli", ";p__Pseudomonadota")), "kingdom", "Training")
+ok("no taxon at rank: kingdom lists both the k__ and the d__ prefix",
+   grepl("a k__ or d__ field", no_kingdom_message, fixed = TRUE))
+
+# The stop itself sits in build_feature_matrix() in step 05 (step 18 uses the
+# same function). Read that one function out of the step file and run it on a
+# toy table where no feature is named at the genus: it must stop with the
+# message above, not with the shorter fallback of aggregate_counts_by_taxon().
+# The function reads three objects of the R session that steps 03 and 05 make
+# (aggregate_requested, tax_level_key, input_source); they are set here.
+step05_expressions <- parse(file.path("scripts", "steps", "05_import_data.R"), keep.source = FALSE)
+step05_env <- new.env()
+for (expression in step05_expressions) {
+  is_assignment <- is.call(expression) && identical(expression[[1]], as.name("<-"))
+  if (is_assignment && identical(expression[[2]], as.name("build_feature_matrix"))) {
+    eval(expression, envir = step05_env)
+  }
+}
+step05_env$aggregate_requested <- TRUE
+step05_env$tax_level_key <- "genus"
+step05_env$input_source <- "files"
+toy_counts <- data.frame(S1 = c(5, 3), S2 = c(0, 7))
+toy_taxa <- data.frame(taxonomy = c("d__Bacteria|p__Bacillota|g__Bacillus", "d__Bacteria|p__Bacillota"))
+step05_error <- try(step05_env$build_feature_matrix(toy_counts, c("f1", "f2"), toy_taxa, "Training"),
+                    silent = TRUE)
+ok("step 05: build_feature_matrix() stops with the no-taxon-at-rank message",
+   inherits(step05_error, "try-error") &&
+   grepl("Training data: none of the 2 features is named at the 'genus' rank.", step05_error, fixed = TRUE) &&
+   grepl("contains ';'", step05_error, fixed = TRUE))
+
+# 11. read_id_table(): the one reader for tables whose first column holds
+#     IDs. Step 05 reads the training metadata, counts and taxon tables with
+#     it, step 18 the external ones, so both sides compare IDs the same way.
+#     Sample names that are numbers (001, 002, ...) must keep their header
+#     and their leading zeros. fread()'s own guesses would take a header of
+#     numbers for a data row (columns V1, V2, ...) and read an ID column of
+#     numbers as integers ("001" -> 1); the samples would then no longer
+#     match the metadata, and part of them or all would be lost. The files
+#     are written to R's temporary folder (tempfile()) and removed at the end
+#     of the test. Count tables are read as steps 05 and 18 read them, with
+#     integer64 = "double".
+#     (a) every sample name a number, feature IDs numbers too: checks that the
+#         feature IDs keep their leading zeros and the counts stay numbers
+#         (with a column of numbers below it, fread() happens to keep this
+#         header on its own);
+#     (a2) every sample name a number over text feature IDs (ASV_1, ASV_2),
+#         the usual shape of an amplicon table: here fread() alone loses the
+#         header, so this checks the second read with header = TRUE; the same
+#         with a 'taxonomy' column at the end, as in the single-file layout;
+#     (b) one text name among number names (a control "NC"): fread() keeps
+#         the header, but the feature IDs must still stay text;
+#     (c) a header one field short, as R's write.table() writes it with row
+#         names: still read with fread()'s own header guess (an explicit
+#         header = TRUE would take the first data row for the header);
+#     (d) the amplicon demo's table (text sample names) reads exactly as with
+#         a plain fread(), so the shipped run does not change;
+#     (e) a metadata table with zero-padded sample IDs: the IDs stay text.
+numeric_header_file <- tempfile(fileext = ".tsv")
+writeLines(c("feature_id\t001\t002\t003",
+             "001\t5\t0\t2",
+             "002\t1\t7\t0"), numeric_header_file)
+numeric_header_dt <- read_id_table(numeric_header_file, showProgress = FALSE,
+                                   integer64 = "double")
+ok("number sample names: line 1 stays the header",
+   identical(names(numeric_header_dt), c("feature_id", "001", "002", "003")))
+ok("number sample names: no data row lost", nrow(numeric_header_dt) == 2)
+ok("number sample names: the counts below stay numbers",
+   is.numeric(numeric_header_dt[["001"]]))
+ok("number feature IDs keep their leading zeros",
+   identical(numeric_header_dt[[1]], c("001", "002")))
+
+text_ids_file <- tempfile(fileext = ".tsv")
+writeLines(c("feature_id\t001\t002\t003",
+             "ASV_1\t5\t0\t2",
+             "ASV_2\t1\t7\t0"), text_ids_file)
+text_ids_dt <- read_id_table(text_ids_file, showProgress = FALSE, integer64 = "double")
+ok("number sample names over text feature IDs: line 1 stays the header",
+   identical(names(text_ids_dt), c("feature_id", "001", "002", "003")))
+ok("number sample names over text feature IDs: no data row lost",
+   nrow(text_ids_dt) == 2)
+
+single_file_table <- tempfile(fileext = ".tsv")
+writeLines(c("feature_id\t001\t002\ttaxonomy",
+             "ASV_1\t5\t0\tk__Bacteria; g__Bacillus",
+             "ASV_2\t1\t7\tk__Bacteria; g__Lactobacillus"), single_file_table)
+single_file_dt <- read_id_table(single_file_table, showProgress = FALSE, integer64 = "double")
+ok("single-file layout with number sample names: header kept",
+   identical(names(single_file_dt), c("feature_id", "001", "002", "taxonomy")))
+ok("single-file layout with number sample names: no data row lost",
+   nrow(single_file_dt) == 2)
+
+mixed_header_file <- tempfile(fileext = ".tsv")
+writeLines(c("feature_id\tNC\t001\t002",
+             "001\t5\t0\t2",
+             "002\t1\t7\t0"), mixed_header_file)
+mixed_header_dt <- read_id_table(mixed_header_file, showProgress = FALSE, integer64 = "double")
+ok("one text sample name: header kept",
+   identical(names(mixed_header_dt), c("feature_id", "NC", "001", "002")))
+ok("one text sample name: feature IDs stay text",
+   identical(mixed_header_dt[[1]], c("001", "002")))
+
+short_header_file <- tempfile(fileext = ".tsv")
+short_header_counts <- data.frame(`001` = c(5, 1), `002` = c(0, 7),
+                                  row.names = c("ASV_1", "ASV_2"), check.names = FALSE)
+utils::write.table(short_header_counts, short_header_file, sep = "\t", quote = FALSE)
+# fread() warns here that the header has one field fewer than the data
+# rows and that it names the first column itself. That is exactly the
+# write.table() layout under test, so the warning is expected and hidden.
+short_header_dt <- suppressWarnings(read_id_table(short_header_file, showProgress = FALSE,
+                                                  integer64 = "double"))
+ok("short header: both data rows kept", nrow(short_header_dt) == 2)
+ok("short header: feature IDs in column 1",
+   identical(short_header_dt[[1]], c("ASV_1", "ASV_2")))
+ok("short header: sample names kept",
+   identical(names(short_header_dt)[2:3], c("001", "002")))
+
+demo_table_file <- file.path("tests", "data", "metaflux_PRJNA562911", "asv_table_seqs.txt.gz")
+ok("amplicon demo table reads as before",
+   identical(read_id_table(demo_table_file, showProgress = FALSE, integer64 = "double"),
+             data.table::fread(demo_table_file, check.names = FALSE, showProgress = FALSE,
+                               integer64 = "double")))
+
+numeric_meta_file <- tempfile(fileext = ".tsv")
+writeLines(c("sample\thealth", "001\tHealthy", "002\tDiseased"), numeric_meta_file)
+numeric_meta <- read_id_table(numeric_meta_file, showProgress = FALSE)
+ok("metadata: zero-padded sample IDs stay text", identical(numeric_meta$sample, c("001", "002")))
+unlink(c(numeric_header_file, text_ids_file, single_file_table, mixed_header_file,
+         short_header_file, numeric_meta_file))
+
+# 12. stop_if_repeated_samples(): a sample column given twice must stop the
+#     run with its name. Otherwise R renames every sample when the table is
+#     turned round, and the samples no longer match the metadata. Names that
+#     differ only by a space or a dot are different samples and must pass.
+repeat_error <- tryCatch(stop_if_repeated_samples(c("pea S1", "S2", "pea S1"), "counts.csv"),
+                         error = function(e) conditionMessage(e))
+ok("repeated sample name stops the run", is.character(repeat_error))
+ok("the stop names the repeated sample and the file",
+   grepl("pea S1", repeat_error, fixed = TRUE) && grepl("counts.csv", repeat_error, fixed = TRUE))
+ok("distinct sample names pass",
+   is.null(stop_if_repeated_samples(c("pea S1", "pea.S1", "S2"), "counts.csv")))
+
+# 13. find_text_count_columns(): count columns that hold text (a 'taxonomy'
+#     column left in the counts file, or one "n.d." cell) are found and named
+#     with their first value that is not a number, so the run can stop with a
+#     clear message instead of a bare R error. build_feature_matrix() (step
+#     05) checks the training counts with it; step 18 checks the external
+#     counts with it after removing a 'taxonomy' column. A column with no
+#     value at all (a separator at the end of every line; read as missing
+#     TRUE/FALSE values) is a sample with no counts, not text, and must not
+#     be reported; neither must number columns.
+counts_with_text <- data.frame(
+  S1 = c(5, 0, 2),
+  S2 = c("3", "n.d.", "1"),
+  taxonomy = c("k__Bacteria", "k__Bacteria", "k__Archaea"),
+  V5 = c(NA, NA, NA),
+  stringsAsFactors = FALSE
+)
+text_columns <- find_text_count_columns(counts_with_text)
+ok("text count columns found", identical(names(text_columns), c("S2", "taxonomy")))
+ok("first bad value shown", identical(unname(text_columns), c("n.d.", "k__Bacteria")))
+ok("number columns and an all-empty column give nothing",
+   length(find_text_count_columns(counts_with_text[, c("S1", "V5")])) == 0)
+ok("all-number table gives nothing",
+   length(find_text_count_columns(data.frame(S1 = c(1, 2), S2 = c(0L, 4L)))) == 0)
+
+# 14. find_repeated_metadata_ids(): a sample listed twice in the metadata.
+#     S1 is listed twice with different classes: a conflict, named with the
+#     column and both values. S2 is listed twice with the same values: no
+#     conflict, but reported as repeated. S9 is listed twice with different
+#     classes but has no counts, so it is ignored (it is not used anyway).
+meta_ids_example <- c("S1", "S2", "S1", "S2", "S9", "S9", "S3")
+meta_values_example <- data.frame(
+  health = c("Diseased", "Healthy", "Healthy", "Healthy", "Healthy", "Diseased", "Healthy"),
+  field = c("1", "2", "1", "2", "3", "3", "3"),
+  stringsAsFactors = FALSE
+)
+repeated_example <- find_repeated_metadata_ids(meta_ids_example, meta_values_example,
+                                               ids_with_counts = c("S1", "S2", "S3"))
+ok("repeated IDs with counts found", identical(repeated_example$repeated_ids, c("S1", "S2")))
+ok("conflicting rows named with column and values",
+   identical(repeated_example$conflicts, "'S1' (health: Diseased / Healthy)"))
+no_repeat_example <- find_repeated_metadata_ids(c("S1", "S2"), meta_values_example[1:2, ],
+                                                ids_with_counts = c("S1", "S2"))
+ok("no repeated ID, nothing reported",
+   length(no_repeat_example$repeated_ids) == 0 && length(no_repeat_example$conflicts) == 0)
+# A label that differs only by a trailing space ("Healthy " from a quoted
+# spreadsheet cell) is the same class once step 05 trims it: no conflict.
+spaced_values <- data.frame(health = c("Healthy", "Healthy "), stringsAsFactors = FALSE)
+spaced_example <- find_repeated_metadata_ids(c("S1", "S1"), spaced_values, ids_with_counts = "S1")
+ok("values that differ only by spaces are not a conflict",
+   identical(spaced_example$repeated_ids, "S1") && length(spaced_example$conflicts) == 0)
+
+# 15. find_missing_like_labels() and find_case_variant_labels(): class labels
+#     that are probably slips. "N/A" and "unknown" usually mean missing;
+#     "Healthy" and "healthy" are probably one class. Step 05 warns about
+#     them and keeps them as they are. Every member of a case group is named.
+#     Ordinary labels must not be reported.
+example_labels <- c("Diseased", "Healthy", "healthy", "N/A", "unknown")
+ok("missing-like labels found",
+   identical(find_missing_like_labels(example_labels), c("N/A", "unknown")))
+ok("case variants found, both spellings",
+   identical(find_case_variant_labels(example_labels), c("Healthy", "healthy")))
+ok("ordinary labels not reported",
+   length(find_missing_like_labels(c("Diseased", "Healthy"))) == 0 &&
+     length(find_case_variant_labels(c("Diseased", "Healthy"))) == 0)
+
+# 16. trim_class_labels(): text class labels lose the spaces at either end,
+#     and the number of changed cells is returned for the note. Step 05 trims
+#     the training outcome and step 18 the external labels with it, so a
+#     label written "Healthy " (often from a quoted spreadsheet cell) in
+#     either file is the class "Healthy" in both. Spaces inside a label and
+#     NA are left as they are.
+trimmed_example <- trim_class_labels(c("Healthy ", " Diseased", "Healthy", "Not sick", NA))
+ok("labels lose the spaces at either end only",
+   identical(trimmed_example$labels, c("Healthy", "Diseased", "Healthy", "Not sick", NA)))
+ok("changed cells counted (NA not counted)", identical(trimmed_example$n_trimmed, 2L))
+
+# 17. example_ids(): the sample-matching note and stop of step 05 show at
+#     most three IDs, each cut to 30 characters (a sample name can be a whole
+#     DNA sequence).
+long_id <- strrep("ACGT", 20)
+ok("at most three examples", identical(example_ids(c("a", "b", "c", "d")), "a, b, c"))
+ok("long IDs cut to 30 characters", identical(example_ids(long_id), substr(long_id, 1, 30)))
+
+# 18. has_sequence_ids(): at ASV level step 18 accepts an external set only
+#     when build_feature_matrix() will name its ASVs by sequence: a
+#     'sequence' column in the taxon table, or feature IDs that are the
+#     sequences themselves (DADA2 and MetaFlux tables, which have no such
+#     column). IDs like ASV_1 without sequences must be refused.
+seq_a <- strrep("ACGT", 15)
+seq_b <- strrep("TTGA", 15)
+ok("sequences as feature IDs, no taxon table", has_sequence_ids(NULL, c(seq_a, seq_b)))
+ok("sequences as feature IDs, taxon table without a sequence column",
+   has_sequence_ids(data.frame(taxonomy = c("x", "y")), c(seq_a, seq_b)))
+ok("a 'Sequence' column (any case) is enough",
+   has_sequence_ids(data.frame(Sequence = c(seq_a, seq_b)), c("ASV_1", "ASV_2")))
+ok("numbered IDs without sequences are refused", !has_sequence_ids(NULL, c("ASV_1", "ASV_2")))
+
+# 19. external_ids_in_training(): step 18 warns when an external sample has
+#     the ID of a sample the final models were fit on. Those are the rows of
+#     task_train; an internal test sample (evaluation.test_split) was not fit
+#     on and must not be named. Here rows 1-4 are training, row 5 (S5) is an
+#     internal test sample.
+lookup <- data.frame(row_id = 1:5, Sample = c("S1", "S2", "S3", "S4", "S5"),
+                     stringsAsFactors = FALSE)
+shared_ids <- external_ids_in_training(c("X1", "S3", "S5", "S1"), 1:4, lookup)
+ok("training IDs found, in the external order", identical(shared_ids, c("S3", "S1")))
+ok("no shared ID gives an empty result",
+   length(external_ids_in_training(c("X1", "X2"), 1:4, lookup)) == 0)
+
+# 20. external_label_mismatches(): external labels that are not a training
+#     class make their samples prediction-only. Step 18 lists them with their
+#     sample counts, and warns about those that differ from a class only in
+#     upper/lower case or spaces at either end. Blank labels and NA are not
+#     listed. (Step 18 trims the labels first with trim_class_labels(), test
+#     16, so in a run only the case differences are left to flag.)
+ext_labels <- c("Diseased", "diseased", "diseased", "Healthy ", "Unknown", "", NA)
+label_check <- external_label_mismatches(ext_labels, c("Diseased", "Healthy"))
+ok("labels that are not a class, with sample counts",
+   identical(label_check$other_counts,
+             c(diseased = 2L, "Healthy " = 1L, Unknown = 1L)))
+ok("case and space differences flagged, other labels not",
+   identical(label_check$near_match, c("diseased", "Healthy ")))
+ok("labels that all match give nothing to report",
+   length(external_label_mismatches(c("Diseased", NA), c("Diseased", "Healthy"))$other_counts) == 0)
+
+# 21. The multi-level wrapper's early rank check:
+#     read_taxonomy_for_rank_check() reads the training taxonomy named in the
+#     config's input section, and count_features_named_per_rank() counts the
+#     features named at each requested rank. The wrapper stops before any
+#     level runs when a count is 0. Without the check, a level list such as
+#     [genus, species] on data classified only down to genus ran the whole
+#     genus level and then stopped in the species level's step 05.
+#     The toy files go to a temporary folder that stands in for the project
+#     folder, so the relative paths are read from it as step 03 reads them.
+project_dir <- tempfile("rank_check_project_")
+dir.create(file.path(project_dir, "input"), recursive = TRUE)
+# Three-file layout: a taxon table with rank columns, the Species column
+# empty (a classifier that stops at genus); one genus is a placeholder.
+utils::write.csv(data.frame(feature_id = c("f1", "f2", "f3"),
+                            Genus = c("Bacillus", "uncultured", "Pantoea"),
+                            Species = c("", "", ""), stringsAsFactors = FALSE),
+                 file.path(project_dir, "input", "taxa.csv"), row.names = FALSE)
+three_file_cfg <- list(counts_path = "input/counts.csv", taxa_path = "input/taxa.csv",
+                       asv_path = "")
+three_file_taxa <- read_taxonomy_for_rank_check(three_file_cfg, project_dir)
+ok("rank check: the three-file taxon table is read from the project folder",
+   is.data.frame(three_file_taxa) && nrow(three_file_taxa) == 3)
+ok("rank check: genus counts named features only (a placeholder is unnamed); species 0",
+   identical(count_features_named_per_rank(three_file_taxa, c("genus", "species")),
+             c(genus = 2L, species = 0L)))
+# Single-file layout: a features x samples table whose taxonomy column is
+# named "Taxonomy" (any case counts, as in step 05). Only that column is read.
+writeLines(c("id\tsample1\tsample2\tTaxonomy",
+             "f1\t5\t0\td__Bacteria;p__Bacillota;c__Bacilli;o__Bacillales;f__Bacillaceae;g__Bacillus;s__",
+             "f2\t1\t2\td__Bacteria;p__Bacillota;c__;o__;f__;g__;s__"),
+           file.path(project_dir, "input", "asv.tsv"))
+single_file_taxa <- read_taxonomy_for_rank_check(list(asv_path = "input/asv.tsv"), project_dir)
+ok("rank check: the single table gives only its taxonomy column",
+   is.data.frame(single_file_taxa) && identical(names(single_file_taxa), "Taxonomy") &&
+     nrow(single_file_taxa) == 2)
+ok("rank check: counts from taxonomy strings (phylum 2, genus 1, species 0)",
+   identical(count_features_named_per_rank(single_file_taxa, c("phylum", "genus", "species")),
+             c(phylum = 2L, genus = 1L, species = 0L)))
+# Cases left to steps 03 and 05, which stop with their own message: NULL,
+# so the wrapper skips the check and adds no new way to fail.
+both_layouts_cfg <- list(counts_path = "input/counts.csv", taxa_path = "input/taxa.csv",
+                         asv_path = "input/asv.tsv")
+writeLines(c("sample\tf1\tf2", "s1\t1\t2"), file.path(project_dir, "input", "no_taxonomy.tsv"))
+ok("rank check: skipped when both layouts are set",
+   is.null(read_taxonomy_for_rank_check(both_layouts_cfg, project_dir)))
+ok("rank check: skipped when no layout is set",
+   is.null(read_taxonomy_for_rank_check(list(), project_dir)))
+ok("rank check: skipped when the file is missing",
+   is.null(read_taxonomy_for_rank_check(list(asv_path = "input/missing.tsv"), project_dir)))
+ok("rank check: skipped for a single table without a taxonomy column",
+   is.null(read_taxonomy_for_rank_check(list(asv_path = "input/no_taxonomy.tsv"), project_dir)))
+# A rank the table cannot give at all (rank columns down to genus, no Species
+# column, no taxonomy string, as in a DADA2 table without species): a stop
+# naming the level and dataset.tax_level, not an R error from deep inside.
+no_species_table <- data.frame(feature_id = "f1", Genus = "Bacillus", stringsAsFactors = FALSE)
+no_species_error <- tryCatch(count_features_named_per_rank(no_species_table, "species"),
+                             error = function(e) conditionMessage(e))
+ok("rank check: a rank missing from the table stops with a message naming it and dataset.tax_level",
+   is.character(no_species_error) && grepl("dataset.tax_level", no_species_error, fixed = TRUE) &&
+     grepl("'species'", no_species_error, fixed = TRUE))
+# Rank columns that look shifted (the table 'shifted' from test 8): the rank
+# is there but mislabelled, so the early check must pass on test 8's message
+# (rename the columns, or give a 'taxonomy' column) unchanged, without the
+# "Remove it from dataset.tax_level" advice meant for a missing rank.
+shifted_error <- tryCatch(count_features_named_per_rank(shifted, "genus"),
+                          error = function(e) conditionMessage(e))
+ok("rank check: shifted rank columns stop with the shifted-columns advice only",
+   is.character(shifted_error) &&
+     grepl("look shifted", shifted_error, fixed = TRUE) &&
+     grepl("give a 'taxonomy' column instead", shifted_error, fixed = TRUE) &&
+     !grepl("Remove it from dataset.tax_level", shifted_error, fixed = TRUE))
 
 # Reached only when every check above has passed.
 cat("\nAll data-helper tests passed.\n")

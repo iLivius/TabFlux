@@ -14,29 +14,35 @@
 #   - step 02: report_note(), report_warning() (R/tabflux_config_helpers.R),
 #     the taxonomy and sequence-ID helpers (R/tabflux_data_helpers.R)
 #   - step 03: three_file_input, input_source, target, group_col, pta,
-#     tax_level, tax_level_key, save_dir, format_tax_level_label(),
-#     sanitize_feature_names()
+#     tax_level, tax_level_key, eval_outer, save_dir,
+#     format_tax_level_label(), sanitize_feature_names()
 #   - files: meta_path, plus counts_path + taxa_path or asv_path (from step 03)
 # What it does
-#   1. Reads the metadata; the sample IDs become its row names.
+#   1. Reads the metadata; the sample IDs (as text) become its row names.
 #   2. Builds the samples x features count table (build_feature_matrix());
 #      a samples x features table without a 'taxonomy' column is used as it is.
+#      Repeated sample names, text in count columns and tax_level 'SGB' on
+#      an amplicon table (DNA sequences) stop the run. So does a rank at
+#      which no feature is named; the message names the likely cause.
 #   3. Checks that the target column (and group / PTA columns, when set) exist.
-#   4. Keeps the samples found in both tables, sorted by ID.
+#   4. Keeps the samples found in both tables, sorted by ID; notes how many
+#      each file loses. A repeated metadata ID whose rows differ stops the run.
 #   5. Makes the feature names valid R column names (feature_name_map).
 #   6. Drops samples without an outcome; builds tab_raw; prints a summary.
 # Produces
-#   - tab_raw (samples x raw counts, the outcome, "group" / "pta") -> step 06
+#   - tab_raw (samples x raw counts, the outcome as "target", "group" /
+#     "pta") -> step 06
 #   - feature_level ("ASV", "SGB" or the rank) -> steps 06, 08, 17, 18
 #   - grouping_active, pta_active (group / PTA column set?) -> steps 06, 08
 #   - sample_total_reads -> step 08, with preprocessing.relative_to: all_reads
 #   - build_feature_matrix(), aggregate_requested -> step 18 (external test set)
-#   - feature_name_map -> steps 18, 19; meta_df -> step 19 (target check)
+#   - feature_name_map -> steps 07, 12, 18, 19; meta_df -> step 19 (target check)
 #   - file in the run folder: feature_name_map.csv (no step reads it back)
 #   - In the report: reads kept at the rank (overall, per sample, per class),
 #     the feature-ID note (sequence hash, SGB, or a warning that the input IDs
-#     are dataset-local), renamed features, dropped samples, the numbers of
-#     samples and features, the class names and the group / PTA column
+#     are dataset-local), renamed features, dropped and unmatched samples,
+#     warnings on doubtful class labels, the numbers of samples and features,
+#     the class names and the group / PTA column
 # Run by hand: run steps 01 to 04 first in the same R session
 #   (docs/getting-started/interactive.md); normally the step runner runs all 19.
 # Former notebook chunk: "import" (TabFlux 1.6.0 and earlier).
@@ -46,12 +52,22 @@
 # Sample metadata (input.meta_path): one row per sample, the sample IDs in the
 # first column (they must match the sample names of the count table), the
 # outcome column named in `target` (dataset.target) and, when set, the group
-# and PTA columns. The IDs become the row names (a repeated ID gets a suffix,
-# e.g. ".1"), so meta_df can be lined up with the count table by sample.
-meta_dt <- fread(meta_path, check.names = FALSE, showProgress = TRUE)
+# and PTA columns. The IDs become the row names, so meta_df can be lined up
+# with the count table by sample.
+# The table is read by read_id_table() (R/tabflux_data_helpers.R), the
+# reader for every table whose first column holds IDs (step 18 reads the
+# external files with it too). The ID column is read as text: sample IDs are
+# labels, not numbers, and "001" must stay "001" to match the count table's
+# "001" (fread() alone would read a column of numbers as integers: 001 -> 1).
+# meta_ids keeps the IDs as written, in file order: an ID listed twice is
+# checked further down (before the two files are matched), and only its first
+# row is kept. Until then a repeated ID gets a suffix (e.g. ".1"), because row
+# names must be unique.
+meta_dt <- read_id_table(meta_path, showProgress = TRUE)
 id_meta <- names(meta_dt)[1]
 meta_df <- as.data.frame(meta_dt)
-rownames(meta_df) <- make.unique(as.character(meta_df[[id_meta]]))
+meta_ids <- as.character(meta_df[[id_meta]])
+rownames(meta_df) <- make.unique(meta_ids)
 meta_df[[id_meta]] <- NULL
 
 # Sum the counts to a rank? Not when dataset.tax_level is empty, "ASV" or
@@ -79,6 +95,59 @@ feature_level <- format_tax_level_label(tax_level)
 # Its taxonomy and sequence-ID helpers are in R/tabflux_data_helpers.R.
 build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) {
   feature_counts <- as.data.frame(feature_counts)
+
+  # Check the count columns before anything is summed. The messages name the
+  # setting the counts came from: the training counts reach this function
+  # from input.counts_path, the external test counts from
+  # input.test_counts_path. (The single table in input.asv_path never reaches
+  # this check with text: where it is read, its sample columns are turned
+  # into numbers, and a cell that is not a number becomes NA.)
+  if (identical(label, "Training")) {
+    counts_key <- "input.counts_path"
+  } else {
+    counts_key <- "input.test_counts_path"
+  }
+  counts_where <- sprintf("the %s count table (%s)", tolower(label), counts_key)
+  # A sample column given twice would be renamed when the table is turned
+  # round below, and then match no metadata row (stop_if_repeated_samples(),
+  # R/tabflux_data_helpers.R).
+  stop_if_repeated_samples(colnames(feature_counts), counts_where)
+  # Every column must hold numbers. A text column (a 'sequence' or 'taxonomy'
+  # column left in the file, or one cell such as "n.d.") would otherwise stop
+  # the sums below with a bare R error that names no file or column. The
+  # message shows the first value that is not a number, cut to 30 characters
+  # by example_ids() (it can be a whole DNA sequence). Step 18 runs the same
+  # check (find_text_count_columns()) on the external counts before it calls
+  # this function, so for them this is a second guard.
+  text_columns <- find_text_count_columns(feature_counts)
+  if (length(text_columns)) {
+    if (identical(label, "Training")) {
+      where_it_belongs <- paste0(
+        "A 'sequence' column belongs in the taxon table (input.taxa_path). ",
+        "A table with a 'taxonomy' column is a single-file table: give it as ",
+        "input.asv_path and leave input.counts_path and input.taxa_path empty."
+      )
+    } else {
+      where_it_belongs <- paste0(
+        "The external count table holds the feature IDs in its first column and ",
+        "one count column per sample; the taxonomy (and any 'sequence' column) ",
+        "goes in input.test_taxa_path."
+      )
+    }
+    stop(sprintf(paste0(
+      "The %s count table (%s) has %d column(s) that are not counts: %s (first ",
+      "value that is not a number in '%s': '%s'). Every column after the first ",
+      "must hold the raw counts of one sample. %s"),
+      tolower(label), counts_key, length(text_columns),
+      paste(head(names(text_columns), 5), collapse = ", "),
+      names(text_columns)[1], example_ids(text_columns[[1]]), where_it_belongs), call. = FALSE)
+  }
+  # A column with no value at all (e.g. from a separator at the end of every
+  # line) is read as logical NA (R's TRUE/FALSE type); it becomes a number
+  # column, so the sums per taxon below accept it. Such a column matches no
+  # metadata row and is dropped when the samples are matched.
+  feature_counts[] <- lapply(feature_counts, function(x) if (is.logical(x)) as.numeric(x) else x)
+
   reads_retained_share <- NULL   # filled in below when reads are aggregated to a rank
   feature_taxonomy <- NULL       # filled in below at ASV level, for the figure labels
   # Every read of each sample, counted before summing to a rank drops the
@@ -96,6 +165,15 @@ build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) 
     }
     # The taxon name of each feature at the rank (NA = not named there).
     taxon <- taxon_assignments_at_rank(taxa_info, tax_level_key)
+
+    # Not a single feature named at this rank: the run cannot go on. Stop here,
+    # where the taxon table is still at hand, with a message that names the
+    # rank, the table (label) and the likely cause: the classifier never
+    # reached this rank, or the taxonomy strings are not split by ';'
+    # (no_taxon_at_rank_message(), R/tabflux_data_helpers.R).
+    if (all(is.na(taxon))) {
+      stop(no_taxon_at_rank_message(taxa_info, tax_level_key, label), call. = FALSE)
+    }
 
     # Report what summing to the rank costs: features not named at this rank
     # are dropped with their reads, and deep ranks can lose a lot (with typical
@@ -147,6 +225,20 @@ build_feature_matrix <- function(feature_counts, feature_ids, taxa_info, label) 
     }
 
     if (!is.null(sequences)) {
+      # dataset.tax_level "SGB" means "no summing", like "ASV", but it names
+      # MetaPhlAn's genome bins. Features that are DNA sequences come from an
+      # amplicon table: the run would be an ASV-level analysis whose folder,
+      # report title and metrics all say SGB. Stop here, seconds into the
+      # run. (An amplicon table without sequences, IDs like "ASV_1", cannot
+      # be told apart from a user's own MetaPhlAn table and is not stopped.)
+      if (identical(tax_level_key, "sgb")) {
+        stop(sprintf(paste0(
+          "dataset.tax_level is 'SGB', but the %s table carries DNA sequences ",
+          "(an amplicon ASV table). SGB is only for MetaPhlAn profiles ",
+          "(input.source: cfmd, or your own MetaPhlAn table). Set ",
+          "dataset.tax_level to 'asv' (no summing) or to a rank such as 'genus'."),
+          tolower(label)), call. = FALSE)
+      }
       # ID = "ASV_" + the first 12 characters of the hash; two features with
       # the same ID stop the run (sequence_based_feature_ids()). A sequence
       # repeated in the ID column reaches this function with a ".1" suffix
@@ -214,11 +306,15 @@ if (three_file_input) {
   # cFMD input always comes in this layout: with input.source: cfmd,
   # counts_path, taxa_path and meta_path point to the files step 03 built from
   # cFMD. fread() reads .csv and .csv.gz.
+  # read_id_table() (R/tabflux_data_helpers.R) keeps the feature IDs as
+  # text and keeps line 1 as the header even when every sample name is a
+  # number (001, 002, ...). The taxon table is read the same way, so a feature
+  # ID such as "001" is identical in both tables and matches below.
   # integer64 = "double" reads very large counts as ordinary numbers: the
   # integer64 type would be misread, without an error, by rowsum() and
   # as.matrix() further on.
-  counts_dt <- fread(counts_path, check.names = FALSE, showProgress = TRUE, integer64 = "double")
-  taxa_dt   <- fread(taxa_path,   check.names = FALSE, showProgress = TRUE)
+  counts_dt <- read_id_table(counts_path, showProgress = TRUE, integer64 = "double")
+  taxa_dt   <- read_id_table(taxa_path, showProgress = TRUE)
 
   # The feature IDs (first column of the count table, whatever its name)
   # become the row names; a repeated ID gets a suffix (".1").
@@ -253,8 +349,11 @@ if (three_file_input) {
   )
 } else {
   # ── Legacy single-file layouts ──────────────────────────────────────────────
-  # One table in input.asv_path; its first column holds the IDs.
-  asv_dt <- fread(asv_path, check.names = FALSE, showProgress = TRUE, integer64 = "double")
+  # One table in input.asv_path; its first column holds the IDs (feature IDs,
+  # or sample IDs in the samples x features layout), read as text, with
+  # line 1 as the header (read_id_table(), R/tabflux_data_helpers.R; very
+  # large counts as ordinary numbers, as for input.counts_path above).
+  asv_dt <- read_id_table(asv_path, showProgress = TRUE, integer64 = "double")
   id_asv <- names(asv_dt)[1]
 
   # A column named 'taxonomy' (any case, any position) decides the layout:
@@ -272,6 +371,13 @@ if (three_file_input) {
     taxonomy_strings <- as.character(asv_tbl[[taxonomy_col]])
 
     # Every column other than the ID and the taxonomy column is a sample.
+    # A sample column given twice stops the run here: setdiff() below would
+    # silently keep only its first copy (stop_if_repeated_samples(),
+    # R/tabflux_data_helpers.R).
+    all_columns <- names(asv_tbl)
+    sample_names_as_read <- all_columns[!(all_columns %in% c(id_asv, taxonomy_col))]
+    stop_if_repeated_samples(sample_names_as_read,
+                             sprintf("'%s' (input.asv_path)", basename(asv_path)))
     # Counts become numbers; a cell that is not a number becomes NA.
     sample_cols <- setdiff(names(asv_tbl), c(id_asv, taxonomy_col))
     if (!length(sample_cols)) {
@@ -305,8 +411,12 @@ if (three_file_input) {
     }
 
     # Used as it is (feature names as given, no hash IDs): the first column,
-    # the sample IDs, becomes the row names.
+    # the sample IDs, becomes the row names. A sample listed in two rows
+    # stops the run: make.unique() would rename the copy ("S1.1"), which then
+    # matches no metadata row and is dropped without a word.
     asv_df <- as.data.frame(asv_dt)
+    stop_if_repeated_samples(asv_df[[id_asv]],
+                             sprintf("'%s' (input.asv_path)", basename(asv_path)))
     rownames(asv_df) <- make.unique(as.character(asv_df[[id_asv]]))
     asv_df[[id_asv]] <- NULL
   }
@@ -355,14 +465,87 @@ if (pta_active && !(pta %in% colnames(meta_df))) {
                pta, paste(colnames(meta_df), collapse = ", ")))
 }
 
-# Keep only the samples found in both the count table and the metadata (a
-# sample in only one of them is dropped without a note), in the same order:
-# sorted by ID. Sorting makes the order independent of how the input files list
-# their samples, so the seeded shuffle in step 06 gives the same result on every
+# Sample IDs listed more than once in the metadata (meta_ids, read at the top
+# of this step). Only IDs that also have counts matter: the others are not
+# used anyway. find_repeated_metadata_ids() (R/tabflux_data_helpers.R)
+# compares the repeated rows in the columns TabFlux uses: the outcome, and
+# the group and PTA columns when set. Rows that disagree stop the run (only
+# the user knows which row is right); rows that agree give a note, and the
+# first row is used.
+columns_to_compare <- c(target, if (grouping_active) group_col, if (pta_active) pta)
+repeated_meta <- find_repeated_metadata_ids(
+  meta_ids = meta_ids,
+  meta_values = meta_df[, columns_to_compare, drop = FALSE],
+  ids_with_counts = rownames(asv_df)
+)
+if (length(repeated_meta$conflicts)) {
+  stop(sprintf(paste0(
+    "Sample ID(s) listed more than once in the metadata '%s' (input.meta_path) ",
+    "with different values: %s. Keep one row per sample."),
+    basename(meta_path), paste(head(repeated_meta$conflicts, 5), collapse = "; ")),
+    call. = FALSE)
+}
+if (length(repeated_meta$repeated_ids)) {
+  report_note(sprintf(
+    "Metadata: %d sample ID(s) listed more than once with the same values (first: %s); the first row is used.",
+    length(repeated_meta$repeated_ids), repeated_meta$repeated_ids[1]
+  ))
+}
+# Keep the first row of each ID, under its ID as written. The suffixed copies
+# ("S1.1") go: otherwise a copy could pick up the counts of a real sample
+# called "S1.1" that has no metadata row of its own.
+first_row_of_id <- !duplicated(meta_ids)
+meta_df <- meta_df[first_row_of_id, , drop = FALSE]
+rownames(meta_df) <- meta_ids[first_row_of_id]
+
+# Keep only the samples found in both the count table and the metadata (IDs
+# compared as text, exactly as written), in the same order: sorted by ID.
+# Sorting makes the order independent of how the input files list their
+# samples, so the seeded shuffle in step 06 gives the same result on every
 # run. R sorts text by the computer's language setting (the locale), which the
 # Docker image fixes.
-common_ids <- intersect(rownames(asv_df), rownames(meta_df))
-if (!length(common_ids)) stop("No overlapping sample IDs between ASV and metadata.")
+# A sample found in only one file cannot be used. The note says how many each
+# file loses and shows a few (example_ids(), R/tabflux_data_helpers.R), so an
+# ID mismatch (row numbers from R's write.csv(), "001" against "1", "-"
+# against "_") shows at once. No shared ID at all stops the run and shows IDs
+# from both files.
+common_ids     <- intersect(rownames(asv_df), rownames(meta_df))
+only_in_counts <- setdiff(rownames(asv_df), rownames(meta_df))
+only_in_meta   <- setdiff(rownames(meta_df), rownames(asv_df))
+if (!length(common_ids)) {
+  # Name both files and their settings, so the user knows which two to
+  # compare: the counts come from input.counts_path (three-file layout) or
+  # from the single table in input.asv_path.
+  if (three_file_input) {
+    counts_file    <- counts_path
+    counts_setting <- "input.counts_path"
+  } else {
+    counts_file    <- asv_path
+    counts_setting <- "input.asv_path"
+  }
+  stop(sprintf(paste0(
+    "No sample ID is shared by the count table '%s' (%s) and the metadata '%s' (input.meta_path). ",
+    "Sample IDs are read from the first metadata column, '%s': %s ... ",
+    "The count table's sample names are: %s ... ",
+    "The first metadata column must hold the count table's sample names, written the same way ",
+    "(a file saved by R's write.csv() without row.names = FALSE starts with a column of row numbers)."),
+    basename(counts_file), counts_setting, basename(meta_path),
+    id_meta, example_ids(rownames(meta_df)), example_ids(rownames(asv_df))),
+    call. = FALSE)
+}
+if (length(only_in_counts) || length(only_in_meta)) {
+  # "(e.g. ...)" only for a side that lost samples.
+  counts_examples <- ""
+  if (length(only_in_counts)) counts_examples <- sprintf(" (e.g. %s)", example_ids(only_in_counts))
+  meta_examples <- ""
+  if (length(only_in_meta)) meta_examples <- sprintf(" (e.g. %s)", example_ids(only_in_meta))
+  report_note(sprintf(paste0(
+    "Samples in both the count table and the metadata: %d (used). ",
+    "Only in the count table: %d%s. Only in the metadata: %d%s."),
+    length(common_ids), length(only_in_counts), counts_examples,
+    length(only_in_meta), meta_examples
+  ))
+}
 common_ids <- sort(common_ids)
 asv_df  <- asv_df[common_ids, , drop = FALSE]
 meta_df <- meta_df[common_ids, , drop = FALSE]
@@ -409,10 +592,10 @@ if (any(feature_name_map$renamed)) {
 # "Duganella.other". At ASV level the ID alone names no organism, so the label
 # adds the last two ranks the ASV's taxonomy names, e.g.
 # "ASV_2743823e7602 (o__Hyphomicrobiales--other; f__Rhizobiaceae)"
-# (feature_labels_with_taxonomy(), R/tabflux_data_helpers.R). Step 19 puts
-# these labels on the axes of its figures. The map is also saved in the run
-# folder (save_dir, step 03) as feature_name_map.csv, a copy for preparing new
-# data outside TabFlux; no step reads it back.
+# (feature_labels_with_taxonomy(), R/tabflux_data_helpers.R). Steps 07, 12
+# and 19 put these labels on the axes of their figures. The map is also saved
+# in the run folder (save_dir, step 03) as feature_name_map.csv, a copy for
+# preparing new data outside TabFlux; no step reads it back.
 feature_name_map$feature_label <- feature_name_map$feature_original
 if (!is.null(feature_taxonomy)) {
   feature_name_map$feature_label <- feature_labels_with_taxonomy(
@@ -425,7 +608,22 @@ readr::write_csv(feature_name_map, file.path(save_dir, "feature_name_map.csv"))
 # Outcome vector y: the class label of every sample. Samples without a label
 # (empty or NA) cannot be used for training, so they are dropped from both
 # tables.
+# Text labels lose leading and trailing spaces first: "Healthy " (often from a
+# quoted spreadsheet cell) is the class "Healthy" (trim_class_labels(),
+# R/tabflux_data_helpers.R; step 18 trims the external labels with the same
+# function, so both sides still match). A note counts the cells changed, so a
+# class that grew by a few samples can be explained. Labels are otherwise
+# compared exactly: case matters, and only an empty cell or NA counts as
+# missing. Number labels (0/1) are left as they are.
 y <- meta_df[[target]]
+if (!is.numeric(y)) {
+  trimmed_labels <- trim_class_labels(y)
+  y <- trimmed_labels$labels
+  if (trimmed_labels$n_trimmed > 0) {
+    report_note(sprintf("Removed leading/trailing spaces from %d '%s' label(s).",
+                        trimmed_labels$n_trimmed, target))
+  }
+}
 y[y == ""] <- NA
 keep <- !is.na(y)
 if (sum(!keep)) {
@@ -435,15 +633,71 @@ if (sum(!keep)) {
   y <- y[keep]
 }
 
-# A text outcome becomes a factor, classes in sorted order; a numeric outcome
-# stays numeric here and becomes a factor in step 09.
-if (!is.numeric(y)) y <- as.factor(y)
+# Two kinds of text label that are probably slips in the metadata. Both give
+# a warning only: the samples are kept and the labels stay classes, because
+# only the user can say what they mean (R/tabflux_data_helpers.R).
+#   - labels that usually mean "missing" (N/A, unknown, ...): kept as a class
+#     of their own, the model would learn to predict "unknown";
+#   - labels that differ only in upper/lower case ("Healthy", "healthy"):
+#     two classes, and the smaller one is usually removed by step 06's class
+#     filter with its samples.
+# The number of samples of each label is shown in brackets.
+if (!is.numeric(y)) {
+  samples_per_label <- table(y)
+  label_names <- names(samples_per_label)
+
+  missing_like_labels <- find_missing_like_labels(label_names)
+  if (length(missing_like_labels)) {
+    report_warning(sprintf(paste0(
+      "The outcome column '%s' (dataset.target) has label(s) that usually mean 'missing': %s. ",
+      "They are kept as classes; blank these cells in the metadata to drop the samples."),
+      target,
+      paste0(missing_like_labels, " (", samples_per_label[missing_like_labels], ")", collapse = ", ")
+    ))
+  }
+
+  case_variant_labels <- find_case_variant_labels(label_names)
+  if (length(case_variant_labels)) {
+    report_warning(sprintf(paste0(
+      "The outcome column '%s' (dataset.target) has labels that differ only in upper/lower case: %s. ",
+      "They are separate classes; write them the same way in the metadata if they are the same class."),
+      target,
+      paste0(case_variant_labels, " (", samples_per_label[case_variant_labels], ")", collapse = ", ")
+    ))
+  }
+}
+
+# The outcome always becomes a factor: one level per class, in sorted order.
+# TabFlux only classifies (there is no regression), so numbers are class
+# codes too: fread() reads a column coded 0/1 or 1/2/3 (common in
+# spreadsheets) as numbers, and the codes become the class names "0", "1".
+# dataset.positive_class is then the code ("1"). The note shows the codes, at
+# most 10, so the user can check that the column holds classes and not a
+# measurement.
+if (is.numeric(y)) {
+  number_labels <- sort(unique(y))
+  shown_labels <- paste(head(number_labels, 10), collapse = ", ")
+  if (length(number_labels) > 10) shown_labels <- paste0(shown_labels, ", ...")
+  report_note(sprintf(
+    "The outcome column '%s' (dataset.target) holds numbers (%s); they are used as class labels.",
+    target, shown_labels
+  ))
+}
+y <- as.factor(y)
 
 # tab_raw, the output of this step: rows = samples (sample IDs as row names),
-# columns = features (raw counts) + the outcome column under its metadata
-# name, plus "group" and "pta" below when set. Used next by step 06.
+# columns = features (raw counts) + the outcome column, plus "group" and "pta"
+# below when set. Used next by step 06.
+# The outcome column is called "target" from here on, whatever its metadata
+# name (config dataset.target), so later steps find it without that name.
+# Naming it here, before "group" and "pta" are added, also means an outcome
+# column that happens to be called "group", "pta" or "Sample" cannot be
+# overwritten by those working columns. "target" is a reserved name
+# (sanitize_feature_names(), step 03), so no feature column has it. The
+# metadata name stays in `target` (set in step 03): step 18 reads the outcome
+# of the external test set by it, and steps 17 and 19 use it too.
 tab_raw <- cbind(asv_df, y)
-colnames(tab_raw)[ncol(tab_raw)] <- target
+colnames(tab_raw)[ncol(tab_raw)] <- "target"
 
 # Add the group and PTA columns, taken from the same filtered, sorted samples.
 # An empty or NA value stops the run: every sample needs its group / PTA value.
@@ -466,13 +720,21 @@ if (pta_active) {
 }
 
 # Summary for the report: samples, features, level, outcome, class names, and
-# the group / PTA column. "LODO enabled" (leave-one-dataset-out) is printed for
-# any group column; evaluation.outer and evaluation.inner decide how the folds
-# use the groups.
+# the group / PTA column. A group column keeps each group's samples together
+# in every split; it does not by itself mean leave-one-group-out: the line
+# names evaluation.outer (eval_outer, step 03), which decides how the groups
+# form the outer folds ("lodo" holds out one group per fold, "cv" puts whole
+# groups into k folds).
 report_note(sprintf("Samples: %d, features: %d, feature level: %s, target: %s",
                 nrow(asv_df), ncol(asv_df), feature_level, target))
 if (is.factor(y)) report_note(sprintf("Levels: %s", paste(levels(y), collapse = ", ")))
-if (grouping_active) report_note(sprintf("LODO enabled with metadata column: %s", group_col))
+if (grouping_active) {
+  report_note(sprintf(paste0(
+    "Grouping column (dataset.group): %s. Samples of one group are never split across ",
+    "training and test; evaluation.outer = %s decides how the groups form the outer folds."),
+    group_col, eval_outer
+  ))
+}
 if (pta_active) report_note(sprintf("PTA enabled with metadata column: %s", pta))
 
 # Median share of reads kept at the rank, per class. If one class keeps far

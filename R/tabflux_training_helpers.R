@@ -9,12 +9,16 @@
 #   the class-prior decision rule, warnings before folds a learner cannot be
 #   fitted on, and a record of every answer of the majority-class stand-in,
 #   so that a failed fit never passes silently as the learner's result.
-# Used by: steps 02 (sources it), 10, 13, 14, 15, 18 and 19; the outer folds
+# Used by: steps 02 (sources it), 09, 10, 13, 14, 15, 18 and 19; the outer folds
 #   in R/tabflux_evaluation_helpers.R (run_outer_evaluation()); the feature
 #   selection in R/tabflux_selection_helpers.R (MeasureClassifBaccPrior).
 # Main functions:
 #   build_classification_learners() - one untuned learner per picked method
 #   train_methods()       - tune, refit and save every method
+#   check_saved_tunings_early() - step 09's early stop on saved tunings with
+#                           other inner folds
+#   tuning_front()        - the settings the final one is picked from (at the
+#                           highest budget reached under Hyperband)
 #   get_learner_search_params(), get_tuner_for_method(),
 #   get_terminator_for_method() - what a tuning searches, how, for how long
 #   choose_tuning_resampling()  - the inner folds for evaluation.inner: auto
@@ -23,6 +27,8 @@
 #                           each training part (built in step 10)
 #   apply_prior_correction(), MeasureClassifBaccPrior - class-prior decision
 #   set_learner_seed()    - restarts the generator at one learner's seed
+#   count_glmnet_convergence_warnings(), report_glmnet_convergence() -
+#                           glmnet's convergence warnings as one counted line
 #   set_stand_in(), report_stand_in_answer(), gather_stand_in_log() - the
 #                           majority-class stand-in and its records
 # Terms (mlr3 vocabulary):
@@ -59,7 +65,16 @@ build_classification_learners <- function(methods, seed, num_jobs) {
     glmnet = lrn("classif.glmnet", predict_type = "prob"),
     kknn = lrn("classif.kknn", predict_type = "prob"),
     ranger = lrn("classif.ranger", predict_type = "prob"),
-    svm = lrn("classif.svm", type = "C-classification", predict_type = "prob"),
+    # scale = FALSE: the SVM does not rescale the taxa itself. TabFlux's own
+    # scaling step (po("scale"), step 10) already z-scores them, except with
+    # preprocessing.filtering false, which promises unscaled taxa. e1071's own
+    # scaling (its default) is all or nothing: a single taxon that is constant
+    # in the training part (common in a fold, e.g. a taxon found only in the
+    # held-out groups) switches it off for every taxon, with a "Cannot scale
+    # data" warning. Left on, the tuning and outer-fold fits ran unscaled while
+    # the final model on all samples, with no constant taxon, was scaled; and
+    # under fast tuning every small row subsample was rescaled on its own.
+    svm = lrn("classif.svm", type = "C-classification", predict_type = "prob", scale = FALSE),
     # booster = "gbtree" is xgboost's own default, but mlr3 makes
     # colsample_bylevel and colsample_bynode depend on it being SET, not just
     # defaulted. Without this line, tuning either of them fails when mlr3
@@ -346,14 +361,17 @@ inner_resampling_for_method <- function(method, inner_resampling, tab, min_count
 #         learner      - the GraphLearner tuned, or NULL; only its class
 #                        balancing pipeops are looked at;
 #         search_space - the settings tried, or NULL; only the largest K of
-#                        the class balancing (smote.K, adas.K) is read.
+#                        the class balancing (smote.K, adas.K) is read;
+#         learner_fallback - preprocessing.learner_fallback of this run: with
+#                        it on, the text says the stand-in answers for the
+#                        fits that cannot run, instead of advising to turn it on.
 # Output: invisibly, the number of inner folds whose training part lacks a
 #   class: 0 = none, NA = the check failed (a note says why; the run goes
 #   on). Reads the folds only: no random numbers, nothing changed. Called by
 #   train_methods() (new and saved tunings) and by run_outer_evaluation() (a
 #   nested fold skipped because its predictions are saved).
 report_inner_folds_without_class <- function(method, task, resampling, dir, learner = NULL,
-                                             search_space = NULL) {
+                                             search_space = NULL, learner_fallback = FALSE) {
   label <- stand_in_label(dir, "tuning")
 
   # Go through the folds one by one and collect the classes missing from each
@@ -404,7 +422,8 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
       smaller_class_sizes = smaller_class_sizes,
       folds_with_single_sample = folds_with_single_sample,
       single_sample_classes = sort(single_sample_classes),
-      has_groups = length(task$col_roles$group) > 0
+      has_groups = length(task$col_roles$group) > 0,
+      n_classes = length(task_classes)   # two classes: merging or dropping one leaves a single class
     )
   }, error = function(e) {
     report_note(sprintf("%s, %s: the check for inner folds without a class could not run (%s).",
@@ -438,14 +457,20 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
     }
     if (counts$has_groups) {
       single_why_text <- " The inner folds hold out whole groups (dataset.group), so a class found in one or a few groups can be left with a single sample."
-      single_change_text <- "Merge or drop classes found in only one or two groups"
     } else {
       single_why_text <- ""
-      single_change_text <- "Merge or drop classes with very few samples (preprocessing.min_samples_per_class)"
     }
-    single_effect_text <- "glmnet needs at least two samples of each class and, with preprocessing.learner_fallback false, stops the run on such a fold with its own error (\"one multinomial or binomial class has 1 or 0 observations\")."
-    report_warning(single_found_text, single_why_text, " ", single_effect_text, " ", single_change_text,
-                   ", or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.",
+    # What glmnet does there (stops, or the stand-in answers, by
+    # preprocessing.learner_fallback), and what to change: the classes
+    # (class_change_advice(), below) and, unless it is on already, the
+    # stand-in.
+    single_effect_text <- cannot_fit_text("glmnet needs at least two samples of each class, so it cannot be fitted on such a fold",
+                                          "\"one multinomial or binomial class has 1 or 0 observations\"",
+                                          learner_fallback)
+    single_pronoun <- if (length(counts$single_sample_classes) == 1) "it" else "them"
+    single_advice <- advice_sentence(c(class_change_advice(counts$has_groups, counts$n_classes, single_pronoun),
+                                       stand_in_advice(learner_fallback)))
+    report_warning(single_found_text, single_why_text, " ", single_effect_text, " ", single_advice,
                    call. = FALSE)
   }
 
@@ -467,11 +492,18 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
   }
   if (counts$has_groups) {
     why_text <- " The inner folds hold out whole groups (dataset.group), so a class found in one or a few groups can be held out entirely."
-    change_text <- "Merge or drop classes found in only one or two groups"
   } else {
     why_text <- ""
-    change_text <- "Merge or drop classes with very few samples (preprocessing.min_samples_per_class)"
   }
+  # What to change about the classes (by grouping and number of classes,
+  # class_change_advice(), below), and the stand-in as a further way out
+  # where a fit cannot run, unless preprocessing.learner_fallback is on
+  # already (stand_in_advice(), empty then).
+  change_items <- class_change_advice(counts$has_groups, counts$n_classes, pronoun)
+  fallback_items <- stand_in_advice(learner_fallback)
+  # The verb for a learner that would fail on such a fold too: it stops the
+  # run, or with the stand-in on it is answered for.
+  fail_verb <- if (isTRUE(learner_fallback)) "fail" else "stop"
   # With preprocessing.smote: adasyn, po("adas") sits in the learner's graph
   # (step 10) and fails on any such fold, whatever the learner. Otherwise
   # glmnet stops on any such fold, and svm only on a fold left with a single
@@ -484,29 +516,33 @@ report_inner_folds_without_class <- function(method, task, resampling, dir, lear
   # so svm then always stops too.
   learner_stops_too <- learner_stops_without_class(method, counts$fewest_classes_left)
   if (adasyn_in_graph) {
-    effect_text <- "The class balancing of preprocessing.smote: adasyn cannot run on such a fold and, with preprocessing.learner_fallback false, stops the run with its own error (\"missing value where TRUE/FALSE needed\"), whatever the learner."
+    effect_text <- cannot_fit_text("The class balancing of preprocessing.smote: adasyn cannot run on such a fold",
+                                   "\"missing value where TRUE/FALSE needed\"", learner_fallback,
+                                   tail = ", whatever the learner")
     if (learner_stops_too) {
       # Another balancing method would not help: the learner stops there
       # anyway, so the advice leaves preprocessing.smote out.
-      effect_text <- paste0(effect_text, " Without it, ", method, " would stop there too.")
-      advice_text <- paste0(change_text, ", or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.")
+      effect_text <- paste0(effect_text, " Without it, ", method, " would ", fail_verb, " there too.")
+      advice_items <- c(change_items, fallback_items)
     } else {
       # blsmote is left out of the advice: step 10 stops any run that would
       # balance with it.
-      advice_text <- paste0(change_text, ", set preprocessing.smote to none, smote or balance, or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.")
+      advice_items <- c(change_items, "set preprocessing.smote to none, smote or balance", fallback_items)
     }
   } else if (method == "glmnet") {
-    effect_text <- "glmnet cannot be fitted on such a fold and, with preprocessing.learner_fallback false, stops the run with its own error (\"one multinomial or binomial class has 1 or 0 observations\")."
-    advice_text <- paste0(change_text, ", or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.")
+    effect_text <- cannot_fit_text("glmnet cannot be fitted on such a fold",
+                                   "\"one multinomial or binomial class has 1 or 0 observations\"", learner_fallback)
+    advice_items <- c(change_items, fallback_items)
   } else if (method == "svm" && counts$fewest_classes_left == 1) {
-    effect_text <- "svm cannot be fitted on a fold whose training part is left with a single class and, with preprocessing.learner_fallback false, stops the run with its own error (\"Model is empty!\")."
-    advice_text <- paste0(change_text, ", or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.")
+    effect_text <- cannot_fit_text("svm cannot be fitted on a fold whose training part is left with a single class",
+                                   "\"Model is empty!\"", learner_fallback)
+    advice_items <- c(change_items, fallback_items)
   } else {
     effect_text <- sprintf("%s is fitted on such a fold without %s and cannot predict %s there, so the settings are ranked partly on folds that cannot give credit for %s.",
                            method, that_noun, pronoun, pronoun)
-    advice_text <- paste0(change_text, ".")
+    advice_items <- change_items
   }
-  report_warning(found_text, why_text, " ", effect_text, " ", advice_text, call. = FALSE)
+  report_warning(found_text, why_text, " ", effect_text, " ", advice_sentence(advice_items), call. = FALSE)
   invisible(counts$folds_without_class)
 }
 
@@ -523,6 +559,93 @@ learner_stops_without_class <- function(method, classes_left) {
   method == "glmnet" || (method == "svm" && classes_left == 1)
 }
 
+# The four pieces of text below are shared by the warnings about folds that
+# lack a class or keep a single sample of one (inner: report_inner_folds_
+# without_class(); outer: outer_fold_class_warning_text() and
+# outer_fold_single_sample_warning_text()), so that they give the same advice
+# for the same run. The advice follows the run: whether the folds hold out
+# whole groups (dataset.group), how many classes the target has, and whether
+# the majority-class stand-in (preprocessing.learner_fallback) is on.
+
+# What happens to a fit that cannot run, as one sentence.
+# Input:  cannot_text      - what cannot run, and where ("glmnet cannot be
+#                            fitted on such a fold");
+#         errors_text      - the error(s) it stops with, quoted, so that a
+#                            user who meets the error can find the warning;
+#         learner_fallback - preprocessing.learner_fallback of this run;
+#         plural           - TRUE when cannot_text names several learners;
+#         tail             - words that end the sentence (", whatever the
+#                            learner").
+# Output: with the stand-in off, "<cannot_text> and, with
+#   preprocessing.learner_fallback false, stops the run with its own error
+#   (<errors>)<tail>."; with it on, "<cannot_text><tail>; the majority-class
+#   stand-in answers for those fits (preprocessing.learner_fallback: true)."
+cannot_fit_text <- function(cannot_text, errors_text, learner_fallback, plural = FALSE, tail = "") {
+  if (isTRUE(learner_fallback)) {
+    return(paste0(cannot_text, tail,
+                  "; the majority-class stand-in answers for those fits (preprocessing.learner_fallback: true)."))
+  }
+  if (plural) {
+    stop_text <- " and, with preprocessing.learner_fallback false, stop the run with their own errors ("
+  } else {
+    stop_text <- " and, with preprocessing.learner_fallback false, stops the run with its own error ("
+  }
+  paste0(cannot_text, stop_text, errors_text, ")", tail, ".")
+}
+
+# The advice to turn the stand-in on, as a list item for advice_sentence();
+# nothing when it is on already.
+stand_in_advice <- function(learner_fallback) {
+  if (isTRUE(learner_fallback)) return(character(0))
+  "set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits"
+}
+
+# What to change about the classes themselves, as list items for
+# advice_sentence().
+# Input:  has_groups - TRUE when the folds hold out whole groups
+#                      (dataset.group);
+#         n_classes  - the number of classes of the target;
+#         pronoun    - "it" (one class named) or "them";
+#         add_groups - TRUE to offer "add groups that carry <pronoun>" on a
+#                      grouped target of more than two classes as well (the
+#                      outer warnings; the inner ones keep their shorter
+#                      advice).
+# Why the cases: with groups, a class is lost because it sits in one or a
+#   few groups, whatever its size, so preprocessing.min_samples_per_class
+#   does not help; without groups (folds stratified by class) only a very
+#   small class gets lost, and that setting is the way out. With two classes,
+#   merging or dropping one (or a larger min_samples_per_class) leaves a
+#   single class, and step 06 stops the run, so only more samples or groups
+#   of the class can help.
+class_change_advice <- function(has_groups, n_classes, pronoun, add_groups = FALSE) {
+  two_classes <- n_classes <= 2
+  if (has_groups && two_classes) {
+    return(paste("add groups that carry", pronoun))
+  }
+  if (has_groups) {
+    items <- "merge or drop classes found in only one or two groups"
+    if (add_groups) items <- c(items, paste("add groups that carry", pronoun))
+    return(items)
+  }
+  if (two_classes) {
+    return(paste("add more samples of", pronoun))
+  }
+  "merge or drop classes with very few samples (preprocessing.min_samples_per_class)"
+}
+
+# Join pieces of advice into one sentence: "A, b, or c." (first letter
+# capitalised; "A." for one piece; "" for none).
+advice_sentence <- function(items) {
+  items <- items[nzchar(items)]
+  if (length(items) == 0) return("")
+  if (length(items) == 1) {
+    sentence <- paste0(items, ".")
+  } else {
+    sentence <- paste0(paste(items[-length(items)], collapse = ", "), ", or ", items[length(items)], ".")
+  }
+  paste0(toupper(substr(sentence, 1, 1)), substr(sentence, 2, nchar(sentence)))
+}
+
 # The warning that run_outer_evaluation() (R/tabflux_evaluation_helpers.R)
 # gives once for each outer fold whose training part lacks a class.
 # Why: with dataset.group, the outer folds hold out whole groups, so all groups
@@ -533,21 +656,42 @@ learner_stops_without_class <- function(method, classes_left) {
 #   on the fold's training part. The inner check
 #   (report_inner_folds_without_class()) is silent here, as the class is
 #   missing from the whole task it compares, so this warning names those
-#   learners, quotes their errors and gives the inner warning's advice.
+#   learners and quotes their errors. Its advice follows the run as the inner
+#   warning's does (class_change_advice(), above), and also offers to add
+#   groups that carry the class.
 # Input:  fold_index         - the outer fold's number;
 #         missing_classes    - the classes in the fold's test part that its
 #                              training part lacks;
-#         classes_left       - how many classes the training part keeps;
+#         classes_left       - how many classes the training part keeps (with
+#                              missing_classes, every class of the task);
 #         methods            - the learners' short names (names of
 #                              methods.pick), in the order of the run;
 #         preprocessing_pipe - step 10's graph, or NULL; po("adas") in it
-#                              means preprocessing.smote: adasyn.
+#                              means preprocessing.smote: adasyn;
+#         has_groups         - TRUE when the outer folds hold out whole groups
+#                              (dataset.group);
+#         learner_fallback   - preprocessing.learner_fallback of this run.
 # Output: the text of the warning. With no learner that stops and no adasyn
-#   it says only what was found and what to change.
+#   it says only what was found, why (grouped folds) and what to change.
 outer_fold_class_warning_text <- function(fold_index, missing_classes, classes_left, methods,
-                                          preprocessing_pipe = NULL) {
+                                          preprocessing_pipe = NULL, has_groups = FALSE,
+                                          learner_fallback = FALSE) {
   found_text <- sprintf("Outer fold %d: class(es) %s occur in the held-out part but not in the training part; every such sample will be scored wrong.",
                         fold_index, paste(missing_classes, collapse = ", "))
+  # Why, on grouped folds: the class sits in the groups held out here. The
+  # cause is where the class is, not how many samples it has.
+  if (has_groups) {
+    why_text <- "The outer folds hold out whole groups (dataset.group), so a class found in one or a few groups can be held out entirely."
+    found_text <- paste(found_text, why_text)
+  }
+  # What to change: the classes (by grouping and number of classes; every
+  # class of the task is either kept or missing here) and, where a fit
+  # cannot run and the stand-in is off, the stand-in.
+  n_classes <- classes_left + length(missing_classes)
+  pronoun <- if (length(missing_classes) == 1) "it" else "them"
+  change_items <- class_change_advice(has_groups, n_classes, pronoun, add_groups = TRUE)
+  fallback_items <- stand_in_advice(learner_fallback)
+  fail_verb <- if (isTRUE(learner_fallback)) "fail" else "stop"
   adasyn_in_graph <- !is.null(preprocessing_pipe) && "adas" %in% names(preprocessing_pipe$pipeops)
   # The run's learners that stop on this training part by themselves, and
   # the error each stops with (quoted, so that a user who meets the error can
@@ -560,35 +704,35 @@ outer_fold_class_warning_text <- function(fold_index, missing_classes, classes_l
   } else {
     stopping
   }
-  fallback_advice <- "or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits."
 
   if (!adasyn_in_graph && length(stopping) == 0) {
     # Every learner is fitted without the missing class: only its samples
     # are lost.
-    return(paste(found_text, "Add groups that carry them, or raise preprocessing.min_samples_per_class."))
+    return(paste(found_text, advice_sentence(change_items)))
   }
   if (adasyn_in_graph) {
-    effect_text <- "The class balancing of preprocessing.smote: adasyn cannot run on this training part and, with preprocessing.learner_fallback false, stops the run with its own error (\"missing value where TRUE/FALSE needed\"), whatever the learner."
+    effect_text <- cannot_fit_text("The class balancing of preprocessing.smote: adasyn cannot run on this training part",
+                                   "\"missing value where TRUE/FALSE needed\"", learner_fallback,
+                                   tail = ", whatever the learner")
     if (length(stopping) > 0) {
       # Another balancing method would not help those learners, so the
       # advice leaves preprocessing.smote out, as the inner warning does.
-      effect_text <- paste0(effect_text, " Without it, ", stopping_names, " would stop there too.")
-      advice_text <- paste("Add groups that carry them, raise preprocessing.min_samples_per_class,", fallback_advice)
+      effect_text <- paste0(effect_text, " Without it, ", stopping_names, " would ", fail_verb, " there too.")
+      advice_items <- c(change_items, fallback_items)
     } else {
-      advice_text <- paste("Add groups that carry them, raise preprocessing.min_samples_per_class, set preprocessing.smote to none, smote or balance,",
-                           fallback_advice)
+      advice_items <- c(change_items, "set preprocessing.smote to none, smote or balance", fallback_items)
     }
   } else if (length(stopping) == 1) {
-    effect_text <- sprintf("%s cannot be fitted on this training part and, with preprocessing.learner_fallback false, stops the run with its own error (%s).",
-                           stopping, learner_errors[[stopping]])
-    advice_text <- paste("Add groups that carry them, raise preprocessing.min_samples_per_class,", fallback_advice)
+    effect_text <- cannot_fit_text(sprintf("%s cannot be fitted on this training part", stopping),
+                                   learner_errors[[stopping]], learner_fallback)
+    advice_items <- c(change_items, fallback_items)
   } else {
     error_list <- paste(sprintf("%s: %s", stopping, learner_errors[stopping]), collapse = "; ")
-    effect_text <- sprintf("%s cannot be fitted on this training part and, with preprocessing.learner_fallback false, stop the run with their own errors (%s).",
-                           stopping_names, error_list)
-    advice_text <- paste("Add groups that carry them, raise preprocessing.min_samples_per_class,", fallback_advice)
+    effect_text <- cannot_fit_text(sprintf("%s cannot be fitted on this training part", stopping_names),
+                                   error_list, learner_fallback, plural = TRUE)
+    advice_items <- c(change_items, fallback_items)
   }
-  paste(found_text, effect_text, advice_text)
+  paste(found_text, effect_text, advice_sentence(advice_items))
 }
 
 # The warning that run_outer_evaluation() (R/tabflux_evaluation_helpers.R)
@@ -603,20 +747,37 @@ outer_fold_class_warning_text <- function(fold_index, missing_classes, classes_l
 # Input:  fold_index         - the outer fold's number;
 #         train_truth        - the classes of the fold's training samples;
 #         methods            - the learners' short names (methods.pick);
-#         preprocessing_pipe - step 10's graph, or NULL.
+#         preprocessing_pipe - step 10's graph, or NULL;
+#         has_groups, learner_fallback - as for
+#                              outer_fold_class_warning_text(), above: the
+#                              advice follows the run in the same way.
 # Output: the text, or NULL when there is nothing to warn about: no glmnet,
 #   po("classbalancing") in the graph (preprocessing.smote: balance copies
 #   the sample), or no class with a single sample. Not called for a fold
 #   that lacks a class: that warning already names glmnet.
-outer_fold_single_sample_warning_text <- function(fold_index, train_truth, methods, preprocessing_pipe = NULL) {
+outer_fold_single_sample_warning_text <- function(fold_index, train_truth, methods, preprocessing_pipe = NULL,
+                                                  has_groups = FALSE, learner_fallback = FALSE) {
   if (!("glmnet" %in% methods)) return(NULL)
   balance_in_graph <- !is.null(preprocessing_pipe) && "classbalancing" %in% names(preprocessing_pipe$pipeops)
   if (balance_in_graph) return(NULL)
   samples_per_class <- table(as.character(train_truth))
   single_sample_classes <- sort(names(samples_per_class)[samples_per_class == 1])
   if (length(single_sample_classes) == 0) return(NULL)
-  sprintf("Outer fold %d: the training part keeps a single sample of class(es) %s. glmnet needs at least two samples of each class and, with preprocessing.learner_fallback false, stops the run there with its own error (\"one multinomial or binomial class has 1 or 0 observations\"). Add groups that carry them, raise preprocessing.min_samples_per_class, or set preprocessing.learner_fallback: true to let the majority-class stand-in answer for those fits.",
-          fold_index, paste(single_sample_classes, collapse = ", "))
+  found_text <- sprintf("Outer fold %d: the training part keeps a single sample of class(es) %s.",
+                        fold_index, paste(single_sample_classes, collapse = ", "))
+  if (has_groups) {
+    found_text <- paste(found_text, "The outer folds hold out whole groups (dataset.group), so a class found in one or a few groups can be left with a single sample.")
+  }
+  # What glmnet does there, and what to change (shared pieces, above). No
+  # class is missing from this training part, so its classes are all the
+  # task's classes.
+  effect_text <- cannot_fit_text("glmnet needs at least two samples of each class, so it cannot be fitted there",
+                                 "\"one multinomial or binomial class has 1 or 0 observations\"", learner_fallback)
+  n_classes <- length(samples_per_class)
+  pronoun <- if (length(single_sample_classes) == 1) "it" else "them"
+  advice_items <- c(class_change_advice(has_groups, n_classes, pronoun, add_groups = TRUE),
+                    stand_in_advice(learner_fallback))
+  paste(found_text, effect_text, advice_sentence(advice_items))
 }
 
 # ── class balancing that fits K to each training part ───────────────────────
@@ -1110,6 +1271,21 @@ tuning_measures <- function(ids, prior_correction = FALSE) {
 #                       the model far from its starting score, and a
 #                       log-scale draw from 1e-4 would put half the settings
 #                       there.
+#   glmnet s          - the penalty, 1e-4 to 1 on a log scale. glmnet builds
+#                       its own path of penalties, starting at the smallest
+#                       one that leaves only the intercept, and that start
+#                       grows as 1 / max(alpha, 0.001). For alpha of about
+#                       0.25 and above, s = 1 is at or above that start: the
+#                       intercept-only model. For alpha = 0 (ridge) the path
+#                       starts about 1,000 times higher, so there s = 1 is
+#                       only moderate shrinkage. An s below the end of the
+#                       path (at most down to 1e-4 x its start, or 1e-2 x
+#                       its start when the training part has more taxa than
+#                       samples; glmnet can stop earlier, once the explained
+#                       deviance stops growing) gives the model at that end,
+#                       so for ridge the low grid points can all be the
+#                       same model. The range is kept: on the amplicon demo
+#                       data, stronger ridge penalties did not score better.
 #   mlp, tabpfn       - see mlp_search_params() and tabpfn_search_params().
 # The fast and full blocks below otherwise share their ranges: edit both.
 get_learner_search_params <- function(method, fast_tuning, num_feat, num_obs, min_count = NULL) {
@@ -1131,7 +1307,7 @@ get_learner_search_params <- function(method, fast_tuning, num_feat, num_obs, mi
       method,
       glmnet = list(
         subsample.frac = p_dbl(0.1, 1.0, tags = "budget"),
-        classif.glmnet.s = p_dbl(1e-4, 1, logscale = TRUE),   # above 1 every grid point is the intercept-only model
+        classif.glmnet.s = p_dbl(1e-4, 1, logscale = TRUE),   # see glmnet s above
         classif.glmnet.alpha = p_dbl(0, 1)
       ),
       kknn = list(
@@ -1189,7 +1365,7 @@ get_learner_search_params <- function(method, fast_tuning, num_feat, num_obs, mi
     switch(
       method,
       glmnet = list(
-        classif.glmnet.s = p_dbl(1e-4, 1, logscale = TRUE),   # above 1 every grid point is the intercept-only model
+        classif.glmnet.s = p_dbl(1e-4, 1, logscale = TRUE),   # see glmnet s above
         classif.glmnet.alpha = p_dbl(0, 1)
       ),
       kknn = list(
@@ -1375,6 +1551,93 @@ get_terminator_for_method <- function(method, term_min, fast_tuning = TRUE) {
   )
 }
 
+# ── glmnet's convergence warnings, counted instead of printed ────────────────
+# glmnet fits a model for a whole series of penalty values (lambda), from
+# strong to weak. When the fit for one of the weakest penalties does not
+# settle within glmnet's iteration limit, glmnet stops the series there,
+# keeps the fits for the stronger penalties, and warns:
+#   from glmnet C++ code (error code -100); Convergence for 100th lambda
+#   value not reached after maxit=100000 iterations; solutions for larger
+#   lambdas returned
+# (mlr3pipelines adds a second line: "This happened in PipeOp
+# classif.glmnet's $train()"). The fit is still usable: a setting that asks
+# for a weaker penalty than the last one reached gets the fit at that last
+# one (glmnet's predict() never goes past the ends of the series). It is
+# common when the classes can be told apart perfectly on the training rows
+# (often with many taxa and few samples): with a very weak penalty the
+# model's weights then grow very large and the fit settles slowly. Class
+# balancing (preprocessing.smote) can make it more frequent, since its
+# synthetic samples sit between real ones of the same class and so keep the
+# classes apart. A tuning fits glmnet many times, so the raw warnings can
+# fill the log and the report.
+# The two helpers below count them instead, and print one line.
+
+# Run a piece of fitting work, and count and silence glmnet's convergence
+# warnings while it runs. Every other warning passes on unchanged.
+# How: withCallingHandlers() runs `expr` with a listener for warnings. The
+# listener checks each warning's text: a glmnet convergence warning is
+# counted and silenced (invokeRestart("muffleWarning") tells R to drop it
+# and carry on); any other warning is left alone, so R shows it as before.
+# R evaluates an argument only when it is first used, so `expr` runs inside
+# withCallingHandlers(), with the listener on. Fits made in parallel worker
+# processes (future) work too: future raises each worker's warnings again in
+# this R process when it collects the result, and the listener sees them
+# there.
+# Input:  expr - the fitting call, e.g. tuner$optimize(instance) or
+#                learner$train(task_train) (train_methods(), step 14,
+#                run_outer_evaluation()).
+# Output: a list: value - what expr returned; count - how many glmnet
+#         convergence warnings were silenced (0 = none). The caller hands
+#         count to report_glmnet_convergence() (below).
+count_glmnet_convergence_warnings <- function(expr) {
+  # The count is kept in an environment, which the listener can add to (a
+  # number changed inside the listener would be a copy, lost when it
+  # returns).
+  counter <- new.env(parent = emptyenv())
+  counter$count <- 0L
+  value <- withCallingHandlers(
+    expr,
+    warning = function(w) {
+      # The text of the warning as one string (mlr3 can give a message of
+      # several pieces). Both fixed parts of glmnet's text must be there,
+      # so no other warning is taken for this one.
+      text <- paste(conditionMessage(w), collapse = "\n")
+      from_glmnet <- grepl("from glmnet", text, fixed = TRUE)
+      stopped_early <- grepl("solutions for larger lambdas returned", text, fixed = TRUE)
+      if (from_glmnet && stopped_early) {
+        counter$count <- counter$count + 1L
+        invokeRestart("muffleWarning")
+      }
+    }
+  )
+  list(value = value, count = counter$count)
+}
+
+# Print the one line that stands for the counted glmnet convergence warnings
+# of one method at one place (nothing when there were none).
+# Input:  method - the learner's short name ("glmnet");
+#         where  - which fits were counted, e.g. "tuning and refit",
+#                  "outer fold 2, tuning and refit" (stand_in_label()),
+#                  "refit" (tuning reused from disk), "final model",
+#                  "outer folds, refit";
+#         count  - from count_glmnet_convergence_warnings().
+# Output: the line printed (report_note(): into the report and the log), or
+#         NULL when count is 0.
+# The line says "usually harmless", not "harmless": the scores are those of
+# the fits glmnet really made, but the penalty (s) a tuning picked, as shown
+# in the tuning archive and the best settings, can be weaker than the one the
+# model really uses, and nothing here checks how early the series stopped.
+report_glmnet_convergence <- function(method, where, count) {
+  if (count == 0) {
+    return(invisible(NULL))
+  }
+  fits_text <- count_text(count, "fit", "fits")   # "1 fit" or "12 fits"
+  report_note(sprintf(
+    "%s, %s: in %s glmnet stopped before the weakest penalty values (lambda), because the fit did not converge there. glmnet keeps the fits for the stronger penalties, and a setting with a weaker penalty uses the weakest one reached, so a tuned penalty can be weaker than the one the model uses. This is usually harmless; glmnet's warnings for these fits are not printed.",
+    method, where, fits_text
+  ))
+}
+
 # ── One random stream per learner ────────────────────────────────────────────
 # Tuning and fitting draw random numbers: the inner folds, the settings a
 # tuner tries, the trees of a forest, the synthetic samples of SMOTE, the 20 %
@@ -1488,8 +1751,8 @@ saved_learner_is_current <- function(learner_file, method) {
 # named by its file name, "tabpfn_tuned_learner.rds". The same folder test as
 # stand_in_label() below.
 # Input:  file - the file's full path. Output: a string. Used by
-#   saved_learner_is_current() and check_saved_inner_folds()
-#   (R/tabflux_evaluation_helpers.R).
+#   saved_learner_is_current(), check_saved_inner_folds() and
+#   check_saved_tuning_data() (R/tabflux_evaluation_helpers.R).
 run_folder_file_label <- function(file) {
   folder <- basename(dirname(file))
   if (grepl("^outer_fold_[0-9]+$", folder)) {
@@ -1767,15 +2030,33 @@ stand_in_warning_end <- "The stand-in ignores the taxa: scores made from its ans
 # log. The archive's own `errors` column is no substitute: it counts errors
 # in fits and predictions, but not the samples a learner returned without
 # probabilities, which raise no error.
+# A tuning made without the stand-in (learner_fallback false) is not read:
+# no fit can have been answered for, so only the counts are worked out.
 # Input:  instance - a tuning instance after the tuner ran (ti()), fresh or
 #                    read back.
-# Output: list(n_answered    = fits the stand-in answered for, for all their
+# Output: list(n_answered   = fits the stand-in answered for, for all their
 #                              samples or for those without probabilities;
 #              n_fits        = all fits;
 #              n_evaluations = rows of the archive;
 #              n_folds       = inner folds per evaluation;
 #              cause         = the first answered fit's cause, or NULL).
 tuning_stand_in_fits <- function(instance) {
+  n_evaluations <- nrow(instance$archive$data)
+  n_folds <- instance$objective$resampling$iters
+
+  # Shortcut: a tuning whose learner had no stand-in attached (learner_fallback
+  # false when it was tuned) cannot hold a stand-in answer, so the counts are
+  # known without looking. Reading each fit's log means mlr3 rebuilds every
+  # inner-fold learner (tens of milliseconds each), which on a rerun into a
+  # finished run folder costs seconds to tens of seconds per learner for
+  # nothing. The check follows the learner saved in the tuning, not the
+  # current config: a tuning made with the stand-in and read back in a run
+  # with learner_fallback false still gets the full count below.
+  if (is.null(instance$objective$learner$fallback)) {
+    return(list(n_answered = 0L, n_fits = n_evaluations * n_folds,
+                n_evaluations = n_evaluations, n_folds = n_folds, cause = NULL))
+  }
+
   evaluations <- instance$archive$benchmark_result$resample_results$resample_result
   n_fits <- 0L
   answers <- list()
@@ -1791,8 +2072,8 @@ tuning_stand_in_fits <- function(instance) {
   list(
     n_answered = length(answers),
     n_fits = n_fits,
-    n_evaluations = nrow(instance$archive$data),
-    n_folds = instance$objective$resampling$iters,
+    n_evaluations = n_evaluations,
+    n_folds = n_folds,
     cause = if (length(answers) > 0) answers[[1]]$cause else NULL
   )
 }
@@ -2028,6 +2309,101 @@ gather_stand_in_log <- function(save_dir, metrics_dir, method_names) {
   invisible(log)
 }
 
+# The Pareto front a tuning's final setting is picked from: the settings no
+# other setting beats on both balanced accuracy and log-loss.
+# Why only the highest budget: under Hyperband or successive halving (a search
+# space with a "budget" parameter: the number of trees for ranger, the share
+# of training rows for glmnet, kknn and svm under fast tuning) the archive
+# keeps one row per setting per budget. A setting scored on 20 % of the rows,
+# or with 125 trees, is a cheap, noisy preview; a lucky score there would
+# otherwise compete with full-budget scores and could win. So the front is
+# built only from the rows at the highest budget the tuner reached. That is
+# not always the top of the range: the tuner may stop early (svm's time cap,
+# execution.term_min), and the halving steps of the row share can end below
+# 1 (e.g. at 0.8 of the rows). Hyperband scores each budget in batches of
+# its own (a batch = the settings evaluated together), so picking those
+# batches picks that budget.
+# Input:  instance - a tuning instance after the tuner ran (ti()), fresh or
+#                    read back from <method>_tuned_instance.rds.
+# Output: data.frame, one row per setting on the front (the archive's
+#   columns: parameter values, classif.bacc, classif.logloss, uhash, ...);
+#   with no budget parameter, the front over all rows. Used by
+#   train_methods() (below), which picks one row from it.
+tuning_front <- function(instance) {
+  # Which parameter is the budget, if any (none for random search, grid
+  # search and TabPFN's single setting).
+  budget_id <- character()
+  if (!is.null(instance$search_space)) {
+    budget_id <- instance$search_space$ids(tags = "budget")
+  }
+  archive_rows <- instance$archive$data
+  has_budget <- length(budget_id) == 1 && !is.null(archive_rows) &&
+    nrow(archive_rows) > 0 && budget_id %in% names(archive_rows)
+  if (!has_budget) {
+    return(as.data.frame(instance$archive$best()))
+  }
+
+  # The highest budget reached, and the batches evaluated at it.
+  top_budget <- max(archive_rows[[budget_id]], na.rm = TRUE)
+  at_top_budget <- !is.na(archive_rows[[budget_id]]) & archive_rows[[budget_id]] == top_budget
+  top_batches <- unique(archive_rows$batch_nr[at_top_budget])
+  as.data.frame(instance$archive$best(batch = top_batches))
+}
+
+# Early check of the saved tunings in the run folder, run by step 09: stop
+# now if a saved tuning used other inner folds than this run would draw.
+# Why: train_methods() (below) makes the same check, but only in step 13,
+#   after import, preprocessing and feature selection (minutes on large
+#   data), and only when it reaches that learner: a learner listed before it
+#   in methods.pick and not saved yet would be tuned in full first. Every
+#   input the check needs is known in step 09: steps 10 to 12 change only
+#   the taxa, not the samples or the groups, so the inner resampling chosen
+#   now is the one step 13 will choose.
+# TabPFN's single fit on the training rows (a saved resampling "insample")
+#   is skipped: whether TabPFN gets it depends on step 10's preprocessing
+#   ranges, not known yet. train_methods() still checks it, as it checks
+#   every saved tuning again.
+# Input:  methods          - named list of the picked learners (step 02);
+#         save_dir         - the run folder (step 03);
+#         task_train       - the training task (step 09);
+#         tab              - step 06's table (read only for its group column);
+#         inner_resampling - step 09's explicit inner resampling, or NULL for
+#                            evaluation.inner "auto";
+#         inner_folds, inner_repeats - evaluation.inner_folds, inner_repeats.
+# Output: nothing; stops with check_saved_inner_folds()'s message
+#   (R/tabflux_evaluation_helpers.R) on the first saved tuning that does not
+#   match. Reads files only: draws no random numbers and gives no note
+#   (fit_inner_folds_to_groups(..., quiet = TRUE)). A run folder without
+#   saved tunings (a fresh run) costs nothing.
+check_saved_tunings_early <- function(methods, save_dir, task_train, tab, inner_resampling,
+                                      inner_folds, inner_repeats) {
+  training_stats <- get_training_task_stats(task_train)
+  for (method in names(methods)) {
+    instance_file <- file.path(save_dir, paste0(method, "_tuned_instance.rds"))
+    if (!file.exists(instance_file)) next
+    saved_instance <- readRDS(instance_file)
+    # identical(), not "==": a saved tuning without a resampling (NULL) must
+    # not stop the run with an R error here (check_saved_inner_folds()
+    # leaves it alone).
+    if (identical(saved_instance$objective$resampling$id, "insample")) next
+
+    # The inner resampling this run would give the learner, as
+    # train_methods() builds it.
+    resampling_now <- inner_resampling_for_method(
+      method = method,
+      inner_resampling = inner_resampling,
+      tab = tab,
+      min_count = training_stats$min_count,
+      inner_folds = inner_folds,
+      inner_repeats = inner_repeats,
+      num_obs = training_stats$num_obs
+    )
+    resampling_now <- fit_inner_folds_to_groups(resampling_now, task_train, method, save_dir, quiet = TRUE)
+    check_saved_inner_folds(saved_instance, resampling_now, task_train, method, instance_file)
+  }
+  invisible(NULL)
+}
+
 # Tune each picked method, refit its chosen setting, save both, and return
 # the fitted learners. Called by step 13 for the final models (task_train,
 # the run folder) and by run_outer_evaluation() for each nested outer fold
@@ -2061,8 +2437,10 @@ gather_stand_in_log <- function(save_dir, metrics_dir, method_names) {
 # are missing; step 14 rebuilds its own list).
 # Resume: a rerun into the same run folder skips finished methods (the file
 # checks below). A saved tuning made with other inner folds than this run
-# would draw (evaluation.inner changed since) stops the run instead of being
-# reused (check_saved_inner_folds(), R/tabflux_evaluation_helpers.R).
+# would draw (evaluation.inner changed since), on other data or with another
+# class order stops the run instead of being reused
+# (check_saved_inner_folds(), check_saved_tuning_data(),
+# R/tabflux_evaluation_helpers.R).
 # Random numbers: with `seed` given, each method's tuning and its refit start
 # from that method's own seed (set_learner_seed()), so its results do not
 # depend on the other methods, on their order, or on whether finished
@@ -2179,7 +2557,7 @@ train_methods <- function(methods,
     # TabPFN has no real hyperparameters: tabpfn_search_params() gives one
     # fixed setting, so the inner folds have nothing to choose between, and
     # scoring it on each of them would cost a TabPFN fit and prediction per
-    # fold (about 20 s each in a fresh process) for a score nothing reads.
+    # fold (each in a fresh process) for a score nothing reads.
     # The setting is scored ONCE, trained and predicted on the training rows
     # themselves (resampling "insample"). That single fit still checks that
     # TabPFN runs: if the Python side fails, the fit raises the error
@@ -2200,7 +2578,9 @@ train_methods <- function(methods,
     # the training part of a nested outer fold lacks the groups the fold
     # holds out. The folds are then lowered to the number of groups, with a
     # note, instead of leaving a fold empty, on which mlr3 would stop the run
-    # (fit_inner_folds_to_groups(), R/tabflux_evaluation_helpers.R). A
+    # (fit_inner_folds_to_groups(), R/tabflux_evaluation_helpers.R).
+    # repeated_cv left with one group per fold would repeat the same split,
+    # so it becomes cv there (scored once, with a note). A
     # training part with a single group stops the run here, with a message
     # that says why. Done before a saved tuning is read or new folds are
     # drawn (below); it draws no random numbers.
@@ -2251,6 +2631,15 @@ train_methods <- function(methods,
     instance_file <- file.path(save_dir, paste0(method, "_tuned_instance.rds"))
     learner_file <- file.path(save_dir, paste0(method, "_tuned_learner.rds"))
 
+    # glmnet's convergence warnings of this method's tuning and refit, added
+    # up below and printed as one line after the refit
+    # (report_glmnet_convergence(), above). Stays 0 for the other learners.
+    glmnet_convergence_count <- 0L
+    # Whether the tuning ran in this call. It stays FALSE when a saved tuning
+    # is reused (below) and only the refit runs; the glmnet line then says
+    # "refit" instead of "tuning and refit".
+    tuning_ran_here <- FALSE
+
     # Reuse a tuning already on disk instead of starting over. Three cases:
     #   finished archive + fitted learner present -> nothing to do, `next`
     #     (the model is not loaded here; step 14 reads the .rds itself). Only
@@ -2278,6 +2667,13 @@ train_methods <- function(methods,
       # reused without a word; the run stops instead and says what to delete
       # (check_saved_inner_folds(), R/tabflux_evaluation_helpers.R).
       check_saved_inner_folds(instance, tuning_resampling, task_train, method, instance_file)
+      # ... and only if it was made on this run's data (the same samples,
+      # classes, groups and taxon values) with the classes in this run's
+      # order (dataset.positive_class). A tuning saved before a change of
+      # the input files or of the preprocessing would otherwise give this run
+      # another run's settings and model (check_saved_tuning_data(),
+      # R/tabflux_evaluation_helpers.R).
+      check_saved_tuning_data(instance, task_train, method, instance_file)
       # The check for inner folds whose training part lacks a class, as
       # before a new tuning (below), on the task, the folds and the learner
       # the saved instance keeps (instance$objective), so the report of a
@@ -2294,7 +2690,8 @@ train_methods <- function(methods,
           resampling = instance$objective$resampling,
           dir = save_dir,
           learner = instance$objective$learner,
-          search_space = instance$search_space
+          search_space = instance$search_space,
+          learner_fallback = learner_fallback
         )
       }
       # Answers of the majority-class stand-in during that tuning (with
@@ -2347,7 +2744,8 @@ train_methods <- function(methods,
           resampling = tuning_resampling,
           dir = save_dir,
           learner = final_learner,
-          search_space = search_space
+          search_space = search_space,
+          learner_fallback = learner_fallback
         )
       }
       instance <- ti(
@@ -2360,7 +2758,15 @@ train_methods <- function(methods,
         store_benchmark_result = TRUE,
         store_models = FALSE
       )
-      tuner$optimize(instance)
+      # Run the tuning. glmnet's convergence warnings (raised in the worker
+      # processes, raised again here) are counted instead of printed one by
+      # one (count_glmnet_convergence_warnings(), above); every other
+      # warning shows as before. The count is printed after the refit below.
+      # The tuning's result is kept in `instance` itself, so the returned
+      # value is not needed.
+      tuning_run <- count_glmnet_convergence_warnings(tuner$optimize(instance))
+      glmnet_convergence_count <- glmnet_convergence_count + tuning_run$count
+      tuning_ran_here <- TRUE
 
       # The majority-class stand-in (with learner_fallback, for every
       # learner; set_stand_in(), above) turns a failed fit or prediction into
@@ -2379,7 +2785,10 @@ train_methods <- function(methods,
     # Pick one parameter set, refit it on the full training split, and save it.
     # ti() got TWO measures (balanced accuracy and log-loss), so
     # archive$best() returns a Pareto front: the settings no other setting
-    # beats on both measures at once. Several can tie, so a rule picks the
+    # beats on both measures at once. Under Hyperband or successive halving
+    # the front is built from the rows at the highest budget reached only
+    # (tuning_front(), above), so every score compared below was measured at
+    # the same budget. Several can tie, so a rule picks the
     # trade-off (config execution.tuning_selection):
     #   "one_se" (default) - the one-standard-error rule: among the settings
     #       whose balanced accuracy is within one PAIRED standard error of the
@@ -2395,9 +2804,22 @@ train_methods <- function(methods,
     # looked up by its archive id (uhash) and refit on all of task_train; that
     # refit is what gets benchmarked and used on the test sets. The fold models
     # from tuning are discarded.
-    front <- as.data.frame(instance$archive$best())
+    front <- tuning_front(instance)
     if (nrow(front) > 0) {
       best <- which.max(front$classif.bacc)
+      # The budget each printed score was measured at, e.g. " (at
+      # subsample.frac = 0.8)" or " (at classif.ranger.num.trees = 1000)",
+      # empty without a budget parameter. A tuning score at a budget below
+      # the top is not the score of the final model, which is refit at the
+      # top of the range (below), so the budget is named next to the score.
+      budget_col <- character()
+      if (!is.null(instance$search_space)) {
+        budget_col <- intersect(instance$search_space$ids(tags = "budget"), names(front))
+      }
+      at_budget <- function(i) {
+        if (length(budget_col) != 1) return("")
+        sprintf(" (at %s = %s)", budget_col, format(front[[budget_col]][i]))
+      }
       if (single_setting) {
         # One setting (see the single_setting block above): nothing to choose,
         # and its score is in-sample, so it is not printed as if it meant
@@ -2427,26 +2849,27 @@ train_methods <- function(methods,
         candidates <- which(within_one_se)
         chosen <- candidates[order(front$classif.logloss[candidates])][1]
         cat(sprintf(
-          " Pareto front: %d setting(s). One-SE rule (paired): best bacc %.3f, %d within one SE; refitting bacc %.3f / logloss %.3f\n",
-          nrow(front), front$classif.bacc[best], length(candidates),
-          front$classif.bacc[chosen], front$classif.logloss[chosen]
+          " Pareto front: %d setting(s). One-SE rule (paired): best bacc %.3f%s, %d within one SE; refitting bacc %.3f / logloss %.3f%s\n",
+          nrow(front), front$classif.bacc[best], at_budget(best), length(candidates),
+          front$classif.bacc[chosen], front$classif.logloss[chosen], at_budget(chosen)
         ))
       } else {
         chosen <- order(-front$classif.bacc, front$classif.logloss)[1]
         cat(sprintf(
-          " Pareto front: %d setting(s). Max-bacc rule: refitting bacc %.3f / logloss %.3f\n",
-          nrow(front), front$classif.bacc[chosen], front$classif.logloss[chosen]
+          " Pareto front: %d setting(s). Max-bacc rule: refitting bacc %.3f / logloss %.3f%s\n",
+          nrow(front), front$classif.bacc[chosen], front$classif.logloss[chosen], at_budget(chosen)
         ))
       }
       best_params <- instance$archive$learner_param_vals(uhash = front$uhash[chosen])
       # learner_param_vals() returns the setting AS EVALUATED. Two kinds of
       # parameter need another value for the refit:
       #   - a "budget" parameter (Hyperband, successive halving) is a
-      #     fidelity knob, not a hyperparameter: the winning row may have
-      #     been scored at a low budget, e.g. a forest of 125 trees, or a
-      #     cheap learner fitted on a fraction of the rows. The refit uses the
-      #     top of the range instead (the loop below) - more trees never hurt
-      #     a forest, and a full sample is what the model should ship with;
+      #     fidelity knob, not a hyperparameter: the winning row was scored
+      #     at the highest budget the tuner reached (tuning_front()), which
+      #     can be below the top of the range, e.g. a cheap learner fitted on
+      #     0.8 of the rows. The refit uses the top of the range instead (the
+      #     loop below) - more trees never hurt a forest, and a full sample
+      #     is what the model should ship with;
       #   - an internally tuned parameter (mlp epochs, xgboost nrounds) holds
       #     its cap (epochs = 200), not the value the inner folds settled on.
       #     That value (their mean, the `aggr` of get_learner_search_params())
@@ -2496,7 +2919,11 @@ train_methods <- function(methods,
         # archive" above), and steps 14, 15 and 19 can fit the same model
         # again with the same seed.
         if (!is.null(seed)) set_learner_seed(seed, method, "refit")
-        final_learner$train(task_train)
+        # The refit, with glmnet's convergence warnings counted as during
+        # the tuning above (the learner is trained in place, so the
+        # returned value is not needed).
+        refit_run <- count_glmnet_convergence_warnings(final_learner$train(task_train))
+        glmnet_convergence_count <- glmnet_convergence_count + refit_run$count
         # With preprocessing.learner_fallback a failed refit raises no error:
         # the majority-class stand-in answers in its place. Say so here,
         # where it happens (in a nested outer fold the warning names the
@@ -2563,6 +2990,18 @@ train_methods <- function(methods,
     # for (warned above); both branches above that cannot refit stop the run.
     assign(paste(method, "tuned", "learner", sep = "_"), final_learner, envir = assign_env)
     learners_best[[method]] <- final_learner
+
+    # One line for glmnet's convergence warnings of this method's tuning and
+    # refit, in place of the raw warnings (nothing when there were none). The
+    # place says "tuning and refit", or only "refit" when a saved tuning was
+    # reused and only the refit ran here. In a nested outer fold it also
+    # names the fold (stand_in_label()).
+    if (tuning_ran_here) {
+      counted_fits <- "tuning and refit"
+    } else {
+      counted_fits <- "refit"
+    }
+    report_glmnet_convergence(method, stand_in_label(save_dir, counted_fits), glmnet_convergence_count)
 
     # Time taken by this learner (tuning + refit): printed, and kept for
     # timings.csv, written after the loop.

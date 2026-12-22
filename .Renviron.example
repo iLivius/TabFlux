@@ -10,13 +10,17 @@
 # starts, so restart an open R console after a change. R never reads this
 # template.
 #
-# Why not a .Renviron in the repository: at start-up R reads the .Renviron of
-# the folder it starts in, or ~/.Renviron if there is none, never both. The
-# wrapper (scripts/run_multi_tax_levels.R, the command that runs an analysis)
-# starts the step runner (scripts/tabflux_run_level.R) in analysis/, and
-# step 02 (Methods and Libraries) reads the repository's .Renviron only after
-# it has chosen the Python and model version, so of the variables below only
-# HF_TOKEN, TABPFN_TOKEN and TABPFN_NO_BROWSER are reliably taken from there.
+# A .Renviron in the repository folder works too. At start-up R reads only
+# one file: the .Renviron of the folder it starts in, or else ~/.Renviron.
+# The wrapper (scripts/run_multi_tax_levels.R, the command that runs an
+# analysis) reads the repository's file when it is started from the
+# repository folder, but it starts the step runner, which runs the steps, in
+# analysis/: that R process never reads the repository's file at start-up.
+# Step 02 (Methods and Libraries) therefore reads
+# ~/.Renviron and then the repository's .Renviron itself (the repository's
+# lines win), before it chooses the Python and the model version. The R
+# processes that later run each TabPFN fit keep the values step 02 chose;
+# they do not read either file again.
 #
 # Format: one NAME=value per line.
 # - Keep each comment on its own line: R keeps text written after a value, so

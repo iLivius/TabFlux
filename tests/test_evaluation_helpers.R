@@ -25,15 +25,17 @@
 # Parts, numbered as the banners below:
 #   1. build_test_split(), build_outer_resampling(): whole groups or class
 #      strata, fold counts and their caps, refused settings.
-#   2. The outer loop, written out, scores exactly what mlr3's own nested
-#      resampling (AutoTuner inside resample()) scores.
+#   2. The principle of the outer loop (tune on the fold's training part,
+#      refit, score its test part), written out in this file, scores exactly
+#      what mlr3's own nested resampling (AutoTuner inside resample()) scores.
 #   3. run_outer_evaluation() end to end, nested and not, and its resume:
 #      saved folds are reused, folds moved to other samples stop the run,
 #      folds cut off halfway resume, leftover temporary files are not read.
 #   4. call_by_name(): the call it records holds names, not values.
 #   5. choose_tuning_resampling(), inner_resampling_for_method(): the inner
 #      (tuning) resampling each learner gets.
-#   6. fit_inner_folds_to_groups(): never more inner folds than groups.
+#   6. fit_inner_folds_to_groups(): never more inner folds than groups;
+#      repeated_cv left with one group per fold becomes cv.
 #   7. A rerun whose saved tuning used other inner folds stops.
 #   8. A rerun with the other evaluation.nested stops on saved predictions.
 #   9. The loop keeps every feature of the task it is handed.
@@ -47,6 +49,18 @@
 #      in a resumed and in a nested run.
 #  15. The warnings and notes about inner folds (a class missing; ADASYN;
 #      the K of SMOTE) come again when a rerun skips the saved folds.
+#  16. build_test_split() stops on a draw that reserves nothing or a whole
+#      class; describe_test_split() warns on a lopsided grouped draw.
+#  17. check_outer_fold_groups(): one-group training parts stop in step 09.
+#  18. outer_fold_class_warnings(): folds that test or train without a class.
+#  19. certain_inner_fold_stop_text(): a tuning certain to stop, caught in
+#      step 10 (glmnet, svm, adasyn; saved results of a rerun left out).
+#  20. tuning_worker_stop_text(): more tuning workers than allowed per core.
+#  21. Grouped outer repeated_cv with one group per fold becomes cv.
+#  22. untested_outer_samples(): the samples, and whole groups, that no
+#      outer fold tests (subsampling), for the notes of steps 09 and 14.
+#  23. A rerun whose saved tuning or fold predictions were made on other
+#      data, or with another class order (dataset.positive_class), stops.
 # =============================================================================
 
 # Packages the helpers use. mlr3's and bbotk's own log lines are switched
@@ -150,15 +164,23 @@ ok("lodo without groups refused",
 # tune on the training part, refit the chosen setting there, predict the
 # test part (step 14 scores the predictions). Those steps, written out below,
 # are checked against mlr3's own nested resampling (per-fold scores equal)
-# with the same outer folds, inner scheme (3-fold cv), grid and measure, and
-# a deterministic learner (kknn: no randomness once k is fixed). The inner
-# folds are not the same draw: resample() gives each outer fold its own
-# random-number stream, the loop calls set.seed(7). The scores agree on this
-# toy (in one outer fold with a different k of equal score), but another
-# random state before this part can make them differ.
+# with the same outer folds, inner scheme, list of k and measure, and a
+# deterministic learner (kknn: no randomness once k is fixed). The loop is
+# written here, not run_outer_evaluation(): this checks the principle, not
+# TabFlux's own loop (part 3 runs that one).
+# Nothing random may be left in the tuning, or the check would pass or fail
+# by chance: resample() gives each outer fold its own random-number stream,
+# so randomly drawn inner folds, or a grid tried in random order, would
+# differ from the loop's. Hence:
+#   - leave-one-out inner folds (each sample is the test part once), the
+#     same set of folds whatever the random state;
+#   - a fixed list of k (the 4 values grid_search with resolution 4 gives
+#     between 3 and 15), tried in this order (design_points does not shuffle
+#     it), so when two k tie on the inner score both paths keep the same
+#     one, the first.
 outer <- rsmp("cv", folds = 3); outer$instantiate(task_p)
-inner <- rsmp("cv", folds = 3)
-grid <- tnr("grid_search", resolution = 4)
+inner <- rsmp("loo")
+grid <- tnr("design_points", design = data.table(k = c(3L, 7L, 11L, 15L)))
 lrn_k <- lrn("classif.kknn", predict_type = "prob", k = to_tune(3, 15))
 
 at <- auto_tuner(tuner = grid, learner = lrn_k$clone(deep = TRUE), resampling = inner$clone(),
@@ -167,8 +189,8 @@ set.seed(7); rr <- resample(task_p, at, outer, store_models = TRUE)
 mlr3_scores <- rr$score(msr("classif.bacc"))$classif.bacc
 
 # The same, written out: per outer fold, tune k on the training part (same
-# inner scheme and grid, set.seed(7) first), refit the chosen k, score the
-# test part.
+# inner scheme and list of k, set.seed(7) first), refit the chosen k, score
+# the test part.
 loop_scores <- sapply(seq_len(outer$iters), function(i) {
   tr <- task_p$clone(deep = TRUE)$filter(outer$train_set(i))
   te <- task_p$clone(deep = TRUE)$filter(outer$test_set(i))
@@ -400,14 +422,34 @@ fit$value$instantiate(three_sites)
 stopifnot(all(sapply(seq_len(fit$value$iters), function(i) length(fit$value$test_set(i)) > 0)),
           all(sapply(seq_len(fit$value$iters), function(i) length(unique(dt$group[fit$value$test_set(i)])) == 1)))
 cat("PASS: grouped cv with more folds than the training part has groups is lowered to one fold per group, with a note\n")
-# repeated_cv is lowered the same way and keeps its 2 repeats (3 x 2 = 6
-# folds drawn).
+# repeated_cv lowered to one group per fold can only split one way, so
+# every repeat would hold out the same groups again: it becomes cv over the
+# 3 groups (each setting scored once), with ONE note that says both what
+# was lowered and why the repeats are dropped.
 fit_rcv <- notes_of(fit_inner_folds_to_groups(rsmp("repeated_cv", folds = 4, repeats = 2), three_sites, "kknn", fold_dir_label))
-stopifnot(fit_rcv$value$param_set$values$folds == 3, fit_rcv$value$param_set$values$repeats == 2,
-          length(fit_rcv$notes) == 1)
+stopifnot(fit_rcv$value$id == "cv", fit_rcv$value$param_set$values$folds == 3,
+          length(fit_rcv$notes) == 1,
+          grepl("kknn, outer fold 2, tuning: inner folds reduced from 4 to 3 (number of groups in the training part); with one group per fold every repeat holds out the same groups, and evaluation.inner_repeats has no effect",
+                fit_rcv$notes, fixed = TRUE))
 fit_rcv$value$instantiate(three_sites)
-stopifnot(fit_rcv$value$iters == 6, all(sapply(1:6, function(i) length(fit_rcv$value$test_set(i)) > 0)))
-cat("PASS: repeated_cv is lowered the same way and keeps its repeats\n")
+stopifnot(fit_rcv$value$iters == 3, all(sapply(1:3, function(i) length(fit_rcv$value$test_set(i)) > 0)))
+cat("PASS: repeated_cv lowered to one group per fold becomes cv over the groups, with one note\n")
+# The same with exactly as many folds as groups (nothing lowered): cv, and
+# the note says only why the repeats are dropped.
+fit_rcv_equal <- notes_of(fit_inner_folds_to_groups(rsmp("repeated_cv", folds = 3, repeats = 2), three_sites, "kknn", fold_dir_label))
+stopifnot(fit_rcv_equal$value$id == "cv", fit_rcv_equal$value$param_set$values$folds == 3,
+          length(fit_rcv_equal$notes) == 1,
+          grepl("3 inner folds over 3 groups leave one group per fold", fit_rcv_equal$notes, fixed = TRUE))
+cat("PASS: repeated_cv with as many folds as groups becomes cv, with a note\n")
+# Fewer folds than groups: each fold holds out several groups and each
+# repeat draws another split, so repeated_cv keeps its repeats, without a
+# note (2 folds over the 3 sites, 2 repeats = 4 folds drawn).
+fit_rcv_fewer <- notes_of(fit_inner_folds_to_groups(rsmp("repeated_cv", folds = 2, repeats = 2), three_sites, "kknn", fold_dir_label))
+stopifnot(fit_rcv_fewer$value$id == "repeated_cv", fit_rcv_fewer$value$param_set$values$repeats == 2,
+          length(fit_rcv_fewer$notes) == 0)
+fit_rcv_fewer$value$instantiate(three_sites)
+stopifnot(fit_rcv_fewer$value$iters == 4)
+cat("PASS: repeated_cv with fewer folds than groups keeps its repeats\n")
 # Unchanged, without a note: enough groups, loo (one fold per group), TabPFN's
 # single fit, an ungrouped task, or folds already drawn.
 enough <- rsmp("cv", folds = 3)
@@ -623,9 +665,11 @@ design_run <- function(save_dir, nested) tryCatch({
     save_dir = save_dir)))
   list(result = result, skipped = sum(grepl("fold skipped", output)))
 }, error = function(e) conditionMessage(e))
-# record_of(): the design written in a fold's design.csv ("true" / "false").
+# record_of(): the design written in a fold's design.csv ("true" / "false"),
+# its row "evaluation.nested" (the file also holds the data rows of part 23).
 record_of <- function(save_dir, fold = 1) {
-  utils::read.csv(file.path(save_dir, sprintf("outer_fold_%02d", fold), "design.csv"), colClasses = "character")$value
+  record <- utils::read.csv(file.path(save_dir, sprintf("outer_fold_%02d", fold), "design.csv"), colClasses = "character")
+  record$value[record$setting == "evaluation.nested"]
 }
 # A run with evaluation.nested false writes "false" in each fold's design.csv
 # (the nested runs of part 6 wrote "true" in cap_dir); then each design
@@ -645,9 +689,11 @@ stopifnot(grepl("Outer fold 1: the predictions saved in outer_fold_01/ were made
                 nn_into_nested, fixed = TRUE))
 cat("PASS: a rerun with the other evaluation.nested stops on saved fold predictions, both ways\n")
 # Fold folders without design.csv (saved before these records existed): a
-# rerun with the same design reuses them and writes the record; one with the
-# other design stops. copy_without_records(): the 4 fold folders of `from`,
-# copied into `to` without their design.csv.
+# rerun with the other design stops on the design, judged by the saved
+# tunings; one with the same design passes that check and then stops on the
+# missing record of the data the predictions were made on (part 23), with
+# the advice to delete only the fold folders. copy_without_records(): the 4
+# fold folders of `from`, copied into `to` without their design.csv.
 copy_without_records <- function(from, to) {
   unlink(to, recursive = TRUE); dir.create(to)
   file.copy(file.path(from, sprintf("outer_fold_%02d", 1:4)), to, recursive = TRUE)
@@ -659,12 +705,13 @@ old_nested <- copy_without_records(cap_dir, file.path(tempdir(), "design_old_nes
 old_nn_nested <- design_run(old_nn, nested = TRUE)
 old_nn_same <- design_run(old_nn, nested = FALSE)
 old_nested_same <- design_run(old_nested, nested = TRUE)
+no_record_text <- "the predictions saved in outer_fold_01/ have no record of the data they were made on"
 stopifnot(grepl("evaluation.nested: false (the fold's folder holds no saved tuning), and this run has evaluation.nested: true",
                 old_nn_nested, fixed = TRUE),
-          is.list(old_nn_same), old_nn_same$skipped == 4, identical(record_of(old_nn), "false"),
-          isTRUE(all.equal(old_nn_same$result$results$prediction[[1]]$prob, nn_first$result$results$prediction[[1]]$prob)),
-          is.list(old_nested_same), old_nested_same$skipped == 4, identical(record_of(old_nested), "true"))
-cat("PASS: fold folders saved without design.csv rerun as before with the same design, and stop with the other\n")
+          is.character(old_nn_same), grepl(no_record_text, old_nn_same, fixed = TRUE),
+          grepl("delete its outer_fold_*/ folders (the final models can stay)", old_nn_same, fixed = TRUE),
+          is.character(old_nested_same), grepl(no_record_text, old_nested_same, fixed = TRUE))
+cat("PASS: fold folders saved without design.csv stop with the other design, and with the same design on the missing data record\n")
 # The record decides when a folder holds both: predictions refit by a run
 # with nested: false next to the tunings of an earlier nested run. Judged by
 # the tunings alone, a nested rerun would take those predictions as its own.
@@ -745,6 +792,29 @@ ok("an outer fold without a class: the warning names glmnet, its error and prepr
      grepl("1 or 0 observations", outer_u_warning, fixed = TRUE) &&
      grepl("or set preprocessing.learner_fallback: true", outer_u_warning, fixed = TRUE) &&
      is.character(glmnet_u_error) && grepl("1 or 0 observations", glmnet_u_error, fixed = TRUE))
+# run_outer_evaluation() hands the warning the run's setting: the folds hold
+# out whole groups here, so the warning names the groups as the cause; with
+# train_args$learner_fallback TRUE it says the stand-in answers instead of
+# advising to turn it on. (The plain glmnet learner here has no stand-in, so
+# the refit still stops; only the warning's text is checked.)
+fallback_u_warnings <- character()
+invisible(tryCatch(withCallingHandlers(
+  run_outer_evaluation(task = tsk_u, outer_resampling = rs_u, methods = c(glmnet = "GLM elastic net"),
+    nested = FALSE, selecting = FALSE,
+    learners_best = list(glmnet = mlr3::lrn("classif.glmnet", predict_type = "prob")),
+    selected_feats = NULL, train_args = list(learner_fallback = TRUE), fs_args = list(seed = 1, num_threads = 1),
+    save_dir = file.path(tempdir(), "untrainable_glmnet_fallback")),
+  warning = function(w) {
+    fallback_u_warnings <<- c(fallback_u_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }),
+  error = function(e) conditionMessage(e)))
+fallback_u_warning <- grep("^Outer fold [0-9]+: class\\(es\\) c occur", fallback_u_warnings, value = TRUE)
+ok("run_outer_evaluation() passes the grouping and learner_fallback to the outer-fold warning",
+   grepl("The outer folds hold out whole groups (dataset.group)", outer_u_warning, fixed = TRUE) &&
+     length(fallback_u_warning) == 1 &&
+     grepl("the majority-class stand-in answers for those fits", fallback_u_warning, fixed = TRUE) &&
+     !grepl("set preprocessing.learner_fallback: true", fallback_u_warning, fixed = TRUE))
 
 # ── 11. an outer fold whose training part keeps a single sample of a class ───
 # glmnet needs at least two samples of each class. Here class c has one
@@ -1168,5 +1238,413 @@ k4_notes_first <- sub("\n$", "", grep(k_note_start, k4_first$notes, value = TRUE
 k4_notes_resumed <- sub("\n$", "", grep(k_note_start, k4_resumed$notes, value = TRUE))
 ok("nested, smote: the tuning of each outer fold gets the note on K, and a rerun that skips the saved folds gives it again",
    length(k4_notes_first) == 4 && identical(sort(k4_notes_resumed), sort(k4_notes_first)))
+
+# ── 16. build_test_split(): a draw that reserves nothing, or a whole class ──
+# With dataset.group, evaluation.test_split reserves whole groups: mlr3 keeps
+# round(groups x (1 - test_split)) groups for training, so few groups and a
+# small test_split reserve nothing, and a class found only in the reserved
+# groups vanishes from training. Both used to pass unnoticed and stop the
+# run only in step 15 (or mislead it). build_test_split() must stop with a
+# message naming the setting; describe_test_split() must give the share of
+# samples a grouped draw reserved and warn when it is half or more.
+# toy_task(): a small task from a group and a class vector; grouped = TRUE
+# gives the group column the group role (as dataset.group in step 09),
+# otherwise the class is the stratum.
+toy_task <- function(group, target, grouped = TRUE) {
+  d <- data.table(x1 = rnorm(length(target)), target = factor(target), group = factor(group))
+  t <- as_task_classif(as_data_backend(d, primary_key = seq_len(nrow(d))), target = "target", id = "toy_small")
+  if (grouped) {
+    t$set_col_roles("group", "group")
+  } else {
+    t$set_col_roles("target", c("target", "stratum"))
+  }
+  t$col_roles$feature <- setdiff(t$col_roles$feature, "group")
+  t
+}
+# error_of(): the error message of expr, or "no stop".
+error_of <- function(expr) tryCatch({ expr; "no stop" }, error = function(e) conditionMessage(e))
+set.seed(11)
+three_groups <- toy_task(rep(c("g1", "g2", "g3"), each = 10), rep(c("a", "b"), 15))
+empty_grouped <- error_of(build_test_split(three_groups, 0.1, seed = 1))
+ok("grouped: test_split 0.1 over 3 groups reserves nothing and stops, naming the group count and a share that works",
+   grepl("evaluation.test_split = 0.1 reserves no sample", empty_grouped, fixed = TRUE) &&
+     grepl("0.1 of 3 groups rounds to none", empty_grouped, fixed = TRUE) &&
+     grepl("at least 0.17", empty_grouped, fixed = TRUE))
+# 10 groups: 0.05 sits exactly on the limit (10 x 0.95 = 9.5 rounds to 10
+# groups kept), so it reserves nothing. The advice must give 0.06, and 0.06
+# must reserve a group.
+ten_groups <- toy_task(rep(paste0("g", 1:10), each = 4), rep(c("a", "b"), 20))
+empty_ten <- error_of(build_test_split(ten_groups, 0.05, seed = 1))
+ten_split_ok <- build_test_split(ten_groups, 0.06, seed = 1)
+ok("grouped: on the limit (10 groups at 0.05) the advice gives 0.06, which reserves a group",
+   grepl("at least 0.06", empty_ten, fixed = TRUE) && length(ten_split_ok$test_ids) > 0)
+two_groups <- toy_task(rep(c("g1", "g2"), each = 10), rep(c("a", "b"), 10))
+ok("grouped: with 2 groups the advice is test_split 0",
+   grepl("Set evaluation.test_split: 0.", error_of(build_test_split(two_groups, 0.2, seed = 1)), fixed = TRUE))
+# Without groups the share is taken within each class: 0.005 of 72 rounds to
+# none. The message must not mention dataset.group.
+plain_144 <- toy_task(rep("g1", 144), rep(c("a", "b"), 72), grouped = FALSE)
+empty_plain <- error_of(build_test_split(plain_144, 0.005, seed = 1))
+ok("ungrouped: a share that rounds to no sample stops, without mentioning groups",
+   grepl("reserves no sample", empty_plain, fixed = TRUE) && grepl("within each class", empty_plain, fixed = TRUE) &&
+     !grepl("dataset.group", empty_plain, fixed = TRUE))
+# Six groups of 6; class c only in g6. test_split 0.2 reserves one group, so
+# some seeds reserve g6 and lose class c: those must stop naming c and g6;
+# every other seed must keep all three classes in training.
+six_groups <- toy_task(rep(paste0("g", 1:6), each = 6),
+                       c(rep(c("a", "b"), 15), rep("c", 6)))
+lost_messages <- character(0)
+kept_all_classes <- TRUE
+for (s in 1:20) {
+  outcome <- tryCatch(build_test_split(six_groups, 0.2, seed = s), error = function(e) conditionMessage(e))
+  if (is.character(outcome)) {
+    lost_messages <- c(lost_messages, outcome)
+  } else {
+    train_classes <- unique(as.character(six_groups$truth(outcome$train_ids)))
+    if (!setequal(train_classes, c("a", "b", "c"))) kept_all_classes <- FALSE
+  }
+}
+ok("a draw that reserves every sample of a class stops, naming the class and its group; the other draws keep every class",
+   length(lost_messages) > 0 && kept_all_classes &&
+     all(grepl("reserved every sample of class c (found only in the reserved group g6)", lost_messages, fixed = TRUE)) &&
+     all(grepl("execution.seed", lost_messages, fixed = TRUE)))
+# describe_test_split(): 5 groups, one of 60 of 100 samples. Reserving the
+# large group draws 60 % of the samples (warning); reserving a small one 10 %
+# (no warning). The line gives the share and the group count.
+uneven <- toy_task(c(rep("big", 60), rep(paste0("s", 1:4), each = 10)), rep(c("a", "b"), 50))
+big_rows <- which(c(rep("big", 60), rep(paste0("s", 1:4), each = 10)) == "big")
+small_rows <- 61:70
+lopsided <- describe_test_split(uneven, big_rows, 0.2)
+balanced <- describe_test_split(uneven, small_rows, 0.2)
+ok("describe_test_split(): share and groups in the line; a warning when half the samples or more are reserved",
+   grepl("60 of 100 samples (60 %), 1 of 5 groups reserved", lopsided$line, fixed = TRUE) &&
+     grepl("drew 60 % of the samples", lopsided$warning, fixed = TRUE) &&
+     grepl("10 of 100 samples (10 %), 1 of 5 groups reserved", balanced$line, fixed = TRUE) &&
+     is.null(balanced$warning))
+
+# ── 17. check_outer_fold_groups(): one-group training parts stop in step 09 ──
+# One group in the training data: every outer fold trains on 0 samples. Two
+# groups in a nested run: every outer training part keeps one group, and
+# the fold's own selection and tuning cannot hold out a group. Both used to
+# stop only in step 11, 13 or 14, after the long work.
+site_a <- task_g$clone(deep = TRUE)$filter(which(dt$group == "siteA"))
+set.seed(1)
+one_group_folds <- build_outer_resampling("lodo", 10, 3, min(table(site_a$truth())), site_a)
+one_group_stop <- error_of(check_outer_fold_groups(one_group_folds, site_a, nested = TRUE, outer = "lodo",
+                                                   group_col = "site", test_split = 0))
+ok("one group in the training data stops, suggesting dataset.group \"\" and outer cv; test_split 0 is not named",
+   grepl("dataset.group 'site' holds a single group in the training data", one_group_stop, fixed = TRUE) &&
+     grepl("set dataset.group: \"\" and evaluation.outer: cv", one_group_stop, fixed = TRUE) &&
+     !grepl("test_split", one_group_stop, fixed = TRUE))
+sites_ab <- task_g$clone(deep = TRUE)$filter(which(dt$group %in% c("siteA", "siteB")))
+two_site_folds <- build_outer_resampling("lodo", 10, 3, min(table(sites_ab$truth())), sites_ab)
+two_site_stop <- error_of(check_outer_fold_groups(two_site_folds, sites_ab, nested = TRUE, outer = "lodo",
+                                                  group_col = "site", test_split = 0))
+ok("nested over two groups stops, naming the fold and evaluation.nested: false",
+   grepl("Outer fold 1 of a nested run trains on a single group of dataset.group 'site' (2 groups", two_site_stop, fixed = TRUE) &&
+     grepl("with 2 groups set evaluation.nested: false", two_site_stop, fixed = TRUE))
+ok("the same two groups are fine when not nested",
+   identical(error_of(check_outer_fold_groups(two_site_folds, sites_ab, nested = FALSE, outer = "lodo",
+                                              group_col = "site", test_split = 0)), "no stop"))
+# Three groups, outer cv with 2 folds: one training part keeps a single group.
+sites_abc <- task_g$clone(deep = TRUE)$filter(which(dt$group %in% c("siteA", "siteB", "siteC")))
+set.seed(1)
+cv2_folds <- build_outer_resampling("cv", 2, 3, min(table(sites_abc$truth())), sites_abc)
+cv2_stop <- error_of(check_outer_fold_groups(cv2_folds, sites_abc, nested = TRUE, outer = "cv",
+                                             group_col = "site", test_split = 0))
+ok("nested cv with fewer folds than groups and a one-group training part stops, suggesting lodo or more folds",
+   grepl("evaluation.outer: lodo or evaluation.outer_folds equal to the number of groups", cv2_stop, fixed = TRUE))
+four_site_folds <- build_outer_resampling("lodo", 10, 3, min_count, task_g)
+ok("nested lodo over 4 sites (3 per training part) passes",
+   identical(error_of(check_outer_fold_groups(four_site_folds, task_g, nested = TRUE, outer = "lodo",
+                                              group_col = "site", test_split = 0)), "no stop"))
+
+# ── 18. outer_fold_class_warnings(): what each outer fold can measure ────────
+# Folds that test a single class give no AUC or PR-AUC (binary), and their
+# balanced accuracy is that class's recall; folds that train without a
+# class score its samples wrong. Step 09 warns about both before training.
+# One class per group (grouping by plant or patient): 6 groups, 3 of each class.
+per_plant <- toy_task(rep(paste0("p", 1:6), each = 4), rep(c("a", "b"), each = 12))
+plant_folds <- build_outer_resampling("lodo", 10, 3, 12, per_plant)
+plant_warnings <- outer_fold_class_warnings(plant_folds, per_plant, is_binary = TRUE, outer = "lodo", group_col = "plant")
+ok("one class per group: one warning, with the AUC text and the advice to pool groups with cv",
+   length(plant_warnings) == 1 &&
+     grepl("6 of 6 outer folds test samples of a single class: AUC and PR-AUC cannot be computed there", plant_warnings, fixed = TRUE) &&
+     grepl("evaluation.outer: cv with a few folds", plant_warnings, fixed = TRUE))
+# A class found in one group only: the fold that holds it out trains without
+# it, and cv cannot help, so that advice is left out.
+one_field <- toy_task(rep(paste0("f", 1:4), each = 6), c(rep("healthy", 18), rep(c("healthy", "diseased"), 3)))
+field_folds <- build_outer_resampling("lodo", 10, 3, 3, one_field)
+field_warnings <- outer_fold_class_warnings(field_folds, one_field, is_binary = TRUE, outer = "lodo", group_col = "field")
+ok("a class in a single group: a warning on single-class test parts (no cv advice) and one on training parts without it",
+   length(field_warnings) == 2 &&
+     grepl("3 of 4 outer folds test samples of a single class", field_warnings[1], fixed = TRUE) &&
+     !grepl("evaluation.outer: cv", field_warnings[1], fixed = TRUE) &&
+     grepl("In 1 of 4 outer folds the training part has no sample of class(es) diseased", field_warnings[2], fixed = TRUE))
+# Two classes: merging or dropping one would leave a single class (step 06
+# then stops), so the advice is the shared one of steps 13 and 14
+# (class_change_advice()): add groups, or remove dataset.group.
+ok("a class in a single group of a two-class target: advice to add groups or remove dataset.group, not to merge or drop",
+   grepl("Add groups that carry it, or remove dataset.group", field_warnings[2], fixed = TRUE) &&
+     !grepl("merge or drop", field_warnings[2], ignore.case = TRUE))
+# Ungrouped loo: each fold tests one sample. Multi-class: no AUC text.
+plain_three <- toy_task(rep("g1", 12), rep(c("a", "b", "c"), 4), grouped = FALSE)
+loo_folds <- build_outer_resampling("loo", 10, 3, 4, plain_three)
+loo_warnings <- outer_fold_class_warnings(loo_folds, plain_three, is_binary = FALSE, outer = "loo", group_col = "")
+ok("ungrouped loo: the warning explains loo and, on three classes, leaves AUC out",
+   length(loo_warnings) == 1 && grepl("evaluation.outer: loo tests a single sample", loo_warnings, fixed = TRUE) &&
+     !grepl("AUC", loo_warnings, fixed = TRUE) && !grepl("dataset.group", loo_warnings, fixed = TRUE))
+ok("the 4-site toy under lodo (both classes in every site) gives no warning",
+   length(outer_fold_class_warnings(four_site_folds, task_g, TRUE, "lodo", "site")) == 0)
+
+# ── 19. certain_inner_fold_stop_text(): a tuning certain to stop ─────────────
+# Every grouped inner scheme holds each group out once, so a class found in
+# a single group of a training part is missing from one inner training
+# part. glmnet then stops the run, svm when one class is left, and adasyn
+# for every learner. Step 10 stops with this text before feature selection
+# and tuning; a part whose tuning a rerun reuses is left out.
+set.seed(2)
+c_in_g4 <- toy_task(rep(paste0("g", 1:4), each = 8), c(rep(c("a", "b"), 12), rep(c("a", "b", "c", "c"), 2)))
+c_folds <- build_outer_resampling("lodo", 10, 3, 4, c_in_g4)
+empty_run <- file.path(tempdir(), "certain_stop_run"); unlink(empty_run, recursive = TRUE)
+glmnet_text <- certain_inner_fold_stop_text(c_in_g4, c_folds, c("ranger", "glmnet"), NULL, nested = TRUE, save_dir = empty_run)
+ok("glmnet with a class in one group: stop text naming the training parts, class, group and glmnet's error",
+   !is.null(glmnet_text) &&
+     grepl("the final models (step 13), class c in group g4 (glmnet)", glmnet_text, fixed = TRUE) &&
+     grepl("one multinomial or binomial class has 1 or 0 observations", glmnet_text, fixed = TRUE) &&
+     grepl("preprocessing.learner_fallback: true", glmnet_text, fixed = TRUE) &&
+     !grepl("evaluation.nested: false", glmnet_text, fixed = TRUE))
+ok("ranger alone is fitted without the class: no stop",
+   is.null(certain_inner_fold_stop_text(c_in_g4, c_folds, "ranger", NULL, nested = TRUE, save_dir = empty_run)))
+plain_c <- toy_task(rep("g1", 32), c(rep(c("a", "b"), 12), rep(c("a", "b", "c", "c"), 2)), grouped = FALSE)
+ok("without groups (stratified inner folds): no stop",
+   is.null(certain_inner_fold_stop_text(plain_c, c_folds, "glmnet", NULL, nested = TRUE, save_dir = empty_run)))
+# A rerun into a folder that holds glmnet's saved tuning (run folder) and
+# fold predictions (every outer fold) fits no inner fold again: no stop.
+saved_run <- file.path(tempdir(), "certain_stop_saved"); unlink(saved_run, recursive = TRUE)
+dir.create(saved_run)
+saveRDS(1, file.path(saved_run, "glmnet_tuned_instance.rds"))
+for (i in seq_len(c_folds$iters)) {
+  dir.create(file.path(saved_run, sprintf("outer_fold_%02d", i)))
+  saveRDS(1, file.path(saved_run, sprintf("outer_fold_%02d", i), "predictions_glmnet.rds"))
+}
+ok("training parts whose glmnet results are saved are left out on a rerun",
+   is.null(certain_inner_fold_stop_text(c_in_g4, c_folds, "glmnet", NULL, nested = TRUE, save_dir = saved_run)))
+# Class c in two groups (g3, g4): the final models are fine, but the outer
+# fold holding out g3 leaves c in g4 alone. Every outer training part keeps
+# 2 or more samples of each class, so evaluation.nested: false is offered.
+c_in_two <- toy_task(rep(paste0("g", 1:4), each = 8),
+                     c(rep(c("a", "b"), 8), rep(c("a", "b", "c", "c"), 4)))
+two_folds <- build_outer_resampling("lodo", 10, 3, 8, c_in_two)
+two_text <- certain_inner_fold_stop_text(c_in_two, two_folds, "glmnet", NULL, nested = TRUE, save_dir = empty_run)
+ok("a class in two groups: only outer folds are named, and evaluation.nested: false is offered",
+   !is.null(two_text) && !grepl("final models", two_text, fixed = TRUE) &&
+     grepl("outer fold", two_text, fixed = TRUE) && grepl("or set evaluation.nested: false", two_text, fixed = TRUE))
+ok("not nested: only the final models are checked, and they are fine here",
+   is.null(certain_inner_fold_stop_text(c_in_two, two_folds, "glmnet", NULL, nested = FALSE, save_dir = empty_run)))
+# svm on a binary target: removing the group that alone carries b leaves a
+# single class. adasyn (po("adas") in step 10's graph): every learner stops.
+b_in_g4 <- toy_task(rep(paste0("g", 1:4), each = 6), c(rep("a", 18), rep(c("a", "b"), 3)))
+b_folds <- build_outer_resampling("lodo", 10, 3, 3, b_in_g4)
+svm_text <- certain_inner_fold_stop_text(b_in_g4, b_folds, "svm", NULL, nested = TRUE, save_dir = empty_run)
+adas_graph <- as_graph(PipeOpADASCapped$new())
+adas_text <- certain_inner_fold_stop_text(b_in_g4, b_folds, "ranger", adas_graph, nested = TRUE, save_dir = empty_run)
+ok("svm left with one class, and adasyn with any learner, stop too",
+   grepl("Model is empty!", svm_text, fixed = TRUE) &&
+     grepl("(ranger)", adas_text, fixed = TRUE) && grepl("preprocessing.smote: adasyn", adas_text, fixed = TRUE))
+# The advice follows the number of classes, as in steps 13 and 14
+# (class_change_advice()): on two classes add groups (merging or dropping
+# one would leave a single class), on three merge or drop; the stand-in
+# advice follows in both.
+ok("the advice: add groups on a two-class target, merge or drop on three, then the stand-in",
+   grepl("Add groups that carry it, or set preprocessing.learner_fallback: true", svm_text, fixed = TRUE) &&
+     !grepl("merge or drop", svm_text, ignore.case = TRUE) &&
+     grepl("Merge or drop classes found in only one or two groups, or set preprocessing.learner_fallback: true", glmnet_text, fixed = TRUE))
+# TabPFN with adasyn: it has inner folds only when the preprocessing ranges
+# give more than one setting. With a single setting (tabpfn_has_inner_folds
+# FALSE) it is fitted once on the whole training part and is not flagged;
+# alongside ranger, only ranger is named.
+tabpfn_fixed_text <- certain_inner_fold_stop_text(b_in_g4, b_folds, "tabpfn", adas_graph, nested = TRUE,
+                                                  save_dir = empty_run, tabpfn_has_inner_folds = FALSE)
+tabpfn_tuned_text <- certain_inner_fold_stop_text(b_in_g4, b_folds, "tabpfn", adas_graph, nested = TRUE,
+                                                  save_dir = empty_run, tabpfn_has_inner_folds = TRUE)
+mixed_text <- certain_inner_fold_stop_text(b_in_g4, b_folds, c("ranger", "tabpfn"), adas_graph, nested = TRUE,
+                                           save_dir = empty_run, tabpfn_has_inner_folds = FALSE)
+ok("adasyn: TabPFN with a single setting is not flagged, TabPFN with inner folds is",
+   is.null(tabpfn_fixed_text) &&
+     grepl("(tabpfn)", tabpfn_tuned_text, fixed = TRUE) &&
+     grepl("(ranger)", mixed_text, fixed = TRUE) && !grepl("tabpfn", mixed_text, fixed = TRUE))
+
+# ── 20. tuning_worker_stop_text(): more tuning workers than allowed ──────────
+# parallelly refuses more than limits[2] workers per core (3 by default)
+# when step 13 starts the tuning workers, with a message naming no TabFlux
+# setting. Step 09 stops first, naming execution.num_jobs and num_threads.
+worker_text <- tuning_worker_stop_text(32, 8, c(1, 3), TRUE)
+ok("32 workers on 8 cores (limit 3 per core) stops, naming the settings and the most workers allowed",
+   grepl("execution.num_jobs comes to 32 tuning workers, but this run may use 8 cores", worker_text, fixed = TRUE) &&
+     grepl("at most 24 workers", worker_text, fixed = TRUE) && grepl("execution.num_threads", worker_text, fixed = TRUE))
+ok("within the limit, with only a soft limit set, with no limit set, or with TabPFN alone: no stop",
+   is.null(tuning_worker_stop_text(24, 8, c(1, 3), TRUE)) &&
+     is.null(tuning_worker_stop_text(32, 8, 2, TRUE)) &&
+     is.null(tuning_worker_stop_text(32, 8, NULL, TRUE)) &&
+     is.null(tuning_worker_stop_text(32, 8, c(1, 3), FALSE)))
+
+# ── 21. outer repeated_cv with one group per fold becomes cv ─────────────────
+# With dataset.group, repeated_cv with as many folds as groups can split only
+# one way: every repeat would test the same groups again (and list each
+# group several times in lodo_metrics.csv). build_outer_resampling() gives
+# cv over the groups instead, with one note. With fewer folds than groups,
+# or without groups, the repeats draw new splits and stay.
+outer_rcv <- notes_of(build_outer_resampling("repeated_cv", 10, 3, min_count, task_g))
+ok("grouped repeated_cv capped at the 4 sites becomes cv with 4 folds and one note",
+   outer_rcv$value$id == "cv" && outer_rcv$value$iters == 4 && length(outer_rcv$notes) == 1 &&
+     grepl("Outer folds reduced from 10 to 4 (number of groups); with one group per fold every repeat holds out the same groups, so evaluation.outer_repeats has no effect",
+           outer_rcv$notes, fixed = TRUE))
+outer_rcv_equal <- notes_of(build_outer_resampling("repeated_cv", 4, 3, min_count, task_g))
+ok("grouped repeated_cv with exactly as many folds as sites becomes cv, with a note",
+   outer_rcv_equal$value$id == "cv" && length(outer_rcv_equal$notes) == 1 &&
+     grepl("Outer folds: 4 folds over 4 groups", outer_rcv_equal$notes, fixed = TRUE))
+outer_rcv_fewer <- notes_of(build_outer_resampling("repeated_cv", 2, 3, min_count, task_g))
+ok("grouped repeated_cv with fewer folds than sites keeps its repeats (2 x 3 folds), without a note",
+   outer_rcv_fewer$value$id == "repeated_cv" && outer_rcv_fewer$value$iters == 6 && length(outer_rcv_fewer$notes) == 0)
+
+# ── 22. untested_outer_samples(): samples no outer fold tests ────────────────
+# Under subsampling each split draws its test part at random, so some
+# samples, or whole sites when grouped, can be in no test part at all: they
+# get no out-of-fold prediction. Steps 09 and 14 print a note naming how many
+# and which groups; under cv every sample is tested and nothing is printed.
+# The site of each toy row, keyed by row id, as step 09's group_lookup.
+toy_group_lookup <- stats::setNames(as.character(dt$group), as.character(seq_len(nrow(dt))))
+# Every row id that is in at least one test part of a drawn resampling.
+tested_rows <- function(resampling) {
+  tested <- integer(0)
+  for (fold_i in seq_len(resampling$iters)) {
+    tested <- c(tested, resampling$test_set(fold_i))
+  }
+  tested
+}
+cv_folds <- build_outer_resampling("cv", 4, 1, min_count, task_g)
+cv_untested <- untested_outer_samples(task_g$row_ids, tested_rows(cv_folds), toy_group_lookup)
+ok("cv tests every sample: nothing untested, no group named",
+   length(cv_untested$row_ids) == 0 && length(cv_untested$groups) == 0)
+# Grouped subsampling with outer_folds 4 and one repeat: one split that tests
+# one of the four sites, so the other three sites are never tested.
+set.seed(16)
+sub_folds <- build_outer_resampling("subsampling", 4, 1, min_count, task_g)
+sub_tested <- tested_rows(sub_folds)
+sub_untested <- untested_outer_samples(task_g$row_ids, sub_tested, toy_group_lookup)
+tested_site <- unique(dt$group[sub_tested])
+ok("grouped subsampling: every sample of the three untested sites is listed",
+   length(tested_site) == 1 &&
+     setequal(sub_untested$row_ids, which(dt$group != tested_site)))
+ok("grouped subsampling: the untested sites are named, sorted, the tested one is not",
+   identical(sub_untested$groups, sort(setdiff(names(n_per), as.character(tested_site)))))
+# Without group_lookup (no dataset.group) only the samples are returned.
+plain_untested <- untested_outer_samples(task_g$row_ids, sub_tested, NULL)
+ok("without a group column: the same samples, no group names",
+   setequal(plain_untested$row_ids, sub_untested$row_ids) && length(plain_untested$groups) == 0)
+# A site with some samples tested is not "never tested": only the samples
+# that were left out are listed, not the site.
+part_tested <- c(which(dt$group != "siteD"), which(dt$group == "siteD")[1:3])
+part_untested <- untested_outer_samples(task_g$row_ids, part_tested, toy_group_lookup)
+ok("a site tested in part: its untested samples listed, the site not named",
+   length(part_untested$row_ids) == n_per[["siteD"]] - 3 && length(part_untested$groups) == 0)
+
+# ── 23. a rerun on other data or with another class order stops ──────────────
+# A rerun into an existing run folder reuses the saved tunings
+# (train_methods()) and the outer folds' saved predictions
+# (run_outer_evaluation()). After a change of the input files or of the
+# preprocessing (feat_to_keep, normalization, ...) the held-out samples can
+# be the same while every value differs, and after a change of
+# dataset.positive_class the saved predictions keep the old class order:
+# both would report another run's scores as this run's (for the positive
+# class: the other class's recall, precision, F1 and PR-AUC) without a word.
+# Both must stop, each naming its own cause.
+# make_toy_task(): the toy task of the top of this file, rebuilt from a copy
+# of its data (data.table changes tables in place, so dt itself is never
+# touched), grouped by site; change(): what to do to the copy first.
+make_toy_task <- function(change = function(d) d) {
+  d <- change(data.table::copy(dt))
+  backend <- as_data_backend(d, primary_key = seq_len(nrow(d)))
+  t <- as_task_classif(backend, target = "target", id = "toy")
+  t$set_col_roles("group", "group")
+  t$col_roles$feature <- setdiff(t$col_roles$feature, "group")
+  t
+}
+task_same <- make_toy_task()
+task_value <- make_toy_task(function(d) { d$x2[5] <- d$x2[5] + 1; d })   # one taxon value changed
+task_group <- make_toy_task(function(d) { d$group[1] <- "siteD"; d })   # one sample in another group
+task_flipped <- make_toy_task(); task_flipped$positive <- "control"      # dataset.positive_class changed
+task_reordered <- task_same$clone(deep = TRUE)
+task_reordered$col_roles$feature <- rev(task_reordered$col_roles$feature)   # same taxa, other column order
+stopifnot(identical(task_data_fingerprint(task_same), task_data_fingerprint(task_g)),
+          identical(task_data_fingerprint(task_reordered), task_data_fingerprint(task_g)),
+          !identical(task_data_fingerprint(task_value), task_data_fingerprint(task_g)),
+          !identical(task_data_fingerprint(task_group), task_data_fingerprint(task_g)),
+          identical(task_data_fingerprint(task_flipped), task_data_fingerprint(task_g)),
+          identical(task_class_order(task_g), "case;control"),
+          identical(task_class_order(task_flipped), "control;case"))
+cat("PASS: task_data_fingerprint() is the same for the same data, differs after one value or group changed, and leaves the class order to task_class_order()\n")
+
+# check_saved_tuning_data() on a saved tuning that keeps only its task
+# (saved_like() of part 7); tuning_check(): its stop message, or "no stop".
+tuning_check <- function(saved_task, task_now) tryCatch({
+  check_saved_tuning_data(saved_like(NULL, saved_task), task_now, "kknn", saved_file); "no stop"
+}, error = function(e) conditionMessage(e))
+tuning_value <- tuning_check(task_g, task_value)
+tuning_flipped <- tuning_check(task_g, task_flipped)
+stopifnot(identical(tuning_check(task_g, task_same), "no stop"),
+          identical(tuning_check(NULL, task_value), "no stop"),   # a saved tuning without its task: left alone
+          grepl("kknn, outer fold 3, tuning: the saved tuning (outer_fold_03/kknn_tuned_instance.rds) was made on other data (84 samples, 3 taxa) than this run uses (84 samples, 3 taxa), or on the same samples and taxa with other values, classes or groups.",
+                tuning_value, fixed = TRUE),
+          grepl(new_run_folder_advice(), tuning_value, fixed = TRUE),
+          grepl("was made with the classes in another order (case, control) than this run uses (control, case): dataset.positive_class changed",
+                tuning_flipped, fixed = TRUE),
+          grepl(new_run_folder_advice(), tuning_flipped, fixed = TRUE))
+cat("PASS: check_saved_tuning_data() passes the same data and stops on other values or another class order, naming the cause\n")
+
+# End to end, the final models (step 13): final_dir of part 7 holds kknn's
+# tuning on task_g with 4 inner folds. A rerun on other values, or with the
+# positive class changed, must stop before the saved tuning is reused.
+train_final_on <- function(task_now) {
+  args <- cap_args; args$inner_resampling <- rsmp("cv", folds = 4)
+  tryCatch(suppressMessages(call_by_name(train_methods, c(
+    list(task_train = task_now, save_dir = final_dir, assign_env = new.env(), min_count = min_count,
+         num_feat = 3L, num_obs = task_now$nrow, seed = 242L), args))),
+    error = function(e) conditionMessage(e))
+}
+invisible(capture.output(final_value <- train_final_on(task_value)))
+invisible(capture.output(final_flipped <- train_final_on(task_flipped)))
+invisible(capture.output(final_again <- train_final_on(task_same)))
+stopifnot(is.character(final_value),
+          grepl("kknn, tuning: the saved tuning (kknn_tuned_instance.rds) was made on other data", final_value, fixed = TRUE),
+          is.character(final_flipped),
+          grepl("kknn, tuning: the saved tuning (kknn_tuned_instance.rds) was made with the classes in another order", final_flipped, fixed = TRUE),
+          is.list(final_again), length(final_again) == 0)   # same data: skipped as before
+cat("PASS: train_methods() stops a rerun on other data or with another class order, and reuses the tuning on the same data\n")
+
+# End to end, the outer folds (step 14): nn_dir of part 8 holds the folds of
+# a run with evaluation.nested false, each design.csv with its data rows. A
+# rerun on the same data (a task rebuilt from the same table) skips every
+# fold; on other values, or with the positive class changed, it stops.
+folds_rerun <- function(task_now) tryCatch({
+  output <- capture.output(suppressMessages(run_outer_evaluation(
+    task = task_now, outer_resampling = lodo_toy, methods = kknn_methods, nested = FALSE, selecting = FALSE,
+    learners_best = list(kknn = fixed_kknn), train_args = cap_args, fs_args = list(seed = 1, num_threads = 1),
+    save_dir = nn_dir)))
+  sum(grepl("fold skipped", output))
+}, error = function(e) conditionMessage(e))
+nn_record <- utils::read.csv(file.path(nn_dir, "outer_fold_01", "design.csv"), colClasses = "character")
+folds_value <- folds_rerun(task_value)
+folds_flipped <- folds_rerun(task_flipped)
+stopifnot(identical(nn_record$setting, c("evaluation.nested", "data_fingerprint", "class_order")),
+          identical(nn_record$value[3], "case;control"),
+          identical(folds_rerun(task_same), 4L),
+          grepl("Outer fold 1: the predictions saved in outer_fold_01/ were made on other data than this run uses",
+                folds_value, fixed = TRUE),
+          grepl(new_run_folder_advice(), folds_value, fixed = TRUE),
+          grepl("Outer fold 1: the predictions saved in outer_fold_01/ were made with the classes in another order (case, control) than this run uses (control, case): dataset.positive_class changed",
+                folds_flipped, fixed = TRUE))
+cat("PASS: run_outer_evaluation() skips saved folds on the same data and stops on other values or another class order\n")
 
 cat("\nAll evaluation-helper tests passed.\n")

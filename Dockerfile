@@ -10,8 +10,8 @@
 # (system libraries and Python itself), installed as they are on build day.
 # GPU: PyTorch brings its own CUDA libraries, so the base image needs none;
 # the host needs only the NVIDIA driver and the NVIDIA container toolkit for
-# `docker run --gpus all`. On CPU (no --gpus) TabPFN is 5 to 30 times slower,
-# more on bigger tables (timings: docs/getting-started/installation.md).
+# `docker run --gpus all`. Without --gpus the same image runs TabPFN on the
+# CPU, much slower (section "GPU" of docs/getting-started/installation.md).
 # Used by: .github/workflows/ci.yml (builds it for the tests and the cFMD smoke
 # run, publishes it on a version tag) and .devcontainer/ (starts from it).
 #

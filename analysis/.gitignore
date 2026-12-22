@@ -4,3 +4,7 @@
 /.quarto/
 **/*.quarto_ipynb
 /*.html
+# Leftovers of a wrapper render that was killed: the private copy of the
+# template the wrapper renders (<template>_render_<random>.qmd) and Quarto's
+# intermediates named after it.
+/*_render_*

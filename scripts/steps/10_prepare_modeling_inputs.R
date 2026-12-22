@@ -14,9 +14,10 @@
 # Takes in
 #   - step 02: report_note(), PipeOpSmoteCapped, PipeOpADASCapped, packages
 #   - step 03: smote, filtering, selecting, eval_prior_correction,
-#     smote_imbalance_threshold, smote_min_samples_per_class
+#     smote_imbalance_threshold, smote_min_samples_per_class, eval_nested,
+#     learner_fallback, save_dir
 #   - step 06: dataset_attr, tab (normalized by step 08)
-#   - step 09: task_train
+#   - step 09: task_train, outer_resampling; step 02: methods
 #   - files read: none.
 # What it does
 #   1. Counts the training samples per class; prints the counts and the
@@ -25,9 +26,14 @@
 #   3. Where balancing would run: stops if the method is blsmote, or if
 #      preprocessing.smote names one and evaluation.prior_correction is on.
 #   4. Builds the graph: clean-up (robustify), taxon filter (if any), scaling,
-#      balancing (if on); with preprocessing.filtering: false, only balancing.
+#      balancing (if on). preprocessing.filtering: false leaves only balancing
+#      (plus the fast_tuning row subsample that train_methods() adds for
+#      glmnet, kknn and svm), and only when selecting is off: with selecting
+#      on, filtering is forced to "minimal" (robustify and scaling stay).
 #   5. Removes mlr3torch's "lazy_tensor" type (only with mlp); prints the graph.
 #   6. Sets the search ranges of its tuned settings (filter share, K, dup_size).
+#   7. Grouped data: stops when a tuning is certain to fail on an inner fold
+#      without a class (glmnet, svm, adasyn; learner_fallback off).
 # Produces
 #   - training_preprocessing_pipe (the untrained graph), training_preproc_params
 #     (search ranges; empty if none) -> step 13, and step 14 (nested tuning).
@@ -358,4 +364,39 @@ if (!is.null(smote_pipe)) {
 # The two objects steps 13 and 14 hand to train_methods().
 training_preprocessing_pipe <- preprocessing_pipe
 training_preproc_params <- preproc_params
+
+# A tuning certain to stop the run, caught before the long steps.
+# With dataset.group set, every grouped inner scheme holds each group out
+# once, so a class found in a single group of a training part is missing
+# from one inner training part. glmnet cannot be fitted there, svm cannot
+# when a single class is left, and preprocessing.smote: adasyn cannot run
+# there for any learner; with preprocessing.learner_fallback false each stops
+# the run with its own error, which does not say why. For the final models
+# that would happen in step 13, after feature selection (step 11); in a
+# nested run's outer folds in step 14, after both. The check is made here,
+# not in step 09, because preprocessing.smote gets its final value above
+# (adasyn can become none or balance). It reads the folds only and draws no
+# random numbers; training parts whose tuning a rerun reuses from the run
+# folder are left out (certain_inner_fold_stop_text(),
+# R/tabflux_evaluation_helpers.R).
+# Inputs: task_train and outer_resampling (step 09), methods (step 02),
+# eval_nested, learner_fallback and save_dir (step 03).
+if (!learner_fallback) {
+  # TabPFN's own ranges are single values, so the preprocessing ranges above
+  # decide whether it gets inner folds: with a single setting (for example
+  # adas.K from 2 to 2 on a small class), train_methods() fits it once on the
+  # whole training part instead, where adasyn has every class.
+  preproc_search_space <- do.call(ps, training_preproc_params)
+  tabpfn_has_inner_folds <- !search_space_has_one_setting(preproc_search_space)
+  certain_stop_text <- certain_inner_fold_stop_text(
+    task = task_train,
+    outer_resampling = outer_resampling,
+    method_names = names(methods),
+    preprocessing_pipe = training_preprocessing_pipe,
+    nested = eval_nested,
+    save_dir = save_dir,
+    tabpfn_has_inner_folds = tabpfn_has_inner_folds
+  )
+  if (!is.null(certain_stop_text)) stop(certain_stop_text, call. = FALSE)
+}
 # ---- End of step code ----

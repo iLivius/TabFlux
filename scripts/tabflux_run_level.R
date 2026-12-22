@@ -21,6 +21,8 @@
 #   exist (else the home folder's), as the report render does. TabPFN's
 #   tokens (HF_TOKEN, TABPFN_TOKEN) work from any start folder when kept in
 #   ~/.Renviron or the project's .Renviron: step 02 reads both in TabPFN runs.
+#   It takes no arguments (one given stops it); the config comes from
+#   TABFLUX_CONFIG.
 # Environment variables, set by the wrapper; all optional when you start it
 #   yourself (docs/reference/configuration.md):
 #   TABFLUX_CONFIG         config file the steps read (step 02); unset =
@@ -63,16 +65,45 @@ local({
   # clone), would otherwise mix the code of two versions.
 
   # 1. Rscript hands R the script's path as typed (relative in the header's
-  #    Usage command) in the start-up argument --file=<path>. normalizePath()
+  #    Usage command) in the start-up argument --file=<path> (each space in
+  #    that path arrives as ~+~ and is turned back below). normalizePath()
   #    makes it a full path; two dirname() calls then go from
   #    <root>/scripts/tabflux_run_level.R to <root>. Stays "" without --file=.
   script_root <- ""
   script_argument <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
   if (length(script_argument) > 0) {
     script_path <- sub("^--file=", "", script_argument[1])
+    # Rscript writes each space in the script's path as ~+~ (R undoes this
+    # itself only when it opens the file). Turn them back, or a TabFlux folder
+    # with a space in its path (e.g. "My Projects/TabFlux") is never found
+    # here, and the search below falls back to TABFLUX_WORKDIR, which may name
+    # another copy.
+    script_path <- gsub("~+~", " ", script_path, fixed = TRUE)
     script_path <- normalizePath(script_path, winslash = "/", mustWork = FALSE)
     script_root <- dirname(dirname(script_path))
   }
+
+  # The step runner takes no command-line arguments. Its config comes only
+  # from TABFLUX_CONFIG (read by step 02; config.yaml when unset). A config
+  # file given as an argument, as the wrapper takes it, would otherwise be
+  # ignored without a word and config.yaml run instead. So stop before any
+  # step runs and say which two commands do take a config. The check runs
+  # only when Rscript started this very file (the --file= argument found
+  # above names tabflux_run_level.R). An R session, or another script started
+  # with its own arguments, that source()s this file is left alone. The two
+  # commands in the message are written as typed from the project folder.
+  extra_args <- commandArgs(trailingOnly = TRUE)
+  started_as_runner <- length(script_argument) > 0 &&
+    basename(script_path) == "tabflux_run_level.R"
+  if (started_as_runner && length(extra_args) > 0) {
+    cat("scripts/tabflux_run_level.R takes no arguments (given: ",
+        paste(extra_args, collapse = " "), "). It reads its config from TABFLUX_CONFIG. ",
+        "From the project folder, to run this config with its report: Rscript scripts/run_multi_tax_levels.R ",
+        extra_args[1], " ; to run only its steps: TABFLUX_CONFIG=", extra_args[1],
+        " Rscript scripts/tabflux_run_level.R\n", sep = "", file = stderr())
+    quit(save = "no", status = 1)
+  }
+
   # The candidates in that order; empty ones (no --file= argument,
   # TABFLUX_WORKDIR unset) are dropped.
   candidates <- c(script_root, Sys.getenv("TABFLUX_WORKDIR", unset = ""),

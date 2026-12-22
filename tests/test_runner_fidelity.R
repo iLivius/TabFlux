@@ -172,7 +172,11 @@ scores
 
   # The title block: a YAML block printed as it is (the chunk has
   # `output: asis`, and its call in the report has raw = TRUE), with quotes
-  # and a non-ASCII character in it.
+  # and a non-ASCII character in it. The author comes twice, as the real
+  # step 04 prints it: "author:" for the HTML metadata, and the "authors:"
+  # list, the only form Quarto shows on the page from a chunk's output.
+  # Keep these author lines the same as the real step's: test_config_helpers.R
+  # (section 8) checks that the real step 04 prints exactly these lines.
   "04_report_title" = r"---(
 yaml_quote <- function(x) paste0('"', gsub('"', '\\"', x, fixed = TRUE), '"')
 report_title <- "Predicting \"health\" from genus-level profiles"
@@ -181,6 +185,7 @@ cat("---\n",
     "title: ", yaml_quote(report_title), "\n",
     "subtitle: ", yaml_quote(report_subtitle), "\n",
     "author: ", yaml_quote("A. Tester"), "\n",
+    "authors:\n  - name: ", yaml_quote("A. Tester"), "\n",
     "---\n", sep = "")
 )---",
 
@@ -607,6 +612,7 @@ toy_markers <- c(
   "Created new directory: run_toy",   # the run folder, by its name (step 03)
   "things happened",                  # a note from report_note() (step 03)
   "<title>Predicting",                # the YAML block (step 04) read as the page title
+  'quarto-title-meta-heading">Author<', # its author shown on the page, not only in the metadata
   "after the warning",                # text after a hidden warning (step 07)
   "python in the middle"              # Python print amid R's printed text (step 14)
 )
@@ -617,7 +623,7 @@ for (i in seq_along(toy_markers)) {
 if (!all(marker_found)) {
   cat("Not in the report:", paste0("\n  ", toy_markers[!marker_found]), "\n")
 }
-ok("the toy's printed text, note, title and Python prints are in the report", all(marker_found))
+ok("the toy's printed text, note, title, author and Python prints are in the report", all(marker_found))
 
 # No full path in either report: neither the toy project's folder nor any R
 # temporary folder (named Rtmp... on Linux and macOS; the toy project sits in

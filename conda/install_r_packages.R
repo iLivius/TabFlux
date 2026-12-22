@@ -19,7 +19,8 @@
 #   INSTALL_R_TORCH        "1": also libtorch, for mlp (block 8)
 #   CUDA                   read by torch::install_torch() in block 8: "cpu" =
 #                          the CPU build of libtorch, as in the image
-#   CONDA_PREFIX           set by `conda activate`; turns on block 3
+#   CONDA_PREFIX           set by `conda activate`; turns on block 3 when R
+#                          runs from that environment
 # Packages already installed are left as they are, except the eight that
 # block 6 always installs.
 # =============================================================================
@@ -30,7 +31,16 @@
 # package (about 500) from source, slowly and against the machine's own
 # system libraries. With none set (empty, or "@CRAN@", R's placeholder for
 # "no mirror chosen yet"), use the CRAN cloud mirror.
-current_cran <- getOption("repos")[["CRAN"]]
+# A repos setting with no element named CRAN (a bare URL, or only an RSPM
+# entry, e.g. from a ~/.Rprofile, which Rscript reads) also counts as "none
+# set". Asking for repos[["CRAN"]] there would stop the script with
+# "subscript out of bounds", so the name is checked first.
+repos <- getOption("repos")
+if ("CRAN" %in% names(repos)) {
+  current_cran <- repos[["CRAN"]]
+} else {
+  current_cran <- NULL
+}
 if (is.null(current_cran) || identical(current_cran, "@CRAN@") || !nzchar(current_cran)) {
   options(repos = c(CRAN = "https://cloud.r-project.org"))
 }
@@ -68,16 +78,36 @@ cran_packages <- c(
 
 # ---- 3. kknn, smotefamily and igraph from conda-forge (conda only) ----------
 # install_conda_r_packages(): installs conda-forge packages (r-<name>, from
-# conda_r_package_map below) into the active conda environment, leaving the
-# packages already there unchanged (--freeze-installed). Does nothing and
-# returns FALSE outside a conda environment (CONDA_PREFIX unset, as in the
-# image) or without a conda program. A failed install only warns: block 4
-# then installs the packages from CRAN.
+# conda_r_package_map below) into the active conda environment, when R runs
+# from it, leaving the packages already there unchanged (--freeze-installed).
+# Does nothing and returns FALSE outside a conda environment (CONDA_PREFIX
+# unset, as in the image), without a conda program, or when this R is not the
+# environment's own R. A failed install only warns: block 4 then installs the
+# packages from CRAN.
 install_conda_r_packages <- function(packages) {
   conda_prefix <- Sys.getenv("CONDA_PREFIX", unset = "")
   conda_exe <- Sys.getenv("CONDA_EXE", unset = Sys.which("conda"))
 
   if (!nzchar(conda_prefix) || !nzchar(conda_exe) || !length(packages)) {
+    return(invisible(FALSE))
+  }
+
+  # Use conda only when this R is the active environment's own R. Conda puts
+  # an environment's R in <environment>/lib/R, so going two folders up from
+  # R.home() (the folder this R runs from) gives the environment it belongs
+  # to. If, say, the system R runs while conda's base environment is active,
+  # the packages would go into base, which this R never reads. The folders
+  # must match exactly: every environment sits inside base's folder
+  # (<base>/envs/<name>), so a "starts with" test would let base through.
+  # Returning FALSE leaves the packages to the CRAN install in block 4.
+  r_environment <- normalizePath(dirname(dirname(R.home())), winslash = "/")
+  active_environment <- normalizePath(conda_prefix, winslash = "/", mustWork = FALSE)
+  if (!identical(r_environment, active_environment)) {
+    message(
+      "This R is not the active conda environment's own R (CONDA_PREFIX = ",
+      conda_prefix, "), so conda is not used; these packages will come ",
+      "from CRAN instead."
+    )
     return(invisible(FALSE))
   }
 

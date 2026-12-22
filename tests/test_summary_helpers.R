@@ -15,7 +15,15 @@
 #   3. shorten_heldout_label(): readable labels for multi-group folds;
 #   4. lodo_chance_level(): the figures' chance line, 1 / number of classes;
 #   5. save_report_figure() (R/tabflux_figure_helpers.R): PNG + SVG copies;
-#   6. the wrapper itself, run on a throw-away project with dummy steps.
+#   6. the wrapper itself, run on a throw-away project with dummy steps
+#      (thirteen cases, listed in its section), including its lock on each
+#      run folder and the clean-up of the cross-level folder before a rerun
+#      writes into it;
+#   7. fold_design_sentence(): the figures' subtitle names only what ran;
+#   8. one group held out in several folds: one label and one row per fold;
+#   9. levels that drew different folds: rows join only the same groups
+#      (match_folds_across_levels()).
+#   Sections 1-4 and 7-9 test R/tabflux_summary_helpers.R.
 # Run from the repository root:
 #   Rscript tests/test_summary_helpers.R
 # or in the image, on this repository: -v makes it appear at /work, the
@@ -31,13 +39,15 @@
 #   in the image); without one it prints "SKIP: wrapper test ..." and still
 #   ends with "All summary-helper tests passed." (exit status 0), so look for
 #   a SKIP line. In CI (TABFLUX_CI=1) a missing one is an error instead.
+#   Its cases 10-11 test write permissions and are skipped (SKIP line) when
+#   the test runs as root, the image's default user: add --user to test them.
 # Its files go to temporary folders, never into the repository.
 # =============================================================================
 
 # report_note(), which save_report_figure() (section 5) calls when it can
 # write neither the PNG nor the SVG.
 source(file.path("R", "tabflux_config_helpers.R"))
-# The functions of sections 1-4.
+# The functions of sections 1-4 and 7-9.
 source(file.path("R", "tabflux_summary_helpers.R"))
 # ok(): one check. Prints "PASS: <label>" when `cond` is TRUE, otherwise stops
 # the script with an error.
@@ -157,12 +167,25 @@ cat("PASS: a missing plot is a no-op, not an error\n")
 # computing) and, only when every step ran, renders the report with Quarto.
 # No real analysis is needed to check this: the test builds throw-away
 # projects whose step files are dummies, and runs the real wrapper and step
-# runner on them. Four cases:
+# runner on them. Cases:
 #   1. a missing output.dir (relative, then absolute) is created; a report
 #      template whose render fails gives "Child render failed";
 #   2. a failing step gives "Child run failed", and no report;
 #   3. an odd config file name gives a short, valid temporary config name;
-#   4. a whole run writes a run manifest whose paths start from its folder.
+#   4. a whole run writes a run manifest whose paths start from its folder;
+#   5. a step runner killed from outside gives a message about memory;
+#   6. a project folder with a space in its path runs and renders;
+#   7. "" and "ASV" in one level list run the ASV level once;
+#   8. the report is rendered from a private copy of the template;
+#   9. a requested rank that names no feature stops before any level runs;
+#  10. (not as root) unwritable leftovers of an earlier run stop the run
+#      before any level runs;
+#  11. (not as root) an old report owned by another user is replaced;
+#  12. a run folder locked by another run stops a second run before step 01;
+#      no run leaves its lock behind;
+#  13. a run that shares the cross-level folder and report name with an
+#      earlier one says so before it starts, and leaves none of the earlier
+#      run's per-group tables.
 # Where a run did not produce what the next check looks for, the wrapper's
 # console output is printed first, so its own message shows above the error.
 # Needs the Quarto CLI and the packages yaml, evaluate and knitr (the step
@@ -179,28 +202,54 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
 
   # Build a throw-away project in R's temporary folder and run the real
   # wrapper from its root, as a user would. output_dir_value = the config's
-  # output.dir; fail_step = the dummy step that stops with an error ("" =
-  # none; case 2); report_template = "broken.qmd" (render fails) or
-  # "report.qmd" (renders); config_name = the config's file name (case 3);
-  # write_metrics = dummy step 17 writes the metrics tables (case 4).
+  # output.dir; fail_step = the dummy step that stops ("" = none; case 2);
+  # fail_how = how it stops: "error" (an R error) or "kill" (the step runner
+  # kills its own process with signal 9, as the system's out-of-memory killer
+  # would; case 5); report_template = "broken.qmd" (render fails),
+  # "report.qmd" (renders) or a template given in analysis_files;
+  # config_name = the config's file name (case 3); write_metrics = dummy
+  # step 17 writes the metrics tables (case 4); tax_level = the config's
+  # dataset.tax_level; root_subfolder = a folder name inside the temporary
+  # folder for the project root, e.g. one with a space (case 6);
+  # analysis_files, input_files = extra files for analysis/ and input/, as a
+  # list of file name = lines; input_settings = the config's input section;
+  # write_lodo = dummy step 17 also writes the per-group table
+  # lodo_metrics.csv, as step 14 does with dataset.group set (case 13);
+  # target = dataset.target (case 13); root = the project of an earlier call,
+  # to run again in it (cases 12 and 13; NULL = build a new one).
   # Returns the project root, the wrapper's exit status (NULL means 0,
   # success) and everything it printed.
   run_wrapper_with_output_dir <- function(output_dir_value, fail_step = "",
+                                          fail_how = "error",
                                           report_template = "broken.qmd",
                                           config_name = "config.yaml",
-                                          write_metrics = FALSE) {
+                                          write_metrics = FALSE,
+                                          tax_level = "",
+                                          root_subfolder = "",
+                                          analysis_files = list(),
+                                          input_files = list(),
+                                          input_settings = list(),
+                                          write_lodo = FALSE,
+                                          target = "",
+                                          root = NULL) {
     # For the wrapper, a project root holds config.yaml (written below), R/,
     # input/ and analysis/. Copied in: the helpers the wrapper and the step
-    # runner source, the wrapper and the step runner.
-    root <- tempfile("wrapper_root_")
-    for (d in c("R", "input", "analysis", file.path("scripts", "steps"))) {
-      dir.create(file.path(root, d), recursive = TRUE)
+    # runner source, the wrapper and the step runner. A root handed in has
+    # them already; its steps, templates and config are written again below.
+    if (is.null(root)) {
+      root <- tempfile("wrapper_root_")
+      if (nzchar(root_subfolder)) {
+        root <- file.path(root, root_subfolder)
+      }
+      for (d in c("R", "input", "analysis", file.path("scripts", "steps"))) {
+        dir.create(file.path(root, d), recursive = TRUE)
+      }
+      file.copy(file.path("R", c("tabflux_config_helpers.R", "tabflux_summary_helpers.R",
+                                 "tabflux_runner_helpers.R", "tabflux_data_helpers.R")),
+                file.path(root, "R"))
+      file.copy(c(wrapper_script, file.path("scripts", "tabflux_run_level.R")),
+                file.path(root, "scripts"))
     }
-    file.copy(file.path("R", c("tabflux_config_helpers.R", "tabflux_summary_helpers.R",
-                               "tabflux_runner_helpers.R")),
-              file.path(root, "R"))
-    file.copy(c(wrapper_script, file.path("scripts", "tabflux_run_level.R")),
-              file.path(root, "scripts"))
     # The dummy steps. Each prints its name. The step runner runs them as it
     # runs the real ones: in turn, in the global environment of one R process.
     # - 02 also prints the file name of its config (TABFLUX_CONFIG), as the
@@ -231,8 +280,17 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
                   'write.csv(data.frame(tax_level = "ASV", tax_level_key = "asv", metric = "balanced accuracy", value = 0.5), file.path(save_dir, "metrics", "performance_metrics_long.csv"), row.names = FALSE)',
                   'write.csv(data.frame(method = "ranger", iteration = 1:2, value = c(0.4, 0.6)), file.path(save_dir, "metrics", "fold_metrics.csv"), row.names = FALSE)')
       }
-      if (step == fail_step) {
+      # write_lodo (case 13): the per-group table too, with the columns the
+      # wrapper's wide table and figure read.
+      if (step == "17_save_metrics" && write_lodo) {
+        code <- c(code,
+                  'write.csv(data.frame(method = "ranger", heldout_dataset = c("s1", "s2"), iteration = 1:2, n_test = c(5L, 5L), class_counts = "a=3; b=2", "balanced accuracy" = c(0.5, 0.6), auc = c(0.5, 0.6), check.names = FALSE), file.path(save_dir, "metrics", "lodo_metrics.csv"), row.names = FALSE)')
+      }
+      if (step == fail_step && fail_how == "error") {
         code <- c(code, sprintf('stop("dummy failure in %s")', step))
+      }
+      if (step == fail_step && fail_how == "kill") {
+        code <- c(code, 'tools::pskill(Sys.getpid(), tools::SIGKILL)')
       }
       writeLines(code, file.path(root, "scripts", "steps", paste0(step, ".R")))
     }
@@ -242,12 +300,22 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
     writeLines(c("---", "title: [unclosed", "---"), file.path(root, "analysis", "broken.qmd"))
     writeLines(c("---", "title: toy report", "---", "", "Nothing to show."),
                file.path(root, "analysis", "report.qmd"))
+    for (file_name in names(analysis_files)) {
+      writeLines(analysis_files[[file_name]], file.path(root, "analysis", file_name))
+    }
+    for (file_name in names(input_files)) {
+      writeLines(input_files[[file_name]], file.path(root, "input", file_name))
+    }
     # The toy config. methods.pick = ranger instead of the default tabpfn, so
     # the wrapper skips its TabPFN environment lookup; a fixed run_date gives
     # folder names known in advance (combined_name, run_folder_name below).
     config_values <- list(methods = list(pick = list("ranger")),
-                          dataset = list(id = "wraptest", version = "v1", tax_level = ""),
+                          dataset = list(id = "wraptest", version = "v1", tax_level = tax_level,
+                                         target = target),
                           output = list(dir = output_dir_value, run_date = "2026-01-01"))
+    if (length(input_settings)) {
+      config_values$input <- input_settings
+    }
     yaml::write_yaml(config_values, file.path(root, "config.yaml"))
     # The wrapper finds the project folder by its config.yaml, so a config
     # under another name is written next to it, with the same content.
@@ -259,7 +327,9 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
     old_wd <- setwd(root)
     on.exit(setwd(old_wd))
     # system2() hands its arguments to the shell, so the config name is
-    # quoted (shQuote()): a name with spaces or "&" stays one argument.
+    # quoted (shQuote()): a name with spaces or "&" stays one argument. The
+    # wrapper's own path is relative to the project root, so a space in the
+    # root's path (case 6) does not reach this command line.
     # stdout/stderr = TRUE capture everything the wrapper prints. On a
     # non-zero exit R warns (silenced here) and sets the "status" attribute
     # read below.
@@ -386,6 +456,227 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   ok("the wrapper stacked fold_metrics.csv through the manifest's paths",
      file.exists(whole_folds) &&
        identical(utils::read.csv(whole_folds)$value, c(0.4, 0.6)))
+
+  # Case 5: dummy step 05 kills the step runner's own R process with signal
+  # 9 (SIGKILL), as the system's out-of-memory killer does. The step runner
+  # can print nothing then, so the wrapper's usual "its last lines above say
+  # why" would point to nothing. The message must say what status 137 (or 9)
+  # means and name the settings that set the number of worker processes.
+  killed <- run_wrapper_with_output_dir("results", fail_step = "05_import_data",
+                                        fail_how = "kill")
+  if (!any(grepl("killed from outside", killed$console))) cat(killed$console, sep = "\n")
+  ok("a killed step runner gives 'Child run failed' with status 137 or 9",
+     !is.null(killed$status) && killed$status != 0 &&
+       any(grepl("stopped with status (137|9)[.]", killed$console)))
+  ok("the message says the runner was killed and names execution.num_jobs and num_threads",
+     any(grepl("killed from outside", killed$console)) &&
+       any(grepl("execution.num_jobs", killed$console, fixed = TRUE)) &&
+       any(grepl("execution.num_threads", killed$console, fixed = TRUE)) &&
+       !any(grepl("Its last lines above say why", killed$console, fixed = TRUE)))
+
+  # Case 6: the project root sits in a folder named "proj dir". system2()
+  # passes its arguments to the shell as one line of text, so an unquoted
+  # path to the step runner was cut at the space, and the run stopped with
+  # "cannot open file" before step 01. The report template's path is quoted
+  # for the same reason: the run must go through to a rendered report.
+  spaced <- run_wrapper_with_output_dir("results", report_template = "report.qmd",
+                                        write_metrics = TRUE, root_subfolder = "proj dir")
+  spaced_report <- file.path(spaced$root, "results", "report_v1_asv.html")
+  if (!file.exists(spaced_report)) cat(spaced$console, sep = "\n")
+  ok("a project folder with a space in its path: every step runs and the report is rendered",
+     grepl(" ", spaced$root, fixed = TRUE) && is.null(spaced$status) &&
+       file.exists(spaced_report))
+
+  # Case 7: dataset.tax_level lists "" and "ASV", two spellings of the same
+  # level (same run folder, same report). The ASV level must run once: one
+  # level in the console line, one manifest row and dummy step 17's two
+  # fold rows once in the stacked fold table, not twice.
+  repeated <- run_wrapper_with_output_dir("results", report_template = "report.qmd",
+                                          write_metrics = TRUE, tax_level = list("", "ASV"))
+  repeated_combined <- file.path(repeated$root, "results", combined_name)
+  repeated_manifest_file <- file.path(repeated_combined, "multi_tax_run_manifest.csv")
+  if (!file.exists(repeated_manifest_file)) cat(repeated$console, sep = "\n")
+  ok("'' and 'ASV' in one list: one level announced and run",
+     any(repeated$console == "Taxonomic levels: ASV") &&
+       !any(grepl("(2/2)", repeated$console, fixed = TRUE)))
+  ok("'' and 'ASV' in one list: one manifest row, fold rows not doubled",
+     file.exists(repeated_manifest_file) &&
+       nrow(utils::read.csv(repeated_manifest_file)) == 1 &&
+       nrow(utils::read.csv(file.path(repeated_combined, "fold_metrics_all_tax_levels.csv"))) == 2)
+
+  # Case 8: Quarto's knitr engine (used when a template has R code) writes
+  # <template name>.rmarkdown next to the template, then deletes it. Two
+  # renders of the same template in one analysis/ folder therefore deleted
+  # each other's file, and one stopped with "cannot open file". The wrapper
+  # now renders a private copy with a random name. Stand-in for a second
+  # render: a knit.rmarkdown file put next to the template knit.qmd before
+  # the run. Rendering knit.qmd itself would overwrite and delete it; a
+  # render of a copy must leave it alone. The copy must be gone afterwards,
+  # and the report keeps the template's name (knit_v1_asv.html).
+  knit_template <- c("---", "title: toy report with R code", "---", "",
+                     "```{r}", "1 + 1", "```")
+  copied <- run_wrapper_with_output_dir("results", report_template = "knit.qmd",
+                                        write_metrics = TRUE,
+                                        analysis_files = list("knit.qmd" = knit_template,
+                                                              "knit.rmarkdown" = "another render's file"))
+  copied_analysis <- file.path(copied$root, "analysis")
+  copied_report <- file.path(copied$root, "results", "knit_v1_asv.html")
+  if (!file.exists(copied_report)) cat(copied$console, sep = "\n")
+  ok("a template with R code renders to <template>_<version>_<level>.html",
+     is.null(copied$status) && file.exists(copied_report))
+  ok("the render left the files named after the template alone (it rendered a copy)",
+     file.exists(file.path(copied_analysis, "knit.rmarkdown")) &&
+       identical(readLines(file.path(copied_analysis, "knit.rmarkdown")), "another render's file"))
+  ok("the template copy is deleted after the render",
+     length(list.files(copied_analysis, pattern = "_render_")) == 0)
+
+  # Case 9: dataset.tax_level [genus, species] on a single table whose
+  # taxonomy strings stop at genus (s__ empty), as with many 16S classifiers.
+  # Before, the whole genus level ran and the species level then stopped in
+  # its step 05. The wrapper must count the named features per rank before
+  # any level runs, print the counts and stop, naming species.
+  rank_table <- c("id\tsample1\tsample2\ttaxonomy",
+                  "f1\t5\t0\td__Bacteria;p__Bacillota;c__Bacilli;o__Bacillales;f__Bacillaceae;g__Bacillus;s__",
+                  "f2\t1\t2\td__Bacteria;p__Bacillota;c__Bacilli;o__Bacillales;f__Bacillaceae;g__;s__")
+  ranks <- run_wrapper_with_output_dir("results", tax_level = list("genus", "species"),
+                                       input_files = list("asv.tsv" = rank_table),
+                                       input_settings = list(asv_path = "input/asv.tsv"))
+  if (!any(grepl("no feature is named at 'species'", ranks$console))) cat(ranks$console, sep = "\n")
+  ok("an empty rank in the level list: counts printed, stop naming the rank",
+     !is.null(ranks$status) && ranks$status != 0 &&
+       any(grepl("Features named per level: genus 1 of 2, species 0 of 2", ranks$console, fixed = TRUE)) &&
+       any(grepl("no feature is named at 'species'", ranks$console, fixed = TRUE)))
+  ok("an empty rank in the level list: no level ran",
+     !any(grepl("Running full pipeline", ranks$console, fixed = TRUE)))
+
+  # Cases 10 and 11 need files this R process cannot write, made with
+  # Sys.chmod(). Root (the default user in the image) can write any file, so
+  # they run only for another user, e.g. docker run --user, or a local
+  # install.
+  running_as_root <- identical(Sys.info()[["effective_user"]], "root")
+  if (running_as_root) {
+    cat("SKIP: wrapper cases 10-11 (write permissions; root can write any file)\n")
+  } else {
+    # Case 10: a run on the same day as an earlier one that wrote as another
+    # user (usually root, a docker run without --user) finds that run's
+    # cross-level folder, which it cannot write into. Before, every level
+    # ran and the wrapper then stopped at the stacked tables with R's bare
+    # "cannot open the connection". The check must stop before any level
+    # runs, naming the folder. Stand-in: the folder made read-only.
+    locked_out <- tempfile("locked_out_")
+    locked_combined <- file.path(locked_out, combined_name)
+    dir.create(locked_combined, recursive = TRUE)
+    Sys.chmod(locked_combined, mode = "555")
+    locked <- run_wrapper_with_output_dir(locked_out)
+    Sys.chmod(locked_combined, mode = "755")
+    if (!any(grepl("your user cannot change", locked$console))) cat(locked$console, sep = "\n")
+    ok("an unwritable folder left by an earlier run stops the run before any level, naming it",
+       !is.null(locked$status) && locked$status != 0 &&
+         any(grepl("your user cannot change", locked$console, fixed = TRUE)) &&
+         any(grepl(combined_name, locked$console, fixed = TRUE)) &&
+         !any(grepl("Running full pipeline", locked$console, fixed = TRUE)))
+
+    # Case 11: an old report of the same name, owned by another user, sits in
+    # output.dir. The wrapper renders in analysis/ and moves the HTML; when
+    # output.dir is on another file system (the container: code in the
+    # image, results on a mounted folder), it copies instead, and the copy
+    # could not write over the old report: the old report stayed, the run
+    # ended with status 0 and the new report was lost. Stand-in: output.dir
+    # in /dev/shm (a separate file system on Linux) and a read-only old
+    # report. Runs only where a file cannot be renamed from R's temporary
+    # folder into /dev/shm, i.e. where they really are two file systems.
+    shm_probe <- tempfile("probe_")
+    writeLines("probe", shm_probe)
+    shm_target <- tempfile("probe_", tmpdir = "/dev/shm")
+    cross_device <- dir.exists("/dev/shm") && !suppressWarnings(file.rename(shm_probe, shm_target))
+    unlink(c(shm_probe, shm_target))
+    if (!cross_device) {
+      cat("SKIP: wrapper case 11 (needs /dev/shm on another file system than R's temporary folder)\n")
+    } else {
+      shm_out <- tempfile("wrapper_out_", tmpdir = "/dev/shm")
+      dir.create(shm_out)
+      old_report <- file.path(shm_out, "report_v1_asv.html")
+      writeLines("old report", old_report)
+      Sys.chmod(old_report, mode = "444")
+      replaced <- run_wrapper_with_output_dir(shm_out, report_template = "report.qmd",
+                                              write_metrics = TRUE)
+      new_report_text <- readLines(old_report, warn = FALSE)
+      if (!is.null(replaced$status)) cat(replaced$console, sep = "\n")
+      ok("an old read-only report in output.dir is replaced by the new one (status 0)",
+         is.null(replaced$status) && !identical(new_report_text, "old report") &&
+           any(grepl("Nothing to show", new_report_text, fixed = TRUE)))
+      unlink(shm_out, recursive = TRUE)
+    }
+  }
+
+  # Case 12: one run at a time per run folder. Each run claims its run
+  # folders with a lock folder, "<run folder>.lock", before step 01, and
+  # removes it when it ends, also after a failed step or render. A second
+  # run that finds the lock (another run is using the folder, or one was
+  # ended by docker stop and left it) must stop before step 01, name the
+  # folder and the other run, and leave that lock alone.
+  ok("no lock folder is left after a whole run, a failed step or a failed render",
+     length(list.files(file.path(whole$root, "results"), pattern = "[.]lock$")) == 0 &&
+       length(list.files(file.path(failed$root, "results"), pattern = "[.]lock$")) == 0 &&
+       length(list.files(rel_dir, pattern = "[.]lock$")) == 0)
+  held_lock <- file.path(whole$root, "results", paste0(run_folder_name, ".lock"))
+  dir.create(held_lock)
+  writeLines("config other.yaml, started 2026-01-01 10:00:00, process 4242", file.path(held_lock, "info.txt"))
+  locked <- run_wrapper_with_output_dir("results", report_template = "report.qmd",
+                                        write_metrics = TRUE, root = whole$root)
+  if (is.null(locked$status)) cat(locked$console, sep = "\n")
+  locked_text <- paste(locked$console, collapse = " ")
+  ok("a run folder locked by another run stops the second run before step 01, naming the folder and the other run",
+     !is.null(locked$status) && locked$status != 0 &&
+       grepl(paste0("Another TabFlux run is using the run folder '", run_folder_name, "'"), locked_text, fixed = TRUE) &&
+       grepl("config other.yaml", locked_text, fixed = TRUE) &&
+       !any(grepl("Running full pipeline", locked$console, fixed = TRUE)))
+  ok("... says what to do: wait, another dataset.version, or delete the lock after docker stop",
+     grepl("Wait for it to finish", locked_text, fixed = TRUE) &&
+       grepl("dataset.version", locked_text, fixed = TRUE) &&
+       grepl("docker stop", locked_text, fixed = TRUE) &&
+       grepl(paste0(run_folder_name, ".lock"), locked_text, fixed = TRUE))
+  ok("... and leaves the other run's lock in place",
+     dir.exists(held_lock) && file.exists(file.path(held_lock, "info.txt")))
+
+  # Case 13: two runs on the same day with the same dataset.id and
+  # dataset.version but another dataset.target share the cross-level folder
+  # and the report name. Run A (target health) writes the per-group (LODO)
+  # tables; run B (target pathogen) writes none. Before B's child run, the
+  # wrapper must say that the earlier report and cross-level tables will be
+  # replaced; after it, none of A's per-group files may stay next to B's
+  # tables. A first run into a new output.dir gives neither note.
+  shared <- run_wrapper_with_output_dir("results", report_template = "report.qmd",
+                                        write_metrics = TRUE, write_lodo = TRUE, target = "health")
+  shared_combined <- file.path(shared$root, "results", combined_name)
+  lodo_files <- c("lodo_metrics_all_tax_levels.csv", "lodo_metrics_all_tax_levels_wide.csv",
+                  "lodo_metrics_all_tax_levels.png")
+  if (!is.null(shared$status)) cat(shared$console, sep = "\n")
+  ok("run A, grouped: the cross-level folder gets the per-group tables, and no note on earlier files",
+     is.null(shared$status) && all(file.exists(file.path(shared_combined, lodo_files))) &&
+       !any(grepl("^Note: ", shared$console)))
+  second <- run_wrapper_with_output_dir("results", report_template = "report.qmd",
+                                        write_metrics = TRUE, write_lodo = FALSE, target = "pathogen",
+                                        root = shared$root)
+  if (!is.null(second$status)) cat(second$console, sep = "\n")
+  first_step_line <- min(grep("this is 01_project_setup", second$console, fixed = TRUE))
+  report_note_line <- grep("Note: report_v1_asv.html already exists in output.dir", second$console, fixed = TRUE)
+  tables_note_line <- grep(paste0("Note: ", combined_name, " already holds the cross-level tables of an earlier run"),
+                           second$console, fixed = TRUE)
+  ok("run B: notes that the earlier report and cross-level tables will be replaced, before its first step",
+     is.null(second$status) && length(report_note_line) == 1 && length(tables_note_line) == 1 &&
+       report_note_line < first_step_line && tables_note_line < first_step_line)
+  ok("... the report note does not tell an ordinary rerun to change dataset.version",
+     !grepl("dataset.version", second$console[report_note_line], fixed = TRUE))
+  # The rebuild command in the note names the template this run renders
+  # (report.qmd here), not the shipped analysis/tabflux.qmd.
+  ok("... the report note's rebuild command names the template in use",
+     grepl("quarto render analysis/report.qmd)", second$console[report_note_line], fixed = TRUE))
+  second_manifest <- utils::read.csv(file.path(shared_combined, "multi_tax_run_manifest.csv"), stringsAsFactors = FALSE)
+  ok("run B, ungrouped: none of run A's per-group files stay next to its own tables",
+     !any(file.exists(file.path(shared_combined, c(lodo_files, "lodo_metrics_all_tax_levels.svg")))) &&
+       grepl("target_pathogen", second_manifest$save_dir, fixed = TRUE) &&
+       file.exists(file.path(shared_combined, "fold_metrics_all_tax_levels.csv")))
 } else {
   # A tool is missing: the wrapper test is skipped. In CI a skip would switch
   # it off unnoticed (CI only looks at whether each test passed, and the
@@ -398,6 +689,133 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   }
   cat("SKIP: wrapper test (needs the Quarto CLI, scripts/, yaml, evaluate and knitr)\n")
 }
+
+# ── 7. fold_design_sentence(): the subtitle names only what ran ──────────────
+# Both per-group figures (step 14's and the wrapper's) say in their subtitle
+# whether the scores are nested or internal estimates. That sentence must not
+# claim a feature selection that never ran (preprocessing.selecting false),
+# and the internal estimates used the training groups only (an internal test
+# set is set aside first).
+ok("nested, selection on: selection and tuning repeated in every fold",
+   fold_design_sentence(TRUE, TRUE, "groups") ==
+     "Nested: feature selection and tuning repeated inside every fold.")
+ok("nested, selection off: only the tuning is named",
+   fold_design_sentence(TRUE, FALSE, "groups") == "Nested: tuning repeated inside every fold.")
+ok("not nested, selection off: tuning used all training groups",
+   fold_design_sentence(FALSE, FALSE, "'field' groups") ==
+     "Internal estimates: tuning used all training 'field' groups.")
+ok("not nested, selection on: feature selection named",
+   fold_design_sentence(FALSE, TRUE, "groups") ==
+     "Internal estimates: feature selection and tuning used all training groups.")
+# The wrapper's figure takes the setting through its selecting argument
+# (default TRUE, the config default).
+if (requireNamespace("ggplot2", quietly = TRUE)) {
+  p_no_selection <- plot_lodo_metrics_by_level(long, c("family", "genus"), nested = TRUE, selecting = FALSE)
+  ok("wrapper figure without feature selection does not name it",
+     grepl("Nested: tuning", p_no_selection$labels$subtitle, fixed = TRUE) &&
+       !grepl("feature selection", p_no_selection$labels$subtitle, fixed = TRUE))
+  ok("wrapper figure by default names feature selection",
+     grepl("feature selection", p_nested$labels$subtitle, fixed = TRUE))
+}
+
+# ── 8. one group held out in several folds (repeated designs) ───────────────
+# Under grouped repeated_cv or subsampling with few groups, a fold can hold
+# out one group alone, and the same group again in a later repeat. Its bare
+# name would then label several folds: the wide table kept only the first
+# (so its "mean" row differed from the benchmark), the wrapper's figure drew
+# the bars on top of each other, and step 14's figure stacked them. Claims,
+# on 3 groups x 2 repeats (folds 1-3, then 4-6), at two levels with the same
+# folds:
+#   1. shorten_heldout_label() gives each such fold its own label,
+#      "<group> (fold <i>)", counting repeats within one level only, and
+#      leaves a group held out once (LODO) as its bare name;
+#   2. the wide table has one row per fold, and its "mean" row is the mean
+#      over all six folds;
+#   3. the wrapper's figure has one bar per fold and method at each level.
+repeat_scores <- c(0.45, 0.65, 0.85, 0.95, 0.55, 0.75)
+repeat_long <- data.frame(
+  tax_level = rep(c("genus", "family"), each = 6),
+  method = "Random Forest",
+  heldout_dataset = rep(c("G1", "G2", "G3"), 4),
+  iteration = rep(1:6, 2),
+  n_test = 8L,
+  `balanced accuracy` = c(repeat_scores, repeat_scores - 0.1),
+  stringsAsFactors = FALSE, check.names = FALSE
+)
+repeat_labels <- shorten_heldout_label(repeat_long$heldout_dataset, repeat_long$iteration,
+                                       by = repeat_long$tax_level)
+stopifnot(identical(repeat_labels[1:6], c("G1 (fold 1)", "G2 (fold 2)", "G3 (fold 3)",
+                                          "G1 (fold 4)", "G2 (fold 5)", "G3 (fold 6)")))
+cat("PASS: a group held out alone in two folds gets the fold number in its label\n")
+# LODO at two levels whose folds come in a different order: each group is
+# held out once per level, so the labels stay bare names.
+lodo_two_levels <- shorten_heldout_label(c("G1", "G2", "G3", "G2", "G3", "G1"), c(1:3, 1:3),
+                                         by = rep(c("genus", "family"), each = 3))
+stopifnot(identical(lodo_two_levels, c("G1", "G2", "G3", "G2", "G3", "G1")))
+cat("PASS: under LODO the labels stay bare group names, also when the levels order the folds differently\n")
+repeat_wide <- pivot_lodo_metrics_wide(repeat_long, level_order = c("family", "genus"),
+                                       metrics = "balanced accuracy")
+repeat_mean <- repeat_wide$genus[repeat_wide$heldout_dataset == "mean"]
+stopifnot(nrow(repeat_wide) == 6 + 1,
+          isTRUE(all.equal(repeat_mean, round(mean(repeat_scores), 4))),
+          repeat_wide$genus[repeat_wide$heldout_dataset == "G1 (fold 4)"] == 0.95,
+          isTRUE(all.equal(repeat_wide$family[repeat_wide$heldout_dataset == "G1 (fold 4)"], 0.85)))
+cat("PASS: the wide table keeps one row per fold, and its mean is the mean over all folds\n")
+if (requireNamespace("ggplot2", quietly = TRUE)) {
+  repeat_plot <- plot_lodo_metrics_by_level(repeat_long, c("family", "genus"), nested = TRUE, outer = "repeated_cv")
+  bars <- ggplot2::ggplot_build(repeat_plot)$data[[1]]
+  bars_per_position <- table(paste(bars$PANEL, bars$x))
+  stopifnot(nrow(bars) == 12L, all(bars_per_position == 1L))
+  cat("PASS: the wrapper's figure draws one bar per fold and method, none on top of another\n")
+}
+
+# ── 9. levels that held out different groups in "the same" fold ──────────────
+# Each level draws its own outer folds, so a level that dropped a sample
+# (no reads at that level, step 06) can hold out other groups in fold 1 than
+# the other levels, and under LODO the groups come in another fold order.
+# Rows matched by the short label "fold 1 (3 groups)" would then compare
+# different held-out groups. Claims:
+#   1. grouped cv: folds join the levels only where they held out the same
+#      groups; two different folds that share a short label get the levels
+#      that ran them in brackets, and n_test comes from the matching fold;
+#   2. LODO with another fold order at one level: every group still joins
+#      across the levels, by name.
+cv_long <- data.frame(
+  tax_level = rep(c("genus", "species"), each = 3),
+  method = "GLM",
+  heldout_dataset = c("s1;s2;s3", "s4;s5;s6", "s7;s8;s9",    # genus
+                      "s1;s2;s3", "s4;s5;s7", "s6;s8;s9"),   # species: other folds 2 and 3
+  iteration = rep(1:3, 2),
+  n_test = c(20L, 20L, 20L, 20L, 19L, 20L),
+  `balanced accuracy` = c(0.71, 0.72, 0.73, 0.81, 0.82, 0.83),
+  stringsAsFactors = FALSE, check.names = FALSE
+)
+cv_wide <- pivot_lodo_metrics_wide(cv_long, level_order = c("genus", "species"),
+                                   metrics = "balanced accuracy")
+cv_rows <- cv_wide[cv_wide$heldout_dataset != "mean", ]
+fold_one <- cv_rows[cv_rows$heldout_dataset == "fold 1 (3 groups)", ]
+fold_two_species <- cv_rows[cv_rows$heldout_dataset == "fold 2 (3 groups) [species]", ]
+stopifnot(nrow(cv_rows) == 5L,
+          nrow(fold_one) == 1L, fold_one$genus == 0.71, fold_one$species == 0.81,
+          nrow(fold_two_species) == 1L, is.na(fold_two_species$genus), fold_two_species$species == 0.82,
+          fold_two_species$n_test == 19L,
+          "fold 2 (3 groups) [genus]" %in% cv_rows$heldout_dataset)
+cat("PASS: grouped cv: folds join the levels only where they held out the same groups\n")
+lodo_long <- data.frame(
+  tax_level = rep(c("genus", "species"), each = 3),
+  method = "GLM",
+  heldout_dataset = c("G1", "G2", "G3", "G3", "G1", "G2"),
+  iteration = rep(1:3, 2),
+  n_test = 8L,
+  `balanced accuracy` = c(0.71, 0.72, 0.73, 0.83, 0.81, 0.82),
+  stringsAsFactors = FALSE, check.names = FALSE
+)
+lodo_wide <- pivot_lodo_metrics_wide(lodo_long, level_order = c("genus", "species"),
+                                     metrics = "balanced accuracy")
+lodo_g1 <- lodo_wide[lodo_wide$heldout_dataset == "G1", ]
+stopifnot(identical(lodo_wide$heldout_dataset, c("G1", "G2", "G3", "mean")),
+          lodo_g1$genus == 0.71, lodo_g1$species == 0.81)
+cat("PASS: LODO: every group joins the levels by name, whatever the fold order\n")
 
 # Reached only when no check above stopped the script.
 cat("\nAll summary-helper tests passed.\n")

@@ -20,7 +20,10 @@
 #   3. only if every step ran, the "child render": Quarto renders the report
 #      template (analysis/tabflux.qmd), which computes nothing and lays out
 #      report_parts/. The HTML then moves to the output folder.
-#   The first level that fails stops the wrapper.
+#   The first level that fails stops the wrapper. Before the first level it
+#   stops if a requested rank names no feature, if output.dir cannot be
+#   written, or if folders an earlier run left in output.dir cannot be
+#   written.
 # Used by: users; the container image (its default command, with
 #   config_cfmd_demo.yaml); CI (.github/workflows/ci.yml);
 #   tests/test_summary_helpers.R.
@@ -52,6 +55,10 @@
 #                                           classes only), one block per method
 #                                           and metric, groups/folds x levels
 #     multi_tax_run_manifest.csv          where each level's files are
+#   A later run with the same date, id and version replaces these files, and
+#   one with the same version and level replaces the report (a note says so).
+#   <run folder>.lock/   one per run folder while the wrapper runs (a second
+#                        run into the same folder stops); removed at the end
 # =============================================================================
 
 # ── Command line and project root ─────────────────────────────────────────────
@@ -82,13 +89,18 @@ resolve_existing_path <- function(path, base_dir = getwd()) {
 # passes to R; "" when there is none (code run from an R console).
 # find_project_root() also searches from the script's folder, so the wrapper
 # works when the shell sits elsewhere; it skips "".
+# Rscript writes each space in that path as ~+~ (R undoes this itself only
+# when it opens the file), so they are turned back here; otherwise a TabFlux
+# folder with a space in its path is not found from the script's folder.
 get_script_path <- function() {
   script_arg <- grep("^--file=", commandArgs(), value = TRUE)
   if (!length(script_arg)) {
     return("")
   }
 
-  normalizePath(sub("^--file=", "", script_arg[[1]]), winslash = "/", mustWork = FALSE)
+  script_path <- sub("^--file=", "", script_arg[[1]])
+  script_path <- gsub("~+~", " ", script_path, fixed = TRUE)
+  normalizePath(script_path, winslash = "/", mustWork = FALSE)
 }
 
 # TRUE when `path` is the project root: it holds config.yaml, R/, input/ and
@@ -294,6 +306,58 @@ source(file.path(workdir, "R", "tabflux_summary_helpers.R"))
 tabflux_config <- load_tabflux_config(config_path)
 tax_levels <- normalize_tax_levels_input(tabflux_config$dataset$tax_level)
 tax_levels <- unique(vapply(tax_levels, canonical_tax_level_value, character(1)))
+# Repeats are also dropped by slug (the form used in folder and file names),
+# because "" and "asv" are different keys for the same level: both give the
+# slug "asv", the same run folder, the same report name and the same child
+# config value "". Kept as two levels, the ASV level ran twice into one run
+# folder and appeared twice in the stacked fold and per-group tables. The
+# first spelling in the list is kept; either gives the same run.
+tax_level_slugs <- vapply(tax_levels, make_tax_level_slug, character(1))
+tax_levels <- tax_levels[!duplicated(tax_level_slugs)]
+
+# ── Early check: does the taxonomy name any feature at each requested rank? ──
+# A level list runs one level after another and stops at the first level
+# that fails. Whether the input names any feature at a rank is otherwise
+# first known in that level's step 05, after every earlier level has run in
+# full; e.g. [genus, species] with a classifier that stops at genus ran the
+# whole genus level, then stopped, and no cross-level tables were written.
+# So the training taxonomy is read once here, before any level runs, and the
+# features named at each requested rank are counted (helpers in
+# R/tabflux_data_helpers.R; taxon_assignments_at_rank() is the function
+# step 05 uses). Only for input.source "files" and only for ranks (phylum ...
+# species): cFMD input always carries all seven ranks, and the ASV and SGB
+# levels sum nothing. When the input cannot be read here (no layout or both
+# set, a missing file, a single table without a taxonomy column),
+# read_taxonomy_for_rank_check() returns NULL and the check is skipped:
+# steps 03 and 05 then stop with their own message.
+# Output: one console line with the counts; a stop, naming every empty rank,
+# before any level runs.
+source(file.path(workdir, "R", "tabflux_data_helpers.R"))
+rank_levels <- c("phylum", "class", "order", "family", "genus", "species")
+requested_ranks <- tax_levels[tax_levels %in% rank_levels]
+input_source <- tolower(as.character(tabflux_config$input$source[[1]] %||% "files"))
+if (identical(input_source, "files") && length(requested_ranks) > 0) {
+  taxonomy_for_check <- read_taxonomy_for_rank_check(tabflux_config$input, workdir)
+  if (!is.null(taxonomy_for_check)) {
+    n_features_in_taxonomy <- nrow(taxonomy_for_check)
+    features_named <- count_features_named_per_rank(taxonomy_for_check, requested_ranks)
+    message("Features named per level: ",
+            paste(sprintf("%s %d of %d", names(features_named), features_named,
+                          n_features_in_taxonomy),
+                  collapse = ", "))
+    # Every rank with no named feature, all named in one message.
+    empty_ranks <- names(features_named)[features_named == 0]
+    if (length(empty_ranks) > 0) {
+      empty_rank_list <- paste0("'", empty_ranks, "'", collapse = ", ")
+      stop(sprintf(
+        paste0("dataset.tax_level: no feature is named at %s (0 of %d features in the ",
+               "taxonomy), so no level was run. Remove it from dataset.tax_level, or choose ",
+               "a higher rank: your taxonomic classifier did not assign names that deep."),
+        empty_rank_list, n_features_in_taxonomy
+      ), call. = FALSE)
+    }
+  }
+}
 
 # ── TabPFN only: library path for the step runner ─────────────────────────────
 # The TabPFN v2.5 environment (tabflux-tabpfn-gpu) uses the conda-forge
@@ -388,7 +452,19 @@ target <- as.character(tabflux_config$dataset$target[[1]])
 # written; a relative one from the project root. A missing folder is created,
 # as step 03 does, so a new results folder or an empty mounted volume needs
 # no mkdir. Each level's step 03 makes its run folder in this folder too.
-output_dir_cfg <- as.character(tabflux_config$output$dir[[1]] %||% "")
+# A leading ~ is the home folder: path.expand() writes it out before the
+# test below, as step 03 does, so both agree on the run folder (otherwise
+# "~/runs" would become a folder literally named ~ in the project root).
+output_dir_raw <- as.character(tabflux_config$output$dir[[1]] %||% "")
+# Inside the TabFlux container HOME is /tmp (set in the Dockerfile), so a ~
+# output.dir would put the results in the container's /tmp, which is deleted
+# with the container (docker run --rm). Stop before any work instead.
+if (startsWith(output_dir_raw, "~") && identical(Sys.getenv("HOME"), "/tmp")) {
+  stop("output.dir starts with '~', which inside the TabFlux container is /tmp ",
+       "and is deleted with the container. Set output.dir to /work/out.",
+       call. = FALSE)
+}
+output_dir_cfg <- path.expand(output_dir_raw)
 if (!nzchar(output_dir_cfg)) {
   output_dir <- workdir
 } else if (grepl("^(/|[A-Za-z]:)", output_dir_cfg)) {
@@ -401,9 +477,132 @@ if (!dir.exists(output_dir)) {
   stop(sprintf("output.dir '%s' does not exist and could not be created.", output_dir))
 }
 output_dir <- normalizePath(output_dir, winslash = "/", mustWork = TRUE)
+# The folder must also be writable. Without this check the first write into
+# it is the lock folder below, whose dir.create() fails on a read-only folder
+# too, and the run would stop saying that another run holds the lock, which
+# hides the real cause. Same test and same message as step 03 (which the
+# wrapper never reaches when this fails): file.access() mode 2 tests write
+# permission (0 = allowed) and cannot tell the causes apart, so the message
+# names them all.
+if (file.access(output_dir, 2) != 0) {
+  stop("Cannot write to the output folder '", output_dir, "' (output.dir). ",
+       "It is read-only (a :ro mount, or the image's /work when output.dir is empty) ",
+       "or belongs to another user. In the container set output.dir to the writable mount, ",
+       "e.g. \"/work/out\"; if that folder belongs to root, see 'Container outputs are owned by root' ",
+       "in the troubleshooting page.", call. = FALSE)
+}
+
+# ── One run at a time per run folder: lock folders ───────────────────────────
+# Two runs started at the same time with the same output.run_date (empty =
+# today), dataset.id, dataset.version, dataset.target and level, in the same
+# output.dir, would write into one run folder: the steps of one would
+# overwrite those of the other, and the report and tables left at the end
+# would mix both runs without an error. So before anything runs, this run
+# claims each of its run folders with a lock: an empty folder
+# "<run folder>.lock" next to the run folder (not inside it: creating the run
+# folder now would turn step 03's "Created new directory" into "Using
+# existing directory" in every fresh report). dir.create() succeeds for only
+# one of two runs that try to create the same folder, so only one run gets
+# each lock; the other stops here, before step 01, naming the folder.
+# Every lock is claimed before the first level runs and kept until this
+# script ends, because the cross-level tables at the end read every level's
+# metrics/ again.
+# The locks are removed when this script ends: normally, after an error or
+# after Ctrl+C. reg.finalizer(..., onexit = TRUE) asks R to run the clean-up
+# at exit (a top-level script has no on.exit()). Only the locks this run
+# created are removed (run_folder_locks), never one that another run holds.
+# Not covered: a run ended by docker stop, docker kill or kill -9 runs no
+# more R code and leaves its locks behind; the stop message below says to
+# delete them then.
+run_folder_locks <- character(0)   # the lock folders THIS run created
+lock_cleanup <- new.env()          # an object whose clean-up R runs at exit
+invisible(reg.finalizer(lock_cleanup, function(e) unlink(run_folder_locks, recursive = TRUE), onexit = TRUE))
+for (tax_level_j in tax_levels) {
+  run_folder_j <- file.path(output_dir, build_tax_level_save_dir(
+    run_date = run_date, ds = ds, ver = ver, tax_level = tax_level_j, target = target
+  ))
+  lock_dir <- paste0(run_folder_j, ".lock")
+  lock_claimed <- dir.create(lock_dir, showWarnings = FALSE)
+  if (!lock_claimed) {
+    # Who holds it: the line the other run wrote into info.txt (below). It
+    # may not have written it yet, if it started a moment ago.
+    info_file <- file.path(lock_dir, "info.txt")
+    lock_holder <- "no details saved yet"
+    if (file.exists(info_file)) {
+      lock_holder <- paste(readLines(info_file, warn = FALSE), collapse = " ")
+    }
+    stop("Another TabFlux run is using the run folder '", basename(run_folder_j), "' (",
+         lock_holder, "). Wait for it to finish, or give this run its own dataset.version ",
+         "(in quotes, e.g. \"2\"). If no other run is active (a run ended with docker stop, ",
+         "docker kill or kill -9 leaves its lock behind), delete the folder '", basename(lock_dir),
+         "' in output.dir (", output_dir, ") and start again.", call. = FALSE)
+  }
+  run_folder_locks <- c(run_folder_locks, lock_dir)
+  writeLines(sprintf("config %s, started %s, process %d", basename(config_path),
+                     format(Sys.time(), "%Y-%m-%d %H:%M:%S"), Sys.getpid()),
+             file.path(lock_dir, "info.txt"))
+}
+
 # The cross-level folder: created now, filled after the last level.
 combined_dir <- file.path(output_dir, paste(run_date, ds, ver, "multi_tax_results", sep = "_"))
 dir.create(combined_dir, recursive = TRUE, showWarnings = FALSE)
+# Its name has no dataset.target, so an earlier run with the same date, id
+# and version (another target, or an ordinary rerun) left its tables there.
+# Say so now, before the long child runs, while they can still be copied
+# away; they are replaced only once the last level has finished (below).
+if (file.exists(file.path(combined_dir, "multi_tax_run_manifest.csv"))) {
+  message("Note: ", basename(combined_dir), " already holds the cross-level tables of an earlier run; ",
+          "this run replaces them after its last level. If they belong to a run with another ",
+          "dataset.target, copy the folder away now.")
+}
+
+# ── Early check: can this run write into what earlier runs left here? ────────
+# Run folders and the cross-level folder are named from the run date,
+# dataset.id, dataset.version (and, for run folders, target and level), so a
+# rerun on the same day reuses the folders an earlier run made. When that
+# earlier run wrote as another user (usually root: a docker run without
+# --user), this run cannot write into them. Without this check the wrapper
+# computed whole levels first, then stopped at a later level's run folder or
+# at the stacked tables after the last level, with R's bare "cannot open the
+# connection".
+# Checked: the cross-level folder and the run folder of every level still to
+# run, each with everything inside it (a folder made by a --user run can hold
+# a report_parts/ that a later root run made again as root). A path that does
+# not exist yet is fine: this run creates it. output.dir itself is not
+# checked here: the output folder block above has already stopped, naming
+# output.dir, if this run cannot write into it. The reports in output.dir
+# are not checked either: the move after each render deletes an old report
+# before copying the new one, which needs write access to output.dir only.
+# file.access(mode = 2) tests write permission: 0 = allowed.
+# Output: a stop, before any level runs, listing up to five such paths.
+find_unwritable_paths <- function(path) {
+  if (!file.exists(path)) return(character(0))
+  paths_inside <- list.files(path, recursive = TRUE, full.names = TRUE,
+                             include.dirs = TRUE, all.files = TRUE, no.. = TRUE)
+  all_paths <- c(path, paths_inside)
+  all_paths[file.access(all_paths, 2) != 0]
+}
+paths_to_check <- combined_dir
+for (level_to_check in tax_levels) {
+  level_run_dir <- file.path(output_dir, build_tax_level_save_dir(
+    run_date = run_date, ds = ds, ver = ver, tax_level = level_to_check, target = target
+  ))
+  paths_to_check <- c(paths_to_check, level_run_dir)
+}
+unwritable_paths <- character(0)
+for (path_to_check in paths_to_check) {
+  unwritable_paths <- c(unwritable_paths, find_unwritable_paths(path_to_check))
+}
+if (length(unwritable_paths) > 0) {
+  stop("This run must write into folders or files that an earlier run left in output.dir ",
+       "and that your user cannot change (usually a docker run without --user, which ",
+       "writes as root; or a read-only mount). ", length(unwritable_paths),
+       " such path(s), e.g.:\n  ",
+       paste(utils::head(unwritable_paths, 5), collapse = "\n  "),
+       "\nNo level was run. Give them back to your user (sudo chown -R; see the ",
+       "troubleshooting page) or delete them, then run again.",
+       call. = FALSE)
+}
 
 # Console: what is about to run.
 message("Wrapper config: ", config_path)
@@ -449,10 +648,12 @@ for (i in seq_along(tax_levels)) {
   child_config$dataset$tax_level <- normalize_tax_level_for_config(tax_level_i)
 
   # Feature importance is the most expensive optional step (SHAP on TabPFN
-  # costs about 10 s per explained sample). importance.levels lists the levels
-  # that keep it, matched in lowercase against the slug (asv, sgb, genus, ...);
-  # every other level gets importance.method "none", so step 19 only prints a
-  # skip note. An empty list keeps it on for every level.
+  # costs one TabPFN call per explained sample; on the GPU workstation, TabFlux
+  # 1.7.0, about 14 s in the amplicon demo and about 19 s in the cFMD case
+  # study, step 19's time divided by its calls). importance.levels lists the
+  # levels that keep it, matched in lowercase against the slug (asv, sgb,
+  # genus, ...); every other level gets importance.method "none", so step 19
+  # only prints a skip note. An empty list keeps it on for every level.
   importance_levels <- tolower(unlist(tabflux_config$importance$levels, use.names = FALSE))
   if (length(importance_levels) && !(tax_level_i_slug %in% importance_levels)) {
     child_config$importance$method <- "none"
@@ -508,6 +709,20 @@ for (i in seq_along(tax_levels)) {
   # the render fails. The loop then moves the HTML to the output folder.
   child_output_in_analysis <- file.path(dirname(qmd_path), child_output_filename)
   child_output_final <- file.path(output_dir, child_output_filename)
+  # A report of that name is already there (from an ordinary rerun, or from
+  # a run with another dataset.target or dataset.id under the same version):
+  # say so before the long child run, while it can still be copied away.
+  # Rebuilding it later needs no computing, from its run folder. The rebuild
+  # command names the template this run renders (qmd_path), written as it is
+  # typed from the project root (analysis/<template file>), not as a full
+  # path inside this machine or container.
+  if (file.exists(child_output_final)) {
+    rebuild_template <- file.path("analysis", basename(qmd_path))
+    message("Note: ", child_output_filename, " already exists in output.dir; this run's report will ",
+            "replace it. If it belongs to a run with another dataset.target or dataset.id, copy it ",
+            "away now, or rebuild it later from its run folder (TABFLUX_RUN_DIR=<full path of the ",
+            "run folder> quarto render ", rebuild_template, ").")
+  }
 
   # Progress line: a child run can take a while.
   message(sprintf(
@@ -579,9 +794,14 @@ for (i in seq_along(tax_levels)) {
     # R/tabflux_runner_helpers.R). Exit status 0 = every step ran; anything
     # else = the run stopped (a step failed, step 03 made a different run
     # folder, or the run could not start), and its last lines say why.
+    # system2() passes its arguments to the shell as one line of text, so
+    # every path is quoted with shQuote(): a project folder with a space in
+    # its path (e.g. "My Projects/TabFlux") would otherwise be cut at the
+    # space, and Rscript would stop with "cannot open file" on the cut path.
+    step_runner_path <- file.path(workdir, "scripts", "tabflux_run_level.R")
     run_status <- system2(
       file.path(R.home("bin"), "Rscript"),
-      file.path(workdir, "scripts", "tabflux_run_level.R"),
+      shQuote(step_runner_path),
       stdout = "",
       stderr = ""
     )
@@ -589,11 +809,37 @@ for (i in seq_along(tax_levels)) {
     # Part 2, the report: only after a complete run; NA = not attempted.
     # --output names the HTML file; Quarto writes it in its start folder,
     # analysis/.
+    # Quarto renders a private copy of the template, with a random name, in
+    # the same analysis/ folder. Quarto names its temporary files after the
+    # file it renders (<name>.rmarkdown, <name>.knit.md, <name>_files/) and
+    # deletes them when the render ends. Two runs started from one TabFlux
+    # folder (one container or one checkout) whose reports started within
+    # about a second shared these files: one render stopped with "cannot
+    # open file 'tabflux.qmd'", and the other could show the other run's
+    # results. With a copy each render has its own temporary files. The copy
+    # is identical to the template, so the report comes out the same, and
+    # child_output_filename (built from the template's own name) still names
+    # the HTML. on.exit() deletes the copy when this block ends, also after
+    # an error, with its <copy name>_files/ folder: the shipped template
+    # packs everything into the HTML and Quarto removes that folder itself,
+    # but a template without embed-resources would leave one per run (its
+    # HTML, moved to output.dir below, cannot use it there anyway). A Quarto
+    # error message names the copy; its line numbers are those of the
+    # template.
     render_status <- NA
     if (identical(run_status, 0L)) {
+      template_stem <- tools::file_path_sans_ext(basename(qmd_path))
+      render_copy <- tempfile(pattern = paste0(template_stem, "_render_"),
+                              tmpdir = dirname(qmd_path), fileext = ".qmd")
+      render_copy_files <- paste0(tools::file_path_sans_ext(render_copy), "_files")
+      if (!file.copy(qmd_path, render_copy)) {
+        stop("Could not copy the report template to ", render_copy,
+             ": the folder of the report template must be writable.", call. = FALSE)
+      }
+      on.exit(unlink(c(render_copy, render_copy_files), recursive = TRUE), add = TRUE)
       render_status <- system2(
         quarto_bin,
-        args = c("render", qmd_path, "--output", child_output_filename),
+        args = c("render", shQuote(render_copy), "--output", shQuote(child_output_filename)),
         stdout = "",
         stderr = ""
       )
@@ -612,16 +858,44 @@ for (i in seq_along(tax_levels)) {
   #     03 had made the run folder saved its output, error included, in
   #     report_parts/<step>/output.txt; an earlier failure saved nothing (a
   #     report_parts/ folder already there is from an earlier run). No report.
+  #     Not so when the step runner was killed from outside (status 137 or 9,
+  #     below): it could print nothing, and the second line of the message
+  #     says what that usually means instead.
   #   "Child render failed": every step ran, but Quarto could not build the
   #     report (its error is printed above). All step outputs are saved, so
   #     the report can be rebuilt without computing, from the project root:
   #       TABFLUX_RUN_DIR=<full path of the run folder> \
   #         quarto render analysis/tabflux.qmd
   if (!identical(status$run, 0L)) {
+    # Status 137 (= 128 + 9) or 9: something outside stopped the step runner
+    # with signal 9 (SIGKILL, a stop the process cannot catch), so it could
+    # not print a reason itself. Which of the two numbers depends on the
+    # shell system2() starts: one that waits for Rscript (dash, the /bin/sh of
+    # the image) prints "Killed" and gives 137; one that hands over to
+    # Rscript directly gives 9. The step runner itself only ever stops with
+    # status 1, so neither number comes from a failed step. The usual sender
+    # is the system's out-of-memory killer: the step runner plus its worker R
+    # processes (each with its own copy of the data) needed more memory than
+    # the machine, Docker or the job scheduler allows. docker stop or a job's
+    # time limit also give 137.
+    if (status$run %in% c(9L, 137L)) {
+      failure_explanation <- paste0(
+        "Status ", status$run, " means the step runner was killed from outside, most often ",
+        "by the system for lack of memory (docker stop or a job's time limit also do this). ",
+        "The last '== Step ... started' line above names the step. Each parallel worker is ",
+        "a separate R process with its own copy of the data: lower execution.num_jobs ",
+        "(tuning, steps 13-14) or execution.num_threads (feature importance, step 19), ",
+        "or run with more memory (Docker Desktop: Settings > Resources; raise any ",
+        "docker --memory or job scheduler limit)."
+      )
+    } else {
+      failure_explanation <-
+        "Its last lines above say why and, when the failed step's output was saved, where."
+    }
     stop(
       sprintf("Child run failed for taxonomic level '%s': the step runner stopped with status %s.\n",
               tax_level_i_label, status$run),
-      "Its last lines above say why and, when the failed step's output was saved, where."
+      failure_explanation
     )
   }
   if (!identical(status$render, 0L)) {
@@ -632,14 +906,27 @@ for (i in seq_along(tax_levels)) {
   # fails across file systems ("Invalid cross-device link"), which is the
   # container case: code in the image, output on a mounted volume. Then copy
   # and delete instead. suppressWarnings() hides the warning file.rename()
-  # gives in that case, since the next line handles it. If the copy fails
-  # too, a warning says where the report still is.
+  # gives in that case, since the next lines handle it.
+  # Before the copy, delete a report of the same name already in the output
+  # folder (an earlier run with the same template, dataset.version and
+  # level). The copy cannot write over a file that belongs to another user,
+  # typically root after a docker run without --user; deleting it needs
+  # write access to the output folder only, which the wrapper and step 03
+  # have checked. Without the delete, the old report would keep the expected
+  # name, the manifest would point to it, and the new one would be lost with
+  # the container. unlink() of a missing file does nothing, so a first run
+  # is unchanged.
+  # If the copy still fails, the run stops: every step ran and the run folder
+  # is complete, so the report can be rebuilt from it without computing.
   if (!suppressWarnings(file.rename(child_output_in_analysis, child_output_final))) {
+    unlink(child_output_final)
     if (file.copy(child_output_in_analysis, child_output_final, overwrite = TRUE)) {
       unlink(child_output_in_analysis)
     } else {
-      warning("Could not move the report to ", child_output_final,
-              "; it is still at ", child_output_in_analysis)
+      stop("Could not write the report to ", child_output_final, ". ",
+           "Every step ran and the run folder ", child_save_dir, " is complete: once the ",
+           "output folder can be written again, rebuild the report from it without ",
+           "computing ('Rebuild the report' in the documentation).", call. = FALSE)
     }
   }
 
@@ -688,6 +975,24 @@ for (i in seq_along(tax_levels)) {
 # the cross-level question: which level gives the best classifier?
 performance_metrics_all_tax_levels <- do.call(rbind, combined_metrics)
 run_manifest_df <- do.call(rbind, run_manifest)
+
+# Clear the earlier run's cross-level files before writing this run's (the
+# note before the level loop said they would be replaced). The folder is
+# shared by every run with the same date, dataset.id and dataset.version, and
+# the per-group (LODO) files below are written only when some level has
+# dataset.group set: without this, an ungrouped run would leave a grouped
+# run's per-group table and figure next to its own tables, with nothing to
+# tell them apart (they have no target column). Done here, after every level
+# has finished: a failed child run stops the wrapper before this point and
+# leaves the earlier tables whole. Only files this script writes are
+# removed; anything else in the folder stays.
+unlink(file.path(combined_dir, c(
+  "fold_metrics_all_tax_levels.csv",
+  "lodo_metrics_all_tax_levels.csv",
+  "lodo_metrics_all_tax_levels_wide.csv",
+  "lodo_metrics_all_tax_levels.png",
+  "lodo_metrics_all_tax_levels.svg"
+)))
 
 combined_metrics_path <- file.path(combined_dir, "performance_metrics_all_tax_levels.csv")
 combined_metrics_rds_path <- file.path(combined_dir, "performance_metrics_all_tax_levels.rds")
@@ -746,13 +1051,14 @@ if (!is.null(fold_metrics_all)) {
 # Per-group table: the fold rows labelled with the held-out group(s), column
 # heldout_dataset. Under LODO (leave-one-dataset-out, evaluation.outer
 # "lodo") each fold holds out one group; under grouped cross-validation, a
-# slice of the groups. The files are named lodo_* in both cases. Skipped when
+# slice of the groups. The files are named lodo_* in both cases; the console
+# messages below say "per-group", which is true under both. Skipped when
 # no level wrote lodo_metrics.csv (dataset.group empty).
 lodo_metrics_all <- read_level_metrics("lodo_metrics.csv")
 if (!is.null(lodo_metrics_all)) {
   lodo_all_path <- file.path(combined_dir, "lodo_metrics_all_tax_levels.csv")
   utils::write.csv(lodo_metrics_all, lodo_all_path, row.names = FALSE)
-  message("Saved LODO per-group metrics for all levels to: ", lodo_all_path)
+  message("Saved per-group fold metrics for all levels to: ", lodo_all_path)
 
   # Levels in the order the config lists them: the column order of the wide
   # table and the panel order of the figure.
@@ -763,13 +1069,16 @@ if (!is.null(lodo_metrics_all)) {
   # the columns, a "mean" row at the bottom; an empty cell = not scored at
   # that level. Under LODO it answers "which level transfers to which group".
   # Under grouped cross-validation a row is one fold, "fold <i> (<k> groups)"
-  # when it holds out several (the long CSV lists them). Each level draws its
-  # own folds (step 09): at a level that dropped samples (no reads at that
-  # level, step 06), fold <i> can hold other groups than at the other levels.
+  # when it holds out several (the long CSV lists them), "<group> (fold <i>)"
+  # when a repeated design holds out one group in several folds. Each level
+  # draws its own folds (step 09), so a row joins the levels only where their
+  # folds held out the same groups: at a level that dropped samples (no reads
+  # at that level, step 06), a fold with other groups gets its own row, its
+  # label followed by the levels that ran it in brackets.
   lodo_wide <- pivot_lodo_metrics_wide(lodo_metrics_all, level_order = level_order)
   lodo_wide_path <- file.path(combined_dir, "lodo_metrics_all_tax_levels_wide.csv")
   utils::write.csv(lodo_wide, lodo_wide_path, row.names = FALSE, na = "")
-  message("Saved wide group-by-rank LODO table to: ", lodo_wide_path)
+  message("Saved wide group-by-rank table to: ", lodo_wide_path)
 
   # Per-group figure: balanced accuracy per held-out group (per fold under
   # grouped cross-validation; evaluation.outer sets title and axis to match),
@@ -779,10 +1088,14 @@ if (!is.null(lodo_metrics_all)) {
   # correctly on its own. Needs ggplot2 (no figure without it); the long CSV
   # above is always written, so plot_lodo_metrics_by_level() can draw it later.
   if (requireNamespace("ggplot2", quietly = TRUE)) {
+    # selecting: already TRUE or FALSE (load_tabflux_config() checked it),
+    # read with isTRUE() as step 03 does, so the subtitle names feature
+    # selection only when the levels ran it.
     lodo_plot <- plot_lodo_metrics_by_level(
       lodo_metrics_all, level_order = level_order,
       nested = isTRUE(tabflux_config$evaluation$nested),
-      outer = as.character(tabflux_config$evaluation$outer[[1]])
+      outer = as.character(tabflux_config$evaluation$outer[[1]]),
+      selecting = isTRUE(tabflux_config$preprocessing$selecting[[1]])
     )
     lodo_plot_path <- file.path(combined_dir, "lodo_metrics_all_tax_levels.png")
     ggplot2::ggsave(lodo_plot_path, lodo_plot, width = 12, height = 9, dpi = 300, bg = "white")
@@ -791,7 +1104,7 @@ if (!is.null(lodo_metrics_all)) {
       ggplot2::ggsave(sub("\\.png$", ".svg", lodo_plot_path), lodo_plot,
                       width = 12, height = 9, device = svglite::svglite, bg = "white")
     }
-    message("Saved LODO per-group figure to: ", lodo_plot_path)
+    message("Saved per-group figure to: ", lodo_plot_path)
   }
 }
 

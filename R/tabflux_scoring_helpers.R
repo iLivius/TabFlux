@@ -18,6 +18,8 @@
 #                                  vector (bootstrap and per-group scores).
 #   collect_benchmark_scores()   - one row per learner x outer fold.
 #   aggregate_benchmark_scores() - fold means per learner -> bench_df.
+#   fairness_group_stats(), fairness_gap_note() - the per-group rates behind
+#                                  the fairness gaps, and step 14's note on them.
 #   label_measure_name(), recode_method_labels() - readable metric and
 #                                  method names for tables, CSVs and plots.
 # Terms:
@@ -32,6 +34,17 @@
 #   LODO       - leave-one-dataset-out (evaluation.outer: lodo): each outer
 #                fold holds out one whole group of dataset.group, e.g. a study.
 # =============================================================================
+
+# The smallest number of DISTINCT samples of a class a PTA group needs for its
+# rate of that class to count in a fairness gap: positives for the
+# true-positive rate, negatives for the false-positive rate, both for the
+# balanced accuracy. A rate from one to four samples moves in steps of 20 % or
+# more (one sample gives 0 or 1), so a gap set by such a group says more about
+# its size than about the model. A fixed rule, not a config setting.
+# Distinct samples, not predictions: under repeated_cv or subsampling a
+# sample is predicted once per repeat that tested it, and those repeats must
+# not lift a group of two samples over the bar.
+fairness_min_class_n <- 5L
 
 # Readable metric names: "classif.bacc" -> "balanced accuracy".
 # Input: mlr3 measure ids, as column names (from score_prediction_metrics())
@@ -103,24 +116,68 @@ recode_method_labels <- function(x) {
 #   pta_lookup     - named character vector, task row id -> PTA group (step
 #                    09, from tab$pta); pred$row_ids are the same row ids.
 # Output: named numeric vector fairness.fpr, fairness.tpr, fairness.bacc;
-#   0 = all groups fare the same. NA without PTA groups or with fewer than two
-#   PTA groups in this prediction (e.g. a LODO fold whose held-out study has
-#   one PTA group only).
-# Used by score_prediction_metrics(), which appends the three values.
+#   0 = all groups fare the same. A group's rate counts only with at least
+#   fairness_min_class_n distinct samples of the class it is computed on (top
+#   of this file). NA without PTA groups, or with fewer than two groups whose
+#   rate counts (e.g. a LODO fold whose held-out study has one PTA group only).
+# Used by score_prediction_metrics(), which appends the three values. Step 14
+#   computes the benchmark's gaps once, on each method's pooled out-of-fold
+#   predictions (aggregate_benchmark_scores()), not per fold.
 compute_fairness_gaps <- function(pred, task, positive_class, pta_lookup = NULL) {
-  # Start from all-NA: every early return below hands back this vector.
+  # Start from all-NA: the early return below hands back this vector.
   gap_names <- c("fairness.fpr", "fairness.tpr", "fairness.bacc")
   out <- stats::setNames(rep(NA_real_, length(gap_names)), gap_names)
 
-  # No positive class (target not binary): no gaps.
-  if (!nzchar(positive_class)) {
+  # The rates per PTA group (fairness_group_stats(), below); NULL when there
+  # are no groups to compare.
+  group_stats <- fairness_group_stats(pred, task, positive_class, pta_lookup)
+  if (is.null(group_stats)) {
     return(out)
+  }
+
+  # Gap = highest group value minus lowest, per rate (for the false-positive
+  # rate the highest is the worst group). A group whose rate is NA (too few
+  # samples of the class, see fairness_min_class_n) is left out; with fewer
+  # than two groups left the gap is NA.
+  gap_fun <- function(x) {
+    x <- x[!is.na(x)]
+    if (length(x) < 2) {
+      return(NA_real_)
+    }
+    max(x) - min(x)
+  }
+
+  out["fairness.fpr"] <- gap_fun(group_stats$fpr)
+  out["fairness.tpr"] <- gap_fun(group_stats$tpr)
+  out["fairness.bacc"] <- gap_fun(group_stats$bacc)
+  out
+}
+
+# The per-group counts and rates behind the fairness gaps.
+# Input: as compute_fairness_gaps() above (pred, task, positive_class,
+#   pta_lookup), plus min_n, the smallest number of distinct samples of a
+#   class for a rate to count (default fairness_min_class_n).
+# What it does: splits the predicted samples by PTA group, counts per group
+#   the distinct positive and negative samples (n_pos, n_neg) and the
+#   confusion-matrix cells (tp, fn, fp, tn, one per prediction), and computes
+#   the rates. TPR is NA with fewer than min_n distinct positives, FPR and TNR
+#   with fewer than min_n distinct negatives; balanced accuracy needs both.
+# Output: a data.table, one row per group (pta, n_pos, n_neg, tp, fn, fp, tn,
+#   tpr, fpr, tnr, bacc); NULL without a positive class, without samples, or
+#   with fewer than two PTA groups in the prediction.
+# Used by compute_fairness_gaps() and, for the groups left out, by
+#   fairness_gap_note() in step 14.
+fairness_group_stats <- function(pred, task, positive_class, pta_lookup = NULL,
+                                 min_n = fairness_min_class_n) {
+  # No positive class (target not binary): no rates.
+  if (!nzchar(positive_class)) {
+    return(NULL)
   }
 
   # One row per predicted sample: row_ids, truth, response, prob.<class>.
   pred_dt <- data.table::as.data.table(pred)
   if (!nrow(pred_dt)) {
-    return(out)
+    return(NULL)
   }
 
   # The PTA group of each predicted sample: from the task's own "pta" column
@@ -134,7 +191,7 @@ compute_fairness_gaps <- function(pred, task, positive_class, pta_lookup = NULL)
     pta_vals <- unname(pta_lookup[row_key])
   }
   if (is.null(pta_vals) || length(pta_vals) != nrow(pred_dt)) {
-    return(out)
+    return(NULL)
   }
 
   # Attach each sample's group and drop samples without one; at least two
@@ -142,7 +199,7 @@ compute_fairness_gaps <- function(pred, task, positive_class, pta_lookup = NULL)
   pred_dt[, pta := as.character(pta_vals)]
   pred_dt <- pred_dt[!is.na(pta) & nzchar(pta)]
   if (!nrow(pred_dt) || length(unique(pred_dt$pta)) < 2) {
-    return(out)
+    return(NULL)
   }
 
   # Per sample: is it truly positive, and was it predicted positive?
@@ -151,40 +208,75 @@ compute_fairness_gaps <- function(pred, task, positive_class, pta_lookup = NULL)
   pred_dt[, is_pos_truth := truth_chr == positive_class]
   pred_dt[, is_pos_pred := response_chr == positive_class]
 
-  # Confusion-matrix counts per group (data.table: `.( )` builds the summary
-  # columns, `by = pta` gives one row per group), then the rates per group:
-  # TPR (true-positive rate, recall) = positives predicted positive / all
-  # positives; FPR = negatives predicted positive / all negatives; TNR
+  # Counts per group (data.table: `.( )` builds the summary columns, `by =
+  # pta` gives one row per group): the distinct positive and negative samples
+  # (uniqueN() counts each row id once, however many repeats predicted it),
+  # then the confusion-matrix cells, one per prediction. Then the rates per
+  # group: TPR (true-positive rate, recall) = positives predicted positive /
+  # all positives; FPR = negatives predicted positive / all negatives; TNR
   # (specificity) = 1 - FPR; balanced accuracy = (TPR + TNR) / 2. A rate is
-  # NA when its denominator is 0, e.g. TPR in a group with no positives.
+  # NA when the group has fewer than min_n distinct samples of the class it
+  # is computed on (this also covers a group with none).
   group_stats <- pred_dt[, .(
+    n_pos = data.table::uniqueN(row_ids[is_pos_truth]),
+    n_neg = data.table::uniqueN(row_ids[!is_pos_truth]),
     tp = sum(is_pos_truth & is_pos_pred),
     fn = sum(is_pos_truth & !is_pos_pred),
     fp = sum(!is_pos_truth & is_pos_pred),
     tn = sum(!is_pos_truth & !is_pos_pred)
   ), by = pta]
 
-  group_stats[, tpr := ifelse(tp + fn > 0, tp / (tp + fn), NA_real_)]
-  group_stats[, fpr := ifelse(fp + tn > 0, fp / (fp + tn), NA_real_)]
-  group_stats[, tnr := ifelse(fp + tn > 0, tn / (fp + tn), NA_real_)]
+  group_stats[, tpr := ifelse(n_pos >= min_n & tp + fn > 0, tp / (tp + fn), NA_real_)]
+  group_stats[, fpr := ifelse(n_neg >= min_n & fp + tn > 0, fp / (fp + tn), NA_real_)]
+  group_stats[, tnr := ifelse(n_neg >= min_n & fp + tn > 0, tn / (fp + tn), NA_real_)]
   group_stats[, bacc := ifelse(!is.na(tpr) & !is.na(tnr), (tpr + tnr) / 2, NA_real_)]
+  group_stats
+}
 
-  # Gap = highest group value minus lowest, per rate (for the false-positive
-  # rate the highest is the worst group). A group whose rate is NA (no
-  # samples of one class) is left out; with fewer than two groups left the
-  # gap is NA.
-  gap_fun <- function(x) {
-    x <- x[!is.na(x)]
-    if (length(x) < 2) {
-      return(NA_real_)
-    }
-    max(x) - min(x)
+# The note step 14 prints under the benchmark table when fairness gaps are
+# scored (dataset.pta on a binary target): how the gaps were computed, and
+# which PTA groups were left out of which gap because they have too few
+# samples of a class.
+# Input:  group_stats - fairness_group_stats() of the pooled out-of-fold
+#                       predictions of one method (every method predicts the
+#                       same samples, so the group sizes are the same), or NULL;
+#         positive_class - the positive class, for the wording;
+#         repeated    - TRUE when the pooled predictions hold a sample more than
+#                       once (repeated_cv, subsampling).
+#         min_n       - as in fairness_group_stats().
+# Output: one string for report_note().
+fairness_gap_note <- function(group_stats, positive_class, repeated = FALSE,
+                              min_n = fairness_min_class_n) {
+  how_text <- sprintf(
+    "Fairness gaps (dataset.pta): highest minus lowest PTA group, computed once per method on its pooled out-of-fold predictions (no SD across folds). A group counts only with at least %d samples of the class involved ('%s' samples for the TPR gap, the other class for the FPR gap, both for the balanced-accuracy gap); a gap is NA when fewer than two groups count.",
+    min_n, positive_class)
+  if (repeated) {
+    how_text <- paste(how_text, "A sample tested in several repeats counts once per repeat in the rates, once in the group sizes.")
+  }
+  if (is.null(group_stats) || !nrow(group_stats)) {
+    return(paste(how_text, "No two PTA groups could be compared."))
   }
 
-  out["fairness.fpr"] <- gap_fun(group_stats$fpr)
-  out["fairness.tpr"] <- gap_fun(group_stats$tpr)
-  out["fairness.bacc"] <- gap_fun(group_stats$bacc)
-  out
+  # One line per group left out of at least one gap, in alphabetical order of
+  # the group names (so numeric codes sort as text: "10" before "3"): its
+  # sizes and which gaps it is left out of.
+  group_stats <- group_stats[order(group_stats$pta), ]
+  too_few_pos <- group_stats$n_pos < min_n
+  too_few_neg <- group_stats$n_neg < min_n
+  left_out <- which(too_few_pos | too_few_neg)
+  if (!length(left_out)) {
+    return(paste(how_text, "Every PTA group counts in every gap."))
+  }
+  left_out_lines <- vapply(left_out, function(i) {
+    gaps_missed <- character()
+    if (too_few_pos[i]) gaps_missed <- c(gaps_missed, "TPR")
+    if (too_few_neg[i]) gaps_missed <- c(gaps_missed, "FPR")
+    gaps_missed <- c(gaps_missed, "balanced accuracy")
+    sprintf("%s (%d '%s', %d other: left out of %s)",
+            group_stats$pta[i], group_stats$n_pos[i], positive_class, group_stats$n_neg[i],
+            paste(gaps_missed, collapse = ", "))
+  }, character(1))
+  paste0(how_text, " Groups left out: ", paste(left_out_lines, collapse = "; "), ".")
 }
 
 # Measures may come as mlr3 Measure objects or as ids ("classif.acc"); return
@@ -214,12 +306,17 @@ normalize_mlr_measures <- function(measures) {
 #   - one class only in the test set (e.g. a LODO fold whose held-out group
 #     has one class): AUC and PR-AUC, plus specificity (only positives) or
 #     recall and F1 (only negatives);
-#   - no sample predicted positive: precision and F1. The majority-class
-#     stand-in (learner_fallback) does this when evaluation.prior_correction
-#     is off and the positive class is the minority; with the correction on
-#     (the default) it calls every sample positive: recall 1, specificity 0,
-#     balanced accuracy 0.5 (see R/tabflux_training_helpers.R).
-#   aggregate_benchmark_scores() leaves NaN folds out of the means.
+#   - no sample predicted positive: precision. F1 is then set to 0 when the
+#     test set holds positives (none of them found: F1 = 2 TP / (2 TP + FP +
+#     FN) = 0), and stays NA only when it holds none. mlr3 gives NaN there,
+#     and a fold mean that left such a fold out would overstate F1. The
+#     majority-class stand-in (learner_fallback) calls no sample positive
+#     when evaluation.prior_correction is off and the positive class is the
+#     minority; with the correction on (the default) it calls every sample
+#     positive: recall 1, specificity 0, balanced accuracy 0.5 (see
+#     R/tabflux_training_helpers.R).
+#   aggregate_benchmark_scores() leaves NaN folds out of the means; step 14
+#   warns when a metric is missing in some folds.
 # Used by score_prediction_metrics(); in R/tabflux_prediction_helpers.R also
 #   by bootstrap_prediction_metrics() and summarise_prediction_set().
 score_base_metrics <- function(pred, measures) {
@@ -254,6 +351,19 @@ score_base_metrics <- function(pred, measures) {
         as.numeric(value[[1]])
       }
     }, error = function(e) NA_real_)
+  }
+
+  # F1 when no sample was called positive but the test set holds positives:
+  # 0, not NaN (see above). Binary targets only; the positive class is the
+  # first class level (task$positive, step 09).
+  if ("classif.fbeta" %in% names(out) && is.na(out[["classif.fbeta"]])) {
+    class_levels <- levels(pred$truth)
+    if (length(class_levels) == 2) {
+      positive_level <- class_levels[1]
+      has_positives <- any(as.character(pred$truth) == positive_level)
+      none_called_positive <- !any(as.character(pred$response) == positive_level, na.rm = TRUE)
+      if (has_positives && none_called_positive) out[["classif.fbeta"]] <- 0
+    }
   }
 
   out
@@ -350,9 +460,16 @@ collect_benchmark_scores <- function(bmr,
 }
 
 # Mean of each metric over the outer folds: one summary row per learner.
-# Input: the same arguments as collect_benchmark_scores() (no group_lookup).
+# Input: the same arguments as collect_benchmark_scores() (no group_lookup);
+#   bmr must hold the folds' predictions (step 14's outer_results).
 # Output: one row per learner_id. A fold where a metric is NA or NaN is left
 #   out of that metric's mean; a metric missing in every fold stays NA.
+#   The fairness gaps (when fairness_active) are not fold means: they are
+#   computed once per learner on its pooled out-of-fold predictions
+#   (pool_outer_predictions(), R/tabflux_prediction_helpers.R). One fold holds
+#   few samples per PTA group, so a per-fold gap is mostly the noise of a
+#   handful of samples (with one positive per group a fold's TPR gap can only
+#   be 0 or 1), and a mean of such gaps is no gap of the model.
 # In step 14 this becomes bench_df (with readable names, rounded), the main
 #   benchmark table: printed, compared with the test sets (steps 16 and 18),
 #   written by step 17 (metrics/benchmark_metrics.csv) and used to pick the
@@ -366,12 +483,14 @@ aggregate_benchmark_scores <- function(bmr,
                                        fairness_active = FALSE,
                                        pta_lookup = NULL) {
   # Score every fold first; the group columns are not needed for a mean.
+  # The fairness gaps are left out here and added from the pooled
+  # predictions below.
   score_rows <- collect_benchmark_scores(
     bmr = bmr,
     measures = measures,
     task = task,
     positive_class = positive_class,
-    fairness_active = fairness_active,
+    fairness_active = FALSE,
     pta_lookup = pta_lookup
   )
   if (!nrow(score_rows)) {
@@ -387,7 +506,7 @@ aggregate_benchmark_scores <- function(bmr,
 
   # Per learner, the mean over folds without NA/NaN; a metric missing in every
   # fold is set to NA (mean() of nothing would give NaN).
-  score_rows %>%
+  fold_means <- score_rows %>%
     dplyr::group_by(learner_id) %>%
     dplyr::summarise(
       dplyr::across(
@@ -396,4 +515,20 @@ aggregate_benchmark_scores <- function(bmr,
       ),
       .groups = "drop"
     )
+  if (!fairness_active) {
+    return(fold_means)
+  }
+
+  # The fairness gaps, once per learner, on all its outer folds' predictions
+  # pooled into one prediction. They are joined as the last three columns
+  # (fairness.fpr, fairness.tpr, fairness.bacc), where step 14 and the later
+  # steps expect them.
+  fold_table <- data.table::as.data.table(bmr)
+  gap_rows <- lapply(fold_means$learner_id, function(id) {
+    pooled_pred <- pool_outer_predictions(fold_table, id)
+    gaps <- compute_fairness_gaps(pooled_pred, task, positive_class, pta_lookup = pta_lookup)
+    data.frame(learner_id = id, as.list(gaps), check.names = FALSE)
+  })
+  pooled_gaps <- dplyr::bind_rows(gap_rows)
+  dplyr::left_join(fold_means, pooled_gaps, by = "learner_id")
 }

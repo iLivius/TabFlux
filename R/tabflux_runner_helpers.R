@@ -456,6 +456,19 @@ save_step_output <- function(result, run_dir) {
   step_folder <- file.path(run_dir, "report_parts", result$step)
   unlink(step_folder, recursive = TRUE)
   dir.create(step_folder, recursive = TRUE, showWarnings = FALSE)
+  # dir.create() does not stop when it fails (e.g. inside a run folder or a
+  # report_parts/ folder left by a run as root): it only returns FALSE, and
+  # the saves below would then stop with R's bare "cannot open the
+  # connection", which names no folder. A leftover report_parts/<step>/ can
+  # also exist but belong to another user, so write access is tested too
+  # (file.access() mode 2: 0 = writable). Stop here with a message that says
+  # what to fix.
+  if (!dir.exists(step_folder) || file.access(step_folder, 2) != 0) {
+    stop("Cannot write to the run folder '", run_dir, "': could not create or write to ",
+         step_folder, ". It most likely belongs to another user, usually root (a docker run ",
+         "without --user); see 'Container outputs are owned by root' in the troubleshooting page.",
+         call. = FALSE)
+  }
 
   # Figures still held as recorded plots are replayed straight into the step's
   # folder; those replayed earlier into a temporary folder are copied in.

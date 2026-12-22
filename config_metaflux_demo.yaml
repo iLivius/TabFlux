@@ -96,8 +96,9 @@ dataset:
   id: "TabFlux"           # project name: with version, names the run folder and the report subtitle
   # Run label, not the TabFlux version: it names the run folder and the report
   # file. A rerun into the same run folder reuses the tuning and the fold
-  # results saved there, even after a setting such as relative_to changed:
-  # give each changed setup its own version (e.g. metaflux_demo_all_reads).
+  # results saved there; after a change of the input files or of a setting
+  # such as relative_to it stops instead and says what to do. Give each
+  # changed setup its own version (e.g. metaflux_demo_all_reads).
   version: "metaflux_demo"
   target: "health"        # metadata column with the class labels: Healthy / Diseased, 72 each
   # The grouping column: which metadata column says where a sample comes from
@@ -158,7 +159,7 @@ preprocessing:
   # Classes with fewer samples are dropped before anything is fitted; both
   # classes have 72, so none is dropped.
   min_samples_per_class: 10
-  samples_to_keep: 1          # fraction of samples kept per class (quick tests); 1 = all
+  samples_to_keep: 1          # fraction of samples kept per class, at least min_samples_per_class (quick tests); 1 = all
   feat_to_keep: 1             # fraction of the most abundant features kept (quick tests); 1 = all
   # Class balancing of the training rows: "" = automatic, "none" = off, a SMOTE
   # variant ("smote", "adasyn": synthetic samples of the smaller class), or
@@ -232,15 +233,14 @@ importance:
   # from the average prediction, averaged over random draws that swap in other
   # samples' values.
   shap_sample_size: 100   # draws per SHAP value (not TabPFN); more = steadier, slower
-  # Samples explained, whichever learner wins: 30 of the 144. On a run of this
-  # demo that explained 100 samples, 30 of them drawn at random gave the same
-  # top genus 98 % of the time and the same top two 89 % of the time (the full
-  # ranking agreed at Spearman 0.91 between two such draws).
+  # Samples explained, whichever learner wins: 30 of the 144, drawn at random
+  # with the run's seed. Fewer samples make step 19 faster and the ranking
+  # noisier (docs/getting-started/quick-start.md, "Smaller and faster").
   shap_max_rows: 30
   # TabPFN: each explained sample costs one prediction call in a fresh process,
-  # about 10-12 s whatever the number of draws, so the number of samples sets
-  # the time: about 6 min for 30 instead of about 20 for 100. TabPFN explains
-  # the smaller of shap_max_rows and tabpfn_shap_max_rows.
+  # so the number of samples sets the time. On the GPU workstation (TabFlux
+  # 1.7.0, this demo) step 19 took 7.1 min for 30 samples, about 14 s per
+  # call. TabPFN explains the smaller of shap_max_rows and tabpfn_shap_max_rows.
   tabpfn_shap_sample_size: 25  # draws per SHAP value when TabPFN wins
   tabpfn_shap_max_rows: 30     # samples explained when TabPFN wins (at most shap_max_rows)
 
@@ -250,8 +250,9 @@ importance:
 evaluation:
   # Internal test set carved out of the input data BEFORE feature selection,
   # tuning and the outer folds: 0 = none, as here (the outer folds are the
-  # estimate, the right choice below ~1000 samples); 0.2 = reserve 20 % (whole
-  # groups when dataset.group is set, stratified by class otherwise).
+  # estimate, the right choice below ~1000 samples); 0.2 = reserve 20 % (of the
+  # groups when dataset.group is set, so the share of samples depends on the
+  # groups drawn; of the samples, stratified by class, otherwise).
   test_split: 0
   # How the estimate on the training data is made: cv | repeated_cv |
   # subsampling | loo | lodo. With dataset.group set, every strategy keeps whole

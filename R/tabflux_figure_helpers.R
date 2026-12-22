@@ -18,17 +18,25 @@
 #   file; steps 14, 15 and 19 export their main result figures with
 #   show_and_save_figure() (names in docs/reference/output.md; step 14's
 #   other figures stay in the report only); step 19 also calls
-#   shap_class_summary(), plot_shap_by_class() and label_features(). Tested by
+#   shap_class_summary(), plot_shap_by_class(), label_features() and the
+#   importance bar-chart helpers. Steps 07 and 12 use the ordination helpers
+#   at the end of the file (step 03 the settings check). Tested by
 #   tests/test_figure_helpers.R, and by tests/test_summary_helpers.R for
 #   save_report_figure().
 # Main functions:
 #   show_and_save_figure() - print a figure into the report and export it;
 #   save_report_figure()   - write the PNG and SVG copies to figures/;
+#   order_permutation_importance(), describe_permutation_scores(),
+#   importance_bar_data(), importance_figure_subtitle() - step 19's
+#                            importance ranking and bar charts;
 #   shap_class_summary()   - SHAP values -> one row per taxon x class;
 #   plot_shap_by_class()   - bars of the strongest taxa of each class;
-#   label_features()       - model column names -> readable taxon labels.
+#   label_features()       - model column names -> readable taxon labels;
+#   ordination helpers     - shared parts of the PCA / t-SNE plots of steps
+#                            07 and 12 (filter_ordination_taxa() and others).
 # Needs: report_note() (R/tabflux_config_helpers.R, sourced before this file
-#   in step 02), dplyr, ggplot2, and svglite for the SVG copies. An export
+#   in step 02), dplyr, ggplot2, and svglite for the SVG copies; the
+#   ordination helpers also zCompositions and factoextra. An export
 #   never stops the run: a copy that cannot be written is skipped.
 # =============================================================================
 
@@ -108,6 +116,111 @@ show_and_save_figure <- function(plot, name, save_dir, width = 10, height = 6.5,
 }
 
 
+# ── Importance bar charts and the permutation ranking (step 19) ──────────────
+# Step 19 draws one bar per taxon for the best model's importance (SHAP or
+# permutation) and writes the full ranking to a CSV in metrics/. The figure
+# has a fixed size, so it shows only the strongest taxa; the CSV keeps all.
+
+# Put the permutation importance table in one fixed order: the order of
+# metrics/permutation_importance.csv and of the bars in the figure.
+#
+# Why: permutation importance (iml's FeatureImp, step 19) is the rise in
+# classification error when one taxon is shuffled, measured on the training
+# samples. That error moves in steps of 1/number of samples, so many taxa get
+# exactly the same score. iml sorts by score only, and the figure used to
+# sort again in its own way, so the CSV and the figure listed tied taxa in
+# different orders. One shared order removes that difference.
+# Input:  results - iml's results table: one row per taxon with the columns
+#         feature, importance (median rise over the shuffles) and
+#         importance.95 (its 95th percentile).
+# Output: the same rows, highest importance first; equal scores are put in
+#         order by importance.95 (highest first), then by taxon name, so the
+#         order is the same on every run. The order of exactly tied taxa
+#         still says nothing about the biology.
+# Used by step 19 before it writes the CSV and draws the figure.
+order_permutation_importance <- function(results) {
+  sort_order <- order(-results$importance, -results$importance.95, as.character(results$feature))
+  sorted <- results[sort_order, , drop = FALSE]
+  rownames(sorted) <- NULL
+  sorted
+}
+
+# One line for the report that says how coarse the permutation scores are.
+#
+# Why: with N training samples a score can only take the values 0, 1/N, 2/N,
+# ... (or halfway between two, because the score is the median of 100
+# shuffles and the median of an even number of values is the mean of the
+# middle two). On a small dataset, or with a model that fits its training
+# samples perfectly (a random forest), most taxa then share a score, and the
+# ranking among them means nothing. The figure and the CSV cannot show this.
+# Input:  importance - the importance column of the permutation results;
+#         n_train    - the number of training samples it was measured on.
+# Output: one line of text, e.g. "Permutation importance: rise in
+#         classification error on the 120 training samples of the final
+#         model, in steps of 1/120 = 0.0083 (or half a step); 50 of 60 taxa
+#         share their score with another taxon, and their order among
+#         themselves means nothing."
+# Used by step 19, which prints it after every permutation importance run.
+describe_permutation_scores <- function(importance, n_train) {
+  # Scores are compared after rounding to 10 decimals: two equal scores can
+  # differ in the last digit of a computer number when they were computed
+  # from different pairs of shuffles.
+  rounded_scores <- round(importance, 10)
+  is_tied <- duplicated(rounded_scores) | duplicated(rounded_scores, fromLast = TRUE)
+  n_tied <- sum(is_tied)
+  sprintf(paste0(
+    "Permutation importance: rise in classification error on the %d training samples of ",
+    "the final model, in steps of 1/%d = %.4f (or half a step); %d of %d taxa share their ",
+    "score with another taxon, and their order among themselves means nothing."),
+    n_train, n_train, 1 / n_train, n_tied, length(importance))
+}
+
+# The rows and bar order of an importance bar chart.
+#
+# Why: the figure shows the strongest taxa of a ranking, top-down in the
+# ranking's own order, so it lists taxa as the CSV does. coord_flip() (bars
+# drawn sideways) puts the first level of the axis at the bottom, so the
+# levels are the labels in reverse order.
+# Input:  ranking    - the ranking, strongest first (the permutation table
+#                      after order_permutation_importance()), with a column
+#                      'feature' (model column names);
+#         n_bars_max - bars drawn at most;
+#         labels     - readable taxon labels named by model column name
+#                      (see label_features()), or NULL.
+# Output: the first n_bars_max rows, plus a column 'label': the readable
+#         label, a factor whose last level is the first row (the top bar).
+# Used by step 19 for importance_perm. (importance_shap keeps reorder() on
+# its single score, which gives the same order when no two taxa tie.)
+importance_bar_data <- function(ranking, n_bars_max, labels = NULL) {
+  bar_data <- head(ranking, n_bars_max)
+  bar_labels <- label_features(bar_data$feature, labels)
+  bar_data$label <- factor(bar_labels, levels = rev(unique(bar_labels)))
+  bar_data
+}
+
+# Subtitle of an importance bar chart that shows only the strongest taxa.
+#
+# Why: the bar chart is drawn on a fixed canvas (10 x 6.5 in, 10 x 7 in in
+# the report); beyond about 30 bars the taxon names overprint. Step 19 draws
+# the first n_bars_max taxa of the ranking, and the subtitle says so and
+# where the full ranking is.
+# Input:  n_taxa     - taxa in the full ranking;
+#         n_bars_max - bars drawn at most;
+#         csv_file   - the CSV in metrics/ that holds the full ranking;
+#         note       - optional extra text, appended in brackets.
+# Output: the subtitle text on two lines (one line would run off the right
+#         edge next to long taxon names), or NULL (no subtitle; the figure is
+#         unchanged) when every taxon fits.
+# Used by step 19 for importance_shap and importance_perm.
+importance_figure_subtitle <- function(n_taxa, n_bars_max, csv_file, note = NULL) {
+  if (n_taxa <= n_bars_max) return(NULL)
+  first_line <- sprintf("The %d highest of %d taxa", n_bars_max, n_taxa)
+  if (!is.null(note)) first_line <- paste0(first_line, " (", note, ")")
+  second_line <- paste0("Full ranking: metrics/", csv_file)
+  paste0(first_line, "\n", second_line)
+}
+
+
 # ── Per-class SHAP figure ─────────────────────────────────────────────────────
 #
 # What a SHAP value is here: phi = how far one taxon's value in one sample
@@ -121,11 +234,11 @@ show_and_save_figure <- function(plot, name, save_dir, width = 10, height = 6.5,
 # pushes up (in samples where it is abundant) and down (in samples where it is
 # rare or absent) largely cancel. The signed mean then sits near zero even for
 # a taxon the model leans on heavily, which hides it, and its sign is not a
-# reliable direction. In the cFMD case study (config_cfmd_category.yaml),
-# S. thermophilus for dairy, the strongest taxon of the run, has a mean |phi|
-# of about 0.11 and a signed mean within 0.01 of zero; L. cremoris for dairy
-# has a negative signed mean although samples with more of it get a higher
-# P(dairy).
+# reliable direction. In the cFMD case study (config_cfmd_category.yaml;
+# TabFlux 1.7.0, metrics/shap_class_contributions.csv), S. thermophilus for
+# dairy, the strongest taxon of the run, has a mean |phi| of about 0.057 and a
+# signed mean within 0.001 of zero; L. cremoris for dairy has a negative
+# signed mean although samples with more of it get a higher P(dairy).
 #
 # So each taxon x class is described by two separate numbers:
 #   strength  = mean |phi|: how far the taxon moves P(class), up or down;
@@ -156,8 +269,9 @@ shap_direction_colours <- c(
 #         both numbers, or when either of them is the same in every sample (a
 #         phi that never moves, or a taxon absent from all explained samples,
 #         whose value is then constant under every normalisation but
-#         tss_clr): a correlation is undefined then, and there is no direction
-#         to report.
+#         tss_clr; shap_class_summary() catches that case by the read counts):
+#         a correlation is undefined then, and there is no direction to
+#         report.
 shap_direction_rho <- function(value, phi) {
   # Keep the samples where both numbers are known (drops NA, NaN and Inf).
   both_known <- is.finite(value) & is.finite(phi)
@@ -179,21 +293,27 @@ shap_direction_rho <- function(value, phi) {
 #           phi          SHAP value (change in predicted probability);
 #           value_model  the taxon's value the model saw in that sample, after
 #                        the run's normalisation (preprocessing.normalization,
-#                        e.g. tss_log).
+#                        e.g. tss_log);
+#         and optionally
+#           raw_count    the taxon's read count in that sample, before
+#                        normalisation (step 19 adds it).
 #         Step 19 passes shap_export, the table it also writes to
 #         metrics/shap_values.csv, so a finished run can be re-summarised
 #         from that file.
 # What it does: groups the rows by taxon and class and computes, per group,
 #         the signed mean, the mean absolute value and the Spearman direction
 #         (see the section comment above), then turns the direction into one of
-#         the three labels of shap_direction_colours. Stops with an error when
+#         the three labels of shap_direction_colours; a taxon with no reads in
+#         any explained sample gets no direction. Stops with an error when
 #         a needed column is missing.
 # Output: data frame, one row per taxon x class, sorted by class and then by
 #         strength (strongest taxon first), with the columns
 #           feature, class,
 #           mean_phi       signed mean (kept for reference; cancels, see above),
 #           mean_abs_phi   strength,
-#           direction_rho  Spearman correlation, NA when there is no variation,
+#           direction_rho  Spearman correlation; NA when there is no variation,
+#                          or when the table has raw_count and the taxon has
+#                          no reads in any explained sample,
 #           direction      text label.
 #         Step 19 writes it to metrics/shap_class_contributions.csv and passes
 #         it to plot_shap_by_class().
@@ -209,6 +329,18 @@ shap_class_summary <- function(shap_long) {
          "feature, class, phi and value_model.")
   }
 
+  # A taxon with no reads in any explained sample has no direction to
+  # report. Under most normalisations its value is then the same in every
+  # sample and the correlation is NA anyway. Under tss_clr it is not: an
+  # absent taxon gets ln(pseudocount) minus the sample's mean log-proportion,
+  # which differs from sample to sample, so the correlation would describe
+  # how sparse the samples are, not the taxon. So count, per taxon x class,
+  # the explained samples in which the taxon has reads (raw_count > 0), where
+  # the table has raw_count (step 19's has; the column is optional, so an
+  # older shap_values.csv can still be summarised).
+  has_counts <- "raw_count" %in% names(shap_long)
+  if (!has_counts) shap_long$raw_count <- NA_real_
+
   # One group per taxon x class; each group holds one row per explained sample.
   by_taxon_class <- dplyr::group_by(shap_long, feature, class)
   class_summary <- dplyr::summarise(
@@ -216,9 +348,19 @@ shap_class_summary <- function(shap_long) {
     mean_phi      = mean(phi),
     mean_abs_phi  = mean(abs(phi)),
     direction_rho = shap_direction_rho(value_model, phi),
+    n_with_reads  = sum(raw_count > 0, na.rm = TRUE),
     .groups = "drop"
   )
   class_summary <- as.data.frame(class_summary)
+
+  # No reads in any explained sample: no direction (NA, labelled "no
+  # variation" below). The helper count is then dropped, so the table keeps
+  # its documented columns.
+  if (has_counts) {
+    no_reads <- class_summary$n_with_reads == 0
+    class_summary$direction_rho[no_reads] <- NA_real_
+  }
+  class_summary$n_with_reads <- NULL
 
   # Correlation -> label. Everything starts as "no variation" (rho is NA);
   # a known rho then decides between the two directions. A rho of exactly 0
@@ -375,4 +517,240 @@ plot_shap_by_class <- function(summary, method_label, top_n = NULL, positive_cla
       # extra right margin so the last tick label of the right column is not cut
       plot.margin         = ggplot2::margin(10, 20, 10, 10)
     )
+}
+
+
+# =============================================================================
+# Ordination helpers: the PCA and t-SNE plots of steps 07 and 12
+# =============================================================================
+# Steps 07 (Inspect Data, all taxa) and 12 (Inspect Selected Taxa, the
+# selected taxa) draw the same maps. The functions below hold the parts both
+# steps share, so the two steps treat the data the same way. None of them
+# draws random numbers: the maps' random draws stay where they were.
+
+
+# Check the two downsampling settings once, when the config is read.
+#
+# Why: above visualization.downsample_threshold samples, steps 07 and 12 plot
+# a random visualization.downsample_size of them. If the size were larger
+# than the threshold, a table with a number of samples in between would have
+# fewer samples than the plots try to draw, and R would stop deep inside
+# step 07 or 12 with an error that names no setting. With size <= threshold,
+# every table that is downsampled has more samples than the size, so the draw
+# always works.
+# Input:  downsample_threshold, downsample_size - the two settings as step 03
+#         reads them (as.integer(); text that is not a number becomes NA);
+#         threshold_as_written, size_as_written - the same two settings as
+#         written in the config, shown in the message so that a word such as
+#         'all' is named rather than the NA it became. They default to the
+#         numbers, for a call without the config at hand (the tests).
+# Output: nothing (invisible TRUE); stops with a message naming the setting
+#         to change. Used by step 03 (scripts/steps/03_set_parameters.R).
+check_ordination_settings <- function(downsample_threshold, downsample_size,
+                                      threshold_as_written = downsample_threshold,
+                                      size_as_written = downsample_size) {
+  # Missing or not a whole number (NA after as.integer()), or a size below 1:
+  # checked first, so the comparison below never meets an NA.
+  values_missing <- is.na(downsample_threshold) || is.na(downsample_size)
+  if (values_missing || downsample_size < 1) {
+    stop("visualization.downsample_threshold and visualization.downsample_size must be whole numbers, ",
+         "downsample_size at least 1 (got '", threshold_as_written, "' and '", size_as_written, "').",
+         call. = FALSE)
+  }
+  if (downsample_size > downsample_threshold) {
+    stop("visualization.downsample_size (", downsample_size, ") must not be larger than ",
+         "visualization.downsample_threshold (", downsample_threshold, "): above the threshold ",
+         "the ordination plots draw downsample_size samples, so there must be at least that many. ",
+         "Lower downsample_size or raise downsample_threshold.",
+         call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
+
+# Choose the taxa and samples the compositional maps are drawn from.
+#
+# Why: the maps of raw counts (step 07 always; step 12 with normalization
+# "none") replace zeros and take the CLR (centred log-ratio). Three kinds of
+# rows and columns would distort them:
+#   - rare taxa (seen in fewer than prevalence_threshold of the samples):
+#     after zero replacement they are mostly replacement values, noise that
+#     the PCA would weigh like a real taxon;
+#   - constant taxa (one value in every sample): zero replacement and the CLR
+#     would give them artificial variation, and the PCA cannot scale them;
+#   - empty samples: a sample whose reads all sit in the taxa just removed is
+#     left with only zeros. Zero replacement fills every such sample with the
+#     same values, so they would all be drawn on one point of the map, an
+#     artificial group. They are left out of the maps instead.
+# Leaving out samples can make a taxon constant over the samples that are
+# left (e.g. a taxon whose only zeros were in the empty samples), and
+# dropping that taxon can in turn empty a sample whose reads were all in it.
+# So the constant-taxon and empty-sample filters are repeated until a pass
+# removes nothing. With count data this almost always takes one pass.
+# Input:  X - samples x taxa, raw counts (percentages for cFMD input), no NA
+#             (the steps stop on NA before this);
+#         prevalence_threshold - a fraction of samples (config
+#             visualization.prevalence_threshold; 0.05 = 5 %).
+# Output: a list with
+#           X         - the kept samples x the kept taxa;
+#           has_reads - one TRUE/FALSE per input sample, TRUE = kept. The
+#                       steps cut the class labels with it, so each sample
+#                       keeps its class colour.
+#         With fewer than two taxa left at any point, no sample is marked
+#         as left out (has_reads all TRUE) and X is returned as it is; the
+#         steps then stop (07) or skip the maps (12) without using it.
+# Used by steps 07 and 12 (scripts/steps/07_inspect_data.R,
+# scripts/steps/12_inspect_selected_taxa.R).
+filter_ordination_taxa <- function(X, prevalence_threshold) {
+  # Prevalence: the share of samples in which each taxon was seen (value
+  # above 0); rare taxa are dropped.
+  prevalence <- colMeans(X > 0)
+  X <- X[, prevalence >= prevalence_threshold, drop = FALSE]
+
+  # has_reads: one TRUE/FALSE per input sample, all kept to start with.
+  # It always refers to the input rows, also after rows of X are removed.
+  n_input_samples <- nrow(X)
+  has_reads <- rep(TRUE, n_input_samples)
+
+  # Repeat until a pass removes no sample (see "Leaving out samples" above).
+  # Every pass that does not stop removes at least one sample, so the loop
+  # always ends.
+  repeat {
+    # Constant taxa: zero variance across the samples still kept.
+    X <- drop_constant_ordination_taxa(X)
+
+    # Fewer than two taxa left: no map can be drawn (the steps stop or skip
+    # the maps), so no sample is marked as left out; otherwise every sample
+    # would count as empty when no taxon is left, and the steps' note about
+    # left-out samples would be misleading.
+    if (ncol(X) < 2) {
+      return(list(X = X, has_reads = rep(TRUE, n_input_samples)))
+    }
+
+    # Empty samples: no reads left in the kept taxa.
+    sample_is_empty <- rowSums(X) == 0
+    if (!any(sample_is_empty)) {
+      break
+    }
+
+    # Mark them in has_reads: kept_rows gives, for each row of X, its
+    # position in the input table.
+    kept_rows <- which(has_reads)
+    has_reads[kept_rows[sample_is_empty]] <- FALSE
+    X <- X[!sample_is_empty, , drop = FALSE]
+  }
+
+  list(X = X, has_reads = has_reads)
+}
+
+
+# Drop the taxa that have one value in every sample (variance 0).
+# Input:  X - samples x taxa. Output: X without those taxa.
+# With no taxon, or fewer than two samples, there is no variance to compute
+# (var() gives NA), so X comes back as it is; the steps then find too few
+# taxa or samples for the maps. Used by filter_ordination_taxa() above.
+drop_constant_ordination_taxa <- function(X) {
+  if (ncol(X) == 0 || nrow(X) < 2) return(X)
+  taxon_variance <- apply(X, 2, stats::var)
+  X[, taxon_variance > 0, drop = FALSE]
+}
+
+
+# Replace zeros before the CLR, only when there are any.
+#
+# Why: the CLR takes logs, and log(0) does not exist, so zeros are replaced
+# by small values first: zCompositions' "count zero multiplicative" method
+# (CZM; cmultRepl()). cmultRepl() stops with "Label 0 was not found in the
+# data set" when the table holds no zero at all, e.g. a few taxa present in
+# every sample. Then nothing needs replacing and the table goes to the CLR
+# as it is: the CLR gives the same result whether or not each sample was
+# first rescaled to sum to 1.
+# Input:  X - samples x taxa, counts (or percentages), no NA, at least two
+#         taxa (filter_ordination_taxa() and the steps' check come first).
+# Output: a numeric matrix with no zeros, for compositions::clr(). With
+#         zeros, cmultRepl()'s rows sum to 1 and it prints "No. adjusted
+#         imputations: N" (into the step's output.txt).
+# The cmultRepl() settings are the ones steps 07 and 12 have always used:
+#   z.warning = 1 and z.delete = FALSE turn off the default dropping of taxa
+#   and samples with over 80 % zeros: such taxa are common in microbiome
+#   tables, and a dropped sample would no longer match its class label.
+# Used by steps 07 and 12.
+replace_zeros_for_clr <- function(X) {
+  X <- as.matrix(X)
+  if (!any(X == 0)) return(X)
+  zCompositions::cmultRepl(X,
+                           label = 0,
+                           method = "CZM",
+                           z.warning = 1,     # no "too many zeros" check
+                           z.delete  = FALSE) # keep all taxa and samples
+}
+
+
+# The contribution chart: the taxa contributing most to PC1 and PC2.
+#
+# Why: factoextra's fviz_contrib() draws vertical bars with the taxon names
+# at 45 degrees under them. Feature labels can be long (at ASV level the ID
+# with the last two named ranks, about 60 characters), and at the report's
+# figure size the left-most labels are then cut off at the figure edge. So
+# the chart is turned on its side: horizontal bars, labels written out in
+# full on the left, the largest bar on top.
+# Input:  pca - a prcomp() result; the row names of pca$rotation are the
+#               names shown (the steps set them to the feature labels);
+#         top - how many taxa to show (10).
+# Output: a ggplot object; the steps draw it. The dashed red line is what
+#         each taxon would contribute if all contributed equally.
+# Used by steps 07 and 12.
+plot_pca_contributions <- function(pca, top = 10) {
+  factoextra::fviz_contrib(pca, choice = "var", axes = 1:2, top = top,
+                           xtickslab.rt = 0) +        # labels written level
+    ggplot2::coord_flip() +                           # bars run left to right
+    ggplot2::scale_x_discrete(limits = rev, name = NULL) +  # largest bar on top
+    ggplot2::labs(y = "Contributions (%)") +
+    # fviz_contrib() hides this axis title; bring it back for the flipped axis.
+    ggplot2::theme(axis.title.x = ggplot2::element_text())
+}
+
+
+# Whole-number ticks for the axis "Number of components" of the elbow plot.
+#
+# Why: one tick per component makes an unreadable row of numbers when there
+# are a hundred components, and ggplot2's own ticks can fall between
+# components (1, 1.5, 2, ...) when there are only two or three. pretty()
+# (base R) picks about five evenly spaced round values over the axis range;
+# rounding them gives whole component numbers, and unique() removes the
+# repeats rounding can make.
+# Input:  limits - the axis range, which ggplot2 passes in.
+# Output: the tick positions, e.g. 1 2 3 for three components and
+#         0 50 100 150 for 144. Used by steps 07 and 12
+#         (scale_x_continuous(breaks = whole_number_breaks)).
+whole_number_breaks <- function(limits) {
+  unique(round(pretty(limits)))
+}
+
+
+# The printed lines "Most important variable for PC<i>: <taxon>".
+#
+# Why: for each component, the taxon with the largest absolute loading (its
+# weight in that component, sign ignored) hints at what the component
+# stands for. prcomp() makes as many components as there are samples or
+# taxa, whichever is fewer, often over a hundred; the last ones carry almost
+# no variance, so their top taxon means nothing. Only the first components
+# up to the one that reaches 90 % of the variance are listed, and at most
+# max_components of them.
+# Input:  loadings       - pca$rotation: one row per taxon (row names = the
+#                          names to print), one column per component;
+#         num_components - the first component whose cumulative share of the
+#                          variance reaches 90 % (computed in the steps);
+#         max_components - the most lines to print (10).
+# Output: a character vector, one line per listed component, PC1 first.
+#         Used by steps 07 and 12, which print each line.
+pca_top_taxon_lines <- function(loadings, num_components, max_components = 10) {
+  n_listed <- min(max_components, num_components, ncol(loadings))
+  taxon_names <- rownames(loadings)
+  lines <- character(n_listed)
+  for (i in seq_len(n_listed)) {
+    largest_row <- which.max(abs(loadings[, i]))
+    lines[i] <- paste0("Most important variable for PC", i, ": ", taxon_names[largest_row])
+  }
+  lines
 }

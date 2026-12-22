@@ -9,23 +9,27 @@
 #   template writes it back in the markup Quarto writes for a chunk. These
 #   tests check each rule of that chain, mostly on toy steps in temporary
 #   folders, so that a change to the runner that would alter the report, lose
-#   output, or leave a run folder the report cannot read fails here. The eight
+#   output, or leave a run folder the report cannot read fails here. The nine
 #   sections check:
 #   1. run_step(): text and figures in order, cut where knitr cuts them;
 #      messages and warnings in the log only; an error fails the step;
 #   2. report_note() / report_warning() reach the report only with the
 #      settings R has inside `quarto render` (prepare_render_like_session());
 #   3. run_step() leaves the R session as it found it;
-#   4. save_step_output(): figure size, output.rds, output.txt, and no file
-#      cut short or temporary file left when a save is stopped;
+#   4. save_step_output(): figure size, output.rds, output.txt, a clear stop
+#      when the step's folder cannot be created, and no file cut short or
+#      temporary file left when a save is stopped;
 #   5. show_step_output(): Quarto's exact markup, byte for byte;
 #   6. on the real files: the step list (tabflux_steps), scripts/steps/ and
 #      the report template agree, the figure size matches the template's
 #      front matter (its YAML header), and no step file calls a local_*()
 #      function or defer();
 #   7. same_folder();
-#   8. scripts/tabflux_run_level.R as a separate R process on toy projects;
-#      last, prepare_render_like_session() alone in a fresh R process.
+#   8. scripts/tabflux_run_level.R as a separate R process on toy projects
+#      (also: no arguments taken, a folder path with a space); last,
+#      prepare_render_like_session() alone in a fresh R process;
+#   9. the report template's setup chunk: its stops for helpers not found,
+#      a run folder that does not exist, and one with no report_parts/.
 #   tests/test_runner_fidelity.R checks the whole chain against a real Quarto
 #   render.
 # Run from the repository root, in the tabflux-r environment (any R with
@@ -392,6 +396,25 @@ ok("save_step_output() stops when a figure cannot be copied, before saving outpu
    startsWith(copy_error, "could not copy the figure") &&
      !file.exists(file.path(run_dir, "report_parts", "04_lost_figure", "output.rds")))
 
+# A step's folder that cannot be created. In a real run: a run folder, or its
+# report_parts/, left by an earlier run as root (a docker run without
+# --user). Without a check, dir.create() only returned FALSE and the save
+# stopped with R's bare "cannot open the connection", naming no folder.
+# Tests run as any user, root included, and root may write anywhere, so the
+# failure is made another way: report_parts is a plain file here, and no
+# folder can be created inside a file. save_step_output() must stop with a
+# message that names the run folder and the troubleshooting entry.
+blocked_run_dir <- tempfile("run_")
+dir.create(blocked_run_dir)
+writeLines("not a folder", file.path(blocked_run_dir, "report_parts"))
+blocked_error <- tryCatch({
+  save_step_output(figure_result, blocked_run_dir)
+  "no error"
+}, error = function(e) conditionMessage(e))
+ok("save_step_output() stops with a message naming the run folder when the step's folder cannot be created",
+   startsWith(blocked_error, paste0("Cannot write to the run folder '", blocked_run_dir, "'")) &&
+     grepl("Container outputs are owned by root", blocked_error, fixed = TRUE))
+
 # A save stopped halfway: the user stops the run (Ctrl+C, the Stop button of
 # RStudio or Positron) while save_step_output() writes output.rds or
 # output.txt. Both are written under a temporary name and renamed once
@@ -665,21 +688,35 @@ make_toy_project <- function(flaky_figure_step = "") {
 # does, with these environment variables set for that run only: run_dir ->
 # TABFLUX_RUN_DIR (the run folder the wrapper expects), fail_step ->
 # TOY_FAIL_STEP, workdir -> TABFLUX_WORKDIR ("" leaves a variable empty).
+# By default it is started by its relative path, with no arguments; a test
+# can start it from another folder (start_folder), by another path (script,
+# e.g. its full path), or with arguments after the script (script_args).
 # Returns list(status = its exit status, console = every line it printed).
-run_entry_point <- function(root, run_dir = "", fail_step = "", workdir = "") {
+run_entry_point <- function(root, run_dir = "", fail_step = "", workdir = "",
+                            start_folder = file.path(root, "analysis"),
+                            script = file.path("..", "scripts", "tabflux_run_level.R"),
+                            script_args = character()) {
   # TABFLUX_WORKDIR is empty unless a test names a folder (workdir), so that a
-  # value set in the shell or with Sys.setenv() plays no part. Not kept out: a
-  # TABFLUX_WORKDIR line in ~/.Renviron, which the new R process reads at
-  # start-up and which replaces the empty value. If it names a complete copy
-  # of TabFlux, the check below of a copy without R/tabflux_config_helpers.R
-  # runs that copy's steps instead and fails.
-  variables <- c(TABFLUX_WORKDIR = workdir, TABFLUX_RUN_DIR = run_dir, TOY_FAIL_STEP = fail_step)
+  # project named by the environment this test runs in plays no part. The new
+  # R process reads a user .Renviron when it starts (the toy analysis/ folder
+  # has none, so ~/.Renviron), and a TABFLUX_WORKDIR line there would replace
+  # the empty value set here: the check below of a copy without
+  # R/tabflux_config_helpers.R would then run the named copy's real steps.
+  # R_ENVIRON_USER names the only user .Renviron R then reads: here an empty
+  # file. Variables this R session already has (e.g. R_LIBS_USER from
+  # ~/.Renviron) still reach the new process, as it inherits them.
+  empty_renviron <- tempfile("Renviron_")
+  file.create(empty_renviron)
+  variables <- c(TABFLUX_WORKDIR = workdir, TABFLUX_RUN_DIR = run_dir, TOY_FAIL_STEP = fail_step,
+                 R_ENVIRON_USER = empty_renviron)
   previous_values <- Sys.getenv(names(variables), unset = NA)
   do.call(Sys.setenv, as.list(variables))
-  previous_folder <- setwd(file.path(root, "analysis"))
+  previous_folder <- setwd(start_folder)
   on.exit({
-    # Put the folder and the variables back as they were before this run.
+    # Put the folder and the variables back as they were before this run, and
+    # delete the empty .Renviron.
     setwd(previous_folder)
+    unlink(empty_renviron)
     for (name in names(previous_values)) {
       old_value <- previous_values[[name]]
       if (is.na(old_value)) {
@@ -691,8 +728,9 @@ run_entry_point <- function(root, run_dir = "", fail_step = "", workdir = "") {
   })
   # system2() warns when the exit status is not 0; the status is returned and
   # checked by each test instead.
+  # shQuote() keeps a script path with a space in it as one argument.
   console <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"),
-                                      file.path("..", "scripts", "tabflux_run_level.R"),
+                                      c(shQuote(script), script_args),
                                       stdout = TRUE, stderr = TRUE))
   # system2() attaches the exit status to its output only when it is not 0.
   status <- attr(console, "status")
@@ -815,18 +853,134 @@ ok("entry point: a failure before the run folder exists exits with status 1 and 
      !dir.exists(early_run_dir) &&
      length(list.files(file.path(early_root, "out"), recursive = TRUE, include.dirs = TRUE)) == 0)
 
+# A config file given as an argument, the way the wrapper takes it. The step
+# runner reads its config only from TABFLUX_CONFIG, so it used to ignore the
+# argument without a word and run config.yaml. It must stop before any step
+# runs and name the two commands that do take a config.
+argument_root <- make_toy_project()
+argument_run <- run_entry_point(argument_root, script_args = "my_config.yaml")
+ok("entry point: a config given as an argument stops the run before any step, naming the wrapper and TABFLUX_CONFIG",
+   argument_run$status == 1 &&
+     any(grepl("takes no arguments (given: my_config.yaml)", argument_run$console, fixed = TRUE)) &&
+     any(grepl("Rscript scripts/run_multi_tax_levels.R my_config.yaml", argument_run$console, fixed = TRUE)) &&
+     any(grepl("TABFLUX_CONFIG=my_config.yaml Rscript scripts/tabflux_run_level.R", argument_run$console, fixed = TRUE)) &&
+     !any(grepl("this is 01_project_setup", argument_run$console, fixed = TRUE)) &&
+     !dir.exists(file.path(argument_root, "out", "run_1")))
+
+# A TabFlux folder with a space in its path ("My Projects/TabFlux"). Rscript
+# hands R the script's path with each space written as ~+~, so the entry
+# point used to miss its own folder: started by its full path from another
+# folder it stopped with "Could not find the TabFlux folder", and with a
+# TABFLUX_WORKDIR naming another copy it ran that copy's steps without a
+# word. Both runs below must use the copy in "My Projects".
+spaced_root <- file.path(tempfile("spaced_"), "My Projects", "TabFlux")
+dir.create(dirname(spaced_root), recursive = TRUE)
+invisible(file.rename(make_toy_project(), spaced_root))
+spaced_script <- file.path(spaced_root, "scripts", "tabflux_run_level.R")
+from_elsewhere <- run_entry_point(spaced_root, start_folder = tempdir(), script = spaced_script)
+ok("entry point: in a folder with a space, started by its full path from another folder, it finds its own copy",
+   from_elsewhere$status == 0 && dir.exists(file.path(spaced_root, "out", "run_1", "report_parts")))
+unlink(file.path(spaced_root, "out", "run_1"), recursive = TRUE)
+spaced_other_root <- make_toy_project()
+spaced_with_workdir <- run_entry_point(spaced_root, workdir = spaced_other_root, script = spaced_script)
+ok("entry point: in a folder with a space, a TABFLUX_WORKDIR naming another copy does not take over",
+   spaced_with_workdir$status == 0 &&
+     dir.exists(file.path(spaced_root, "out", "run_1", "report_parts")) &&
+     !dir.exists(file.path(spaced_other_root, "out", "run_1")))
+
 # prepare_render_like_session() in a fresh R process (in this one, earlier
 # sections have already loaded knitr, and section 3 set a seed): it must draw
 # no random numbers, load knitr and set knitr.in.progress. The child script
-# prints the three answers on one line.
+# prints the three answers on one line. The helper file's path is written
+# with forward slashes (winslash = "/"): on Windows R would otherwise give
+# backslashes, which the child script reads as escape characters ("\U"),
+# so it could not run.
 session_check <- tempfile(fileext = ".R")
-writeLines(c(sprintf('source("%s")', normalizePath(file.path("R", "tabflux_runner_helpers.R"))),
+runner_helpers_path <- normalizePath(file.path("R", "tabflux_runner_helpers.R"), winslash = "/")
+writeLines(c(sprintf('source("%s")', runner_helpers_path),
              "prepare_render_like_session()",
              'cat(exists(".Random.seed", envir = globalenv()), isNamespaceLoaded("knitr"), getOption("knitr.in.progress"))'),
            session_check)
 session_answer <- system2(file.path(R.home("bin"), "Rscript"), session_check, stdout = TRUE)
 ok("prepare_render_like_session(): no .Random.seed, knitr loaded, knitr.in.progress TRUE",
    identical(session_answer, "FALSE TRUE TRUE"))
+
+# ── 9. The report template's setup chunk: where it stops, and why ────────────
+# The hidden "reader setup" chunk of analysis/tabflux.qmd loads the runner
+# helpers and finds the run folder named in TABFLUX_RUN_DIR. Its stops must
+# name the real cause:
+#   - helpers not found (a copy of the template kept elsewhere, TABFLUX_WORKDIR
+#     unset or naming another folder): it used to stop with R's bare "cannot
+#     open the connection"; now the message says where it looked and names
+#     TABFLUX_WORKDIR with its value;
+#   - a run folder that does not exist, and an existing folder with no
+#     report_parts/ (steps run by hand): one message used to cover both and
+#     ask for a full path the user had already given; now each has its own,
+#     both starting "No report_parts/ folder in".
+# The chunk's code is taken from the template and run with Rscript in a
+# separate R process, from a chosen working folder (Quarto starts R in the
+# template's folder), so each stop ends only that process.
+qmd_lines <- readLines(file.path("analysis", "tabflux.qmd"), warn = FALSE)
+setup_start <- grep("^```\\{r reader setup", qmd_lines)
+chunk_ends <- which(qmd_lines == "```")
+setup_end <- min(chunk_ends[chunk_ends > setup_start])
+setup_chunk_file <- tempfile("reader_setup_", fileext = ".R")
+writeLines(qmd_lines[(setup_start + 1):(setup_end - 1)], setup_chunk_file)
+
+# Run the setup chunk from `start_folder` with these two variables set for
+# that process only ("" = empty, which the chunk treats as not set).
+# Returns list(status = exit status, console = every line it printed).
+run_setup_chunk <- function(start_folder, run_dir = "", workdir = "") {
+  variables <- c(paste0("TABFLUX_RUN_DIR=", shQuote(run_dir)),
+                 paste0("TABFLUX_WORKDIR=", shQuote(workdir)))
+  previous_folder <- setwd(start_folder)
+  on.exit(setwd(previous_folder))
+  console <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), shQuote(setup_chunk_file),
+                                      env = variables, stdout = TRUE, stderr = TRUE))
+  status <- attr(console, "status")
+  if (is.null(status)) {
+    status <- 0
+  }
+  list(status = status, console = paste(console, collapse = " "))
+}
+
+# A toy project (R/ one folder above analysis/) with a finished run folder, a
+# run folder with no report_parts/ (as steps run by hand leave it), and a
+# folder that holds no helpers, for a template copy kept elsewhere.
+setup_root <- make_toy_project()
+finished_run <- file.path(setup_root, "out", "finished_run")
+dir.create(file.path(finished_run, "report_parts"), recursive = TRUE)
+by_hand_run <- file.path(setup_root, "out", "by_hand_run")
+dir.create(by_hand_run)
+elsewhere_folder <- file.path(tempfile("template_copy_"), "custom")
+dir.create(elsewhere_folder, recursive = TRUE)
+setup_analysis <- file.path(setup_root, "analysis")
+
+finished <- run_setup_chunk(setup_analysis, run_dir = finished_run)
+ok("report setup: a run folder with report_parts/ passes", finished$status == 0)
+missing_folder <- run_setup_chunk(setup_analysis, run_dir = file.path(setup_root, "out", "typo_run"))
+ok("report setup: a folder that does not exist is named as such",
+   missing_folder$status == 1 &&
+     grepl("No report_parts/ folder in", missing_folder$console, fixed = TRUE) &&
+     grepl("the folder does not exist", missing_folder$console, fixed = TRUE))
+by_hand <- run_setup_chunk(setup_analysis, run_dir = by_hand_run)
+ok("report setup: an existing folder with no report_parts/ names steps run by hand and the wrapper",
+   by_hand$status == 1 &&
+     grepl("No report_parts/ folder in", by_hand$console, fixed = TRUE) &&
+     grepl("Steps run by hand save none", by_hand$console, fixed = TRUE) &&
+     !grepl("does not exist", by_hand$console, fixed = TRUE))
+no_helpers <- run_setup_chunk(elsewhere_folder, run_dir = finished_run)
+ok("report setup: a template kept elsewhere with TABFLUX_WORKDIR unset names TABFLUX_WORKDIR",
+   no_helpers$status == 1 &&
+     grepl("Cannot find R/tabflux_runner_helpers.R", no_helpers$console, fixed = TRUE) &&
+     grepl("TABFLUX_WORKDIR (not set)", no_helpers$console, fixed = TRUE))
+wrong_workdir <- run_setup_chunk(elsewhere_folder, run_dir = finished_run, workdir = elsewhere_folder)
+ok("report setup: a TABFLUX_WORKDIR naming a folder without the helpers is shown with its value",
+   wrong_workdir$status == 1 &&
+     grepl(paste0("TABFLUX_WORKDIR (", elsewhere_folder, ")"), wrong_workdir$console, fixed = TRUE))
+right_workdir <- run_setup_chunk(elsewhere_folder, run_dir = finished_run, workdir = setup_root)
+ok("report setup: a template kept elsewhere works with TABFLUX_WORKDIR set to the TabFlux folder",
+   right_workdir$status == 0)
 
 # Reached only when no check has stopped the script.
 cat("\nAll runner-helper tests passed.\n")

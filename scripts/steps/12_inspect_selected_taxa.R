@@ -14,15 +14,18 @@
 #   - step 02: tidyverse, factoextra, Rtsne, zCompositions, compositions
 #   - step 03: selecting, normalization, viz_* (config visualization.*)
 #   - step 11: task_train (step 09's training task, cut to the selected taxa)
+#   - step 05: feature_name_map (the taxon labels shown in the figures)
 #   - files: none
 # What it does (only when selecting is TRUE)
 #   1. Splits the table into class labels and a numeric taxa matrix; above
 #      viz_downsample_threshold samples keeps a random viz_downsample_size.
-#   2. normalization "none": as in step 07, drops rare and constant taxa,
-#      replaces zeros, takes the CLR (centred log-ratio). Other methods:
-#      maps step 08's values.
+#   2. normalization "none": as in step 07, drops rare and constant taxa and
+#      samples with no reads left, replaces zeros, takes the CLR (centred
+#      log-ratio). Other methods: maps step 08's values. Fewer than 2 taxa
+#      left: a note, and the maps are skipped.
 #   3. PCA: scree plot, PC1 x PC2 by class, top-10 taxa of PC1-PC2, elbow plot;
-#      prints how many PCs reach 90 % of the variance and each PC's top taxon.
+#      prints how many PCs reach 90 % of the variance and the top taxon of
+#      each PC up to there (at most 10).
 #   4. t-SNE on the same matrix, by class.
 # Produces
 #   - nothing a later step reads, and no files. It reuses step 07's object
@@ -31,8 +34,10 @@
 #     t-SNE) and two printed results; no output when selecting is off.
 # Random numbers
 #   No seed of its own: sample() (downsampling) and Rtsne() (the map's random
-#   start) continue the stream that select_features() restarted in step 11
-#   with set.seed(seed + 1000). They change only the pictures.
+#   start) continue from where step 11's select_features() left the
+#   generator. It restarted it with set.seed(seed + 1000) and, above 10
+#   training samples, again with set.seed(seed + 1007) right after the
+#   information-gain prefilter. They change only the pictures.
 # Run by hand: run steps 01 to 11 first in the same R session
 #   (docs/getting-started/interactive.md); normally the step runner runs all 19.
 # Former notebook chunk: "final look" (TabFlux 1.6.0 and earlier).
@@ -70,6 +75,8 @@ if (selecting) {
   # in step 03). y is cut with X, so each label stays with its sample.
   # sample() has no seed of its own: it continues the random-number stream
   # that step 11 left. The draw changes only which samples the maps show.
+  # Step 03 has checked that viz_downsample_size is not larger than
+  # viz_downsample_threshold, so there are always enough samples to draw.
   if (nrow(X) > viz_downsample_threshold) {
     idx <- sample(seq_len(nrow(X)), viz_downsample_size)
     X <- X[idx, , drop = FALSE]
@@ -92,30 +99,71 @@ if (selecting) {
   #     sample's mean of those logs). They are mapped as they are, because the
   #     zero replacement below is made for counts. No prevalence filter
   #     either: only the selected taxa are left.
-  # ordination_label names the mapped values in the plot titles.
+  # This first part only chooses the taxa and samples; the values are
+  # transformed in the second part below, once it is clear that the maps
+  # can be drawn (ordination_label then names them in the plot titles).
   if (normalization == "none") {
-    # Keep taxa present (count above zero) in at least viz_prevalence_threshold
-    # of the samples (a fraction; config visualization.prevalence_threshold):
-    # rarer taxa add noise to the CLR. Then drop constant taxa, which the PCA
-    # cannot scale to unit variance.
-    prev <- colMeans(X > 0)
-    X <- X[, prev >= viz_prevalence_threshold, drop = FALSE]
-    if (ncol(X) == 0)
-      stop("All features filtered out; lower the prevalence threshold.")
+    # As in step 07 (filter_ordination_taxa(), R/tabflux_figure_helpers.R):
+    # keep taxa present (count above zero) in at least
+    # viz_prevalence_threshold of the samples (a fraction; config
+    # visualization.prevalence_threshold), as rarer taxa add noise to the
+    # CLR; drop constant taxa, which the PCA cannot scale to unit variance;
+    # leave out samples with no reads in the kept taxa, which zero
+    # replacement would all put on one point of the maps. y is cut with the
+    # samples, so each keeps its class colour.
+    ordination_input <- filter_ordination_taxa(X, viz_prevalence_threshold)
+    X <- ordination_input$X
+    y <- y[ordination_input$has_reads]
+    n_empty_samples <- sum(!ordination_input$has_reads)
+    if (n_empty_samples > 0) {
+      report_note(sprintf(paste0(
+        "Inspect Selected Taxa: %d training sample(s) have no reads in the selected taxa kept ",
+        "for these plots (taxa present in at least visualization.prevalence_threshold = %s ",
+        "of the samples) and are left out of the PCA and t-SNE plots; the models still use them."),
+        n_empty_samples, viz_prevalence_threshold))
+    }
+  } else {
+    # Drop constant taxa, which the PCA cannot scale.
     X <- X[, apply(X, 2, var) > 0, drop = FALSE]
+  }
 
+  # The maps need at least two taxa: with one, the CLR is 0 in every sample
+  # and the PCA cannot scale it (and there is no second component to plot).
+  # Nothing later reads these maps, and feature selection has already run,
+  # so instead of stopping the run the maps are skipped with a note.
+  # ordination_possible decides whether the second part below runs.
+  ordination_possible <- ncol(X) >= 2
+  if (!ordination_possible) {
+    if (normalization == "none") {
+      too_few_taxa_reason <- sprintf(paste0(
+        "lower visualization.prevalence_threshold (now %s, a fraction of samples: ",
+        "0.05 = 5 %%) to draw them."), viz_prevalence_threshold)
+    } else {
+      too_few_taxa_reason <- paste0(
+        "the other selected taxa have the same value in every training sample, ",
+        "and a map needs taxa that vary.")
+    }
+    report_note(sprintf(paste0(
+      "Inspect Selected Taxa: too few selected taxa are left for the PCA and t-SNE plots ",
+      "(%d; at least 2 are needed), so the plots are skipped; "), ncol(X)),
+      too_few_taxa_reason)
+  }
+}
+
+# Second part: transform the values and draw the maps. Runs only with
+# feature selection on and at least two taxa left (ordination_possible, set
+# above).
+if (selecting && ordination_possible) {
+  if (normalization == "none") {
     # Replace zeros, because the CLR takes logs: each zero gets a small value
     # that depends on the sample's total count ("count zero multiplicative"
-    # method, CZM). z.warning = 1 and z.delete = FALSE: no taxon or sample is
-    # flagged or dropped for its share of zeros (by default, taxa or samples
-    # with more than 80 % zeros are dropped).
-    X0 <- zCompositions::cmultRepl(
-      as.matrix(X),
-      label = 0,
-      method = "CZM",
-      z.warning = 1,
-      z.delete  = FALSE
-    )
+    # method, CZM). replace_zeros_for_clr() (R/tabflux_figure_helpers.R)
+    # calls zCompositions::cmultRepl() with z.warning = 1 and
+    # z.delete = FALSE: no taxon or sample is flagged or dropped for its
+    # share of zeros (by default, taxa or samples with more than 80 % zeros
+    # are dropped). A table with no zero at all (selected taxa present in
+    # every sample) is passed on as it is: cmultRepl() would stop on it.
+    X0 <- replace_zeros_for_clr(X)
 
     # CLR (centred log-ratio): the log of each value over its sample's
     # geometric mean. Sequencing gives relative amounts only; after the CLR,
@@ -123,10 +171,6 @@ if (selecting) {
     X_clr <- compositions::clr(X0)
     ordination_label <- "CLR-transformed abundances"
   } else {
-    # Drop constant taxa, which the PCA cannot scale; stop if none is left.
-    X <- X[, apply(X, 2, var) > 0, drop = FALSE]
-    if (ncol(X) == 0)
-      stop("All selected features have zero variance; cannot draw ordinations.")
     # The name X_clr lets one PCA and t-SNE code below serve both routes; on
     # this route it holds the normalized values.
     X_clr <- as.matrix(X)
@@ -136,12 +180,21 @@ if (selecting) {
   # PCA on X_clr, each taxon centred and scaled to unit variance, so that no
   # taxon dominates the axes by its spread alone.
   pca <- prcomp(X_clr, scale. = TRUE)
+
+  # Name the taxa as step 07 and the importance figures of step 19 do: the
+  # label in step 05's feature_name_map (the original name; at ASV level the
+  # ID with the last two named ranks) instead of the sanitised model column
+  # name. Only the row names of the loadings change (shown in the
+  # contribution chart and the printed lines); positions and variances stay.
+  pca_feature_labels <- stats::setNames(feature_name_map$feature_label,
+                                        feature_name_map$feature_model)
+  rownames(pca$rotation) <- label_features(rownames(pca$rotation), pca_feature_labels)
   
   # Scree plot: the share of the variance on each of the first 10 components.
   # Every figure here is drawn with print(): inside an if-block R draws only
-  # what it is told to print. fviz_eig() and fviz_contrib() come from
-  # factoextra, the other figures from ggplot2 (tidyverse); both attached in
-  # step 02.
+  # what it is told to print. fviz_eig() comes from factoextra (also used
+  # by plot_pca_contributions() below), the other figures from ggplot2
+  # (tidyverse); both attached in step 02.
   print(fviz_eig(pca, addlabels = TRUE))
   
   # The samples on PC1 and PC2, coloured by class; the axis titles give the
@@ -167,13 +220,10 @@ if (selecting) {
       )
   )
   
-  # The 10 taxa contributing most to PC1 and PC2 together.
-  print(fviz_contrib(
-    pca,
-    choice = "var",
-    axes = 1:2,
-    top = 10
-  ))
+  # The 10 taxa contributing most to PC1 and PC2 together, as horizontal
+  # bars so long labels show in full (plot_pca_contributions(),
+  # R/tabflux_figure_helpers.R).
+  print(plot_pca_contributions(pca, top = 10))
   
   # How many components reach 90 % of the variance: a rough count of the
   # independent directions of variation the selected taxa carry. Printed,
@@ -188,7 +238,9 @@ if (selecting) {
       "\n")
   
   # Elbow plot: the cumulative share of the variance against the number of
-  # components (elbow_df: one row per component).
+  # components (elbow_df: one row per component). The axis gets about five
+  # whole-number ticks (whole_number_breaks(), R/tabflux_figure_helpers.R),
+  # not one per component.
   elbow_df <-
     data.frame(
       Num_Components = 1:length(cumulative_prop_var),
@@ -207,9 +259,7 @@ if (selecting) {
         color = "dodgerblue3",
         linetype = "dashed"
       ) +
-      scale_x_continuous(breaks = seq(1, length(
-        cumulative_prop_var
-      ), 1)) +
+      scale_x_continuous(breaks = whole_number_breaks) +
       theme_bw() +
       labs(
         title = "Elbow plot of PCA components",
@@ -219,19 +269,15 @@ if (selecting) {
       )
   )
   
-  # For each component, the taxon with the largest loading (its weight in the
-  # component, sign ignored), printed one line per component. pca$rotation
-  # holds the loadings: one row per taxon, one column per component.
-  loadings <- pca$rotation
-  
-  variables <- rownames(loadings)  # the taxon names
-  max_loadings <-
-    apply(abs(loadings), 2, function(x)
-      variables[which.max(x)])
-  
-  for (i in 1:ncol(loadings)) {
-    cat(paste0("Most important variable for PC", i, ": ", max_loadings[i]),
-        "\n")
+  # For each of the first components, the taxon with the largest loading
+  # (its weight in the component, sign ignored), one printed line each.
+  # pca$rotation holds the loadings: one row per taxon, one column per
+  # component. Only the components up to num_components (90 % of the
+  # variance) are listed, at most 10: the later ones carry almost no
+  # variance (pca_top_taxon_lines(), R/tabflux_figure_helpers.R).
+  top_taxon_lines <- pca_top_taxon_lines(pca$rotation, num_components, max_components = 10)
+  for (line in top_taxon_lines) {
+    cat(line, "\n")
   }
   
   # t-SNE on the same matrix as the PCA: a non-linear map that keeps similar

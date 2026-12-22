@@ -18,13 +18,24 @@
 #   1-5    prediction sets on a toy task (4 sites, kknn): pooling the outer
 #          folds, per-sample table, bootstrap intervals, summary, fold
 #          spread, ROC and calibration points, plots;
-#   6      per_class_recall_table() on a table with a known answer;
+#   6      per_class_recall_table() on a table with a known answer, and the
+#          note when pooled and per-fold balanced accuracy differ;
 #   7-11   SHAP: stored reference predictions, one seed per explained sample,
 #          when saved SHAP values may be reused;
 #   12-13  the functions sent to worker processes give the same values there
 #          as in this R session;
 #   14-16  worker processes: stopped however the work ends, one thread each,
-#          no more than the cores, the size limit on what they receive.
+#          no more than the cores, the size limit on what they receive;
+#   17     class labels that are not R names ("root rot") keep their names
+#          in the SHAP results, the SHAP figure and permutation importance;
+#   18     the benchmark-vs-test dumbbell figures keep bars and dots above 1;
+#   19     the ROC figure draws no curve for a fold that holds one class;
+#   20-22  benchmark scores (R/tabflux_scoring_helpers.R and step 14): F1 = 0
+#          when no positive is found, fairness gaps from pooled predictions
+#          and groups with enough samples, the warning or note on folds whose
+#          fold means mislead;
+#   23     majority_fold_label(): one label per sample under repeated
+#          designs, a tie decided by the probabilities, not the alphabet.
 # Run from the repository root (tabflux-r environment, or the image):
 #   Rscript tests/test_prediction_helpers.R
 #   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 Rscript tests/test_prediction_helpers.R
@@ -50,7 +61,7 @@ source(file.path("R", "tabflux_evaluation_helpers.R"))
 source(file.path("R", "tabflux_prediction_helpers.R"))
 source(file.path("R", "tabflux_training_helpers.R"))   # stand_in_log_messages, for build_predict_probabilities()
 # ok(): stop the script when a check fails, else print "PASS: <label>".
-# Sections 1-5 use it; the later sections call stopifnot() and cat() directly.
+# Sections 1-5 and 20-23 use it; the others call stopifnot() and cat() directly.
 ok <- function(label, cond) { stopifnot(cond); cat("PASS:", label, "\n") }
 
 # ── toy data: 4 sites, binary target with signal ─────────────────────────────
@@ -188,14 +199,16 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
   ok("dumbbell works without a ci table", inherits(d0$by_metric, "ggplot"))
 }
 
-# ── 6. per_class_recall_table(): the benchmark number taken apart ────────────
+# ── 6. per_class_recall_table(): balanced accuracy taken apart ───────────────
 # Balanced accuracy is the mean of the per-class recalls, so one number can
 # hide a class a model never gets right. per_class_recall_table() (through
 # the summary of steps 14 and 15, and in step 18) shows each class's recall
 # per method. A hand-built table with a known answer: ranger gets every
 # "case" and half the "control"s (recall 1.0 / 0.5); tabpfn, like a
 # majority-class predictor, never says "control" (1.0 / 0.0). The last row
-# must show each column's mean (0.75 and 0.5).
+# must show each column's mean (0.75 and 0.5), labelled as the balanced
+# accuracy of the pooled predictions: on the out-of-fold set the benchmark
+# table averages the folds instead, a different number.
 pc <- data.frame(
   method = rep(c("ranger", "tabpfn"), each = 6),
   truth = rep(c(rep("case", 4), rep("control", 2)), 2),
@@ -204,7 +217,7 @@ pc <- data.frame(
   stringsAsFactors = FALSE
 )
 tab <- per_class_recall_table(pc)
-stopifnot(nrow(tab) == 3, tab$class[nrow(tab)] == "mean (= balanced accuracy)")
+stopifnot(nrow(tab) == 3, tab$class[nrow(tab)] == "mean (pooled balanced accuracy)")
 cat("PASS: per_class_recall_table returns one row per class plus a mean row\n")
 stopifnot(identical(tab$n[tab$class == "case"], 4L), identical(tab$n[tab$class == "control"], 2L))
 cat("PASS: class sizes are counted once, not once per method\n")
@@ -226,6 +239,21 @@ stopifnot(identical(per_class_recall_table(pc_na)$n, per_class_recall_table(pc)$
 cat("PASS: rows without a truth label are dropped\n")
 stopifnot(is.null(per_class_recall_table(pc[0, ])), is.null(per_class_recall_table(NULL)))
 cat("PASS: an empty or missing table gives NULL instead of failing\n")
+# pooled_balanced_accuracy_note() (step 14): when the best model's pooled
+# balanced accuracy (the mean row) and its benchmark value (the mean over
+# folds) differ by more than 0.01, a note gives both numbers and the reason;
+# when they agree, or the pooled value is missing, there is no note.
+pooled_metrics <- data.frame(method = c("Random Forest", "TabPFN"), learner_id = c("ranger", "tabpfn"),
+                             `balanced accuracy` = c(0.750, 0.700), check.names = FALSE)
+differ_note <- pooled_balanced_accuracy_note(pooled_metrics, "ranger", "Random Forest", 0.800)
+stopifnot(is.character(differ_note),
+          grepl("Random Forest", differ_note, fixed = TRUE),
+          grepl("0.750", differ_note, fixed = TRUE), grepl("0.800", differ_note, fixed = TRUE),
+          grepl("classes present in its test part", differ_note, fixed = TRUE))
+stopifnot(is.null(pooled_balanced_accuracy_note(pooled_metrics, "ranger", "Random Forest", 0.755)),
+          is.null(pooled_balanced_accuracy_note(NULL, "ranger", "Random Forest", 0.800)),
+          is.null(pooled_balanced_accuracy_note(pooled_metrics, "glmnet", "GLM", 0.800)))
+cat("PASS: a note gives the pooled and the per-fold balanced accuracy when they differ by more than 0.01, none otherwise\n")
 
 # ── 7. cache_reference_predictions(): fewer model calls, same SHAP values ────
 # Step 19 wraps its prediction function in cache_reference_predictions(), so
@@ -298,8 +326,10 @@ model_calls <- 0L
 stored <- stored_reference_prediction(fresh_cached, list())
 again <- fresh_cached(list(), toy_x)
 fresh_counter <- attr(fresh_cached, "counter")
+# The store keeps a data frame; what iml gets is the same numbers as a
+# matrix (section 17 says why).
 stopifnot(model_calls == 1L, fresh_counter$model_calls == 1L, fresh_counter$reused_calls == 1L,
-          identical(stored, again), identical(stored, expected_prob))
+          identical(as.matrix(stored), again), identical(stored, expected_prob))
 cat("PASS: stored_reference_prediction() predicts the reference once; later requests reuse it\n")
 
 # ── 9. one seed per explained sample ─────────────────────────────────────────
@@ -651,6 +681,10 @@ stopifnot(identical(stopped, "a forced error while the workers are up"), length(
 cat("PASS: when the work stops with an error, the error comes through, the plan is sequential and the workers have stopped\n")
 # (3) The interrupt: a forked copy of this R process (parallel::mcparallel())
 # waits 5 s, while the workers sleep for a minute, then sends the interrupt.
+# The workers start well within those 5 s, so their ids are recorded first;
+# length(seen$pids) == 2 checks this. Without it, an interrupt that came
+# before the workers were up would leave seen$pids empty, and "no recorded
+# worker still running" would pass without having looked at any worker.
 seen$pids <- NULL
 main_pid <- Sys.getpid()
 invisible(parallel::mcparallel({ Sys.sleep(5); tools::pskill(main_pid, tools::SIGINT); NULL }, detached = TRUE))
@@ -660,8 +694,8 @@ interrupted <- suppressWarnings(tryCatch(with_importance_workers(2L, {
   "not interrupted"
 }), interrupt = function(i) "interrupted", error = function(e) "interrupted"))   # suppressWarnings(): future.apply's "Caught FutureInterruptError"
 Sys.sleep(2)
-stopifnot(identical(interrupted, "interrupted"), inherits(future::plan(), "sequential"),
-          !any(vapply(seen$pids, process_running, logical(1))))
+stopifnot(identical(interrupted, "interrupted"), length(seen$pids) == 2,
+          inherits(future::plan(), "sequential"), !any(vapply(seen$pids, process_running, logical(1))))
 cat("PASS: when the work is interrupted, the plan is sequential and the workers have stopped\n")
 # One thread per worker: with_importance_workers() starts each worker with
 # OMP_NUM_THREADS and OPENBLAS_NUM_THREADS set to "1", so that data.table
@@ -793,6 +827,368 @@ stopifnot(grepl("Will not launch future", refused_second_check, fixed = TRUE),
           grepl("The total size of", refused_first_check, fixed = TRUE),
           inherits(future::plan(), "sequential"))
 cat("PASS: both of future's refusals become an error that names the work, execution.future_globals_max_gb and the sizes\n")
+
+# ── 17. class labels that are not R names keep their names in iml ──────────
+# Class labels in real metadata often contain a space, a hyphen, a "+" or
+# start with a digit ("root rot", "1-day"). iml cleans up every answer of the
+# prediction function step 19 gives it: a data frame's column names become R
+# names ("root rot" -> "root.rot"), a matrix's are put back as they were.
+# cache_reference_predictions() therefore hands iml a matrix. Claims, on a
+# binary and on a three-class target, through the functions step 19 uses
+# (build_predict_probabilities(), cache_reference_predictions(), iml's
+# Predictor, build_explain_sample()):
+#   1. the classes in the SHAP results are the task's own labels, so the
+#      SHAP tables use the same class names as every other table;
+#   2. binary: the per-class SHAP figure draws the panel of the positive
+#      class ("root rot"), not the alphabetically first class;
+#   3. permutation importance (loss "ce") runs; with renamed classes iml
+#      stops, because its predicted classes no longer match the true ones.
+source(file.path("R", "tabflux_figure_helpers.R"))   # shap_class_summary(), plot_shap_by_class()
+# odd_label_run(): a small task with the given class labels (40 samples per
+# class, two taxa that separate the classes, one of noise), a kknn model,
+# and iml's SHAP values of three samples and permutation importance (2
+# shuffles per taxon), set up as step 19 sets them up. Returns the SHAP
+# results with a value_model column (the taxon's value, as step 19 adds it
+# before shap_class_summary()), and the permutation results or the error.
+odd_label_run <- function(class_labels) {
+  set.seed(17)
+  n_per_class <- 40L
+  truth <- factor(rep(class_labels, each = n_per_class), levels = class_labels)
+  class_index <- as.integer(truth)
+  odd_dt <- data.table(
+    taxon_a = rnorm(length(truth)) + 2 * class_index,
+    taxon_b = rnorm(length(truth)) - class_index,
+    taxon_c = rnorm(length(truth)),
+    target = truth
+  )
+  odd_task <- as_task_classif(odd_dt, target = "target", id = "odd_labels")
+  odd_model <- lrn("classif.kknn", predict_type = "prob", k = 7)$train(odd_task)
+  # The inputs step 19 builds: taxon columns, a one-row template with the
+  # target as a factor of the training classes, the column roles.
+  odd_features <- odd_task$feature_names
+  odd_template <- as.data.frame(odd_task$data()[1, , drop = FALSE])
+  odd_template$target <- factor(odd_template$target, levels = odd_task$class_names)
+  odd_predict <- build_predict_probabilities(odd_features, odd_template, odd_task$class_names,
+                                             odd_task$col_roles, stand_in_log_messages)
+  odd_x <- as.data.frame(odd_task$data(cols = odd_features))
+  odd_cached <- cache_reference_predictions(odd_predict, odd_x)
+  odd_predictor <- Predictor$new(model = odd_model, data = odd_x, y = odd_task$truth(),
+                                 predict.function = odd_cached, type = "prob")
+  invisible(stored_reference_prediction(odd_cached, odd_model))
+  # SHAP: three samples, one from each end and one from the middle.
+  explain_one <- build_explain_sample(odd_predictor, odd_x, odd_task$row_ids, 10L, 42L, odd_cached)
+  explained <- c(1L, n_per_class + 1L, length(truth))
+  shap_parts <- lapply(explained, function(i) explain_one(i)$results)
+  shap_results <- dplyr::bind_rows(shap_parts)
+  shap_results$value_model <- odd_x[cbind(shap_results$sample_id, match(shap_results$feature, odd_features))]
+  # Permutation importance, as step 19 runs it (fewer shuffles), in this R
+  # process ("sequential": no worker processes).
+  future::plan(future::sequential)
+  set.seed(42L + 400L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+  perm_results <- tryCatch(
+    FeatureImp$new(odd_predictor, loss = "ce", n.repetitions = 2, compare = "difference")$results,
+    error = function(e) e)
+  list(shap = shap_results, perm = perm_results)
+}
+# Binary target: "root rot" (the positive class) and "healthy".
+binary_labels <- c("root rot", "healthy")
+binary_run <- odd_label_run(binary_labels)
+stopifnot(setequal(unique(as.character(binary_run$shap$class)), binary_labels))
+cat("PASS: binary target: the SHAP results keep the class labels 'root rot' and 'healthy'
+")
+binary_summary <- shap_class_summary(binary_run$shap)
+binary_plot <- plot_shap_by_class(binary_summary, method_label = "K-Nearest Neighbor",
+                                  positive_class = "root rot")
+stopifnot(identical(unique(as.character(binary_plot$data$class)), "root rot"))
+cat("PASS: binary target: the per-class SHAP figure draws the positive class 'root rot'
+")
+stopifnot(is.data.frame(binary_run$perm), nrow(binary_run$perm) == 3L)
+cat("PASS: binary target: permutation importance runs with a class label that has a space
+")
+# Three classes, each label something R would rename.
+multi_labels <- c("cultivated lettuce", "1-day", "a+b")
+multi_run <- odd_label_run(multi_labels)
+stopifnot(setequal(unique(as.character(multi_run$shap$class)), multi_labels),
+          is.data.frame(multi_run$perm))
+cat("PASS: three classes: the SHAP results keep 'cultivated lettuce', '1-day' and 'a+b', and permutation importance runs
+")
+
+# ── 18. plot_dumbbell(): nothing dropped above 1 ────────────────────────────
+# Steps 16 and 18 compare the benchmark with a test set in two dumbbell
+# figures. A benchmark mean + 1 SD often passes 1 (AUC 0.97 +/- 0.05), and
+# log-loss is often above 1 (chance on three classes is ln 3 = 1.10). An x
+# axis fixed at 0 to 1 made ggplot2 drop those bars and dots, the bars
+# without a warning. Claims, on hand-made tables of two methods and three
+# metrics (four of the six SD bars pass 1, one log-loss is above 1):
+#   1. both figures keep every green SD bar, magenta interval, grey line and
+#      both dots, with no NA position;
+#   2. in the figure by metric only the log-loss panel widens past 1;
+#      the accuracy panel stays at about 0 to 1.
+if (requireNamespace("ggplot2", quietly = TRUE)) {
+  db_bench <- data.frame(method = c("GLM", "Random Forest"), learner_id = c("glmnet", "ranger"),
+                         accuracy = c(0.90, 0.85), auc = c(0.97, 0.93), logloss = c(0.40, 1.45),
+                         check.names = FALSE)
+  db_test <- data.frame(method = c("GLM", "Random Forest"), learner_id = c("glmnet", "ranger"),
+                        accuracy = c(0.80, 0.75), auc = c(0.90, 0.88), logloss = c(0.60, 1.80),
+                        check.names = FALSE)
+  db_spread <- data.frame(method = rep(c("GLM", "Random Forest"), each = 3),
+                          metric = rep(c("accuracy", "auc", "logloss"), 2),
+                          sd = c(0.05, 0.10, 0.20, 0.20, 0.10, 0.30))
+  db_ci <- data.frame(method = rep(c("GLM", "Random Forest"), each = 3),
+                      metric = rep(c("accuracy", "auc", "logloss"), 2),
+                      ci_low = c(0.70, 0.80, 0.40, 0.65, 0.78, 1.50),
+                      ci_high = c(0.90, 0.98, 0.80, 0.85, 0.96, 2.10))
+  # layer_rows_kept(): for each of the five drawn layers of a built figure
+  # (bars, line, dots; the empty layer that only widens the axis is left
+  # out), are all six method x metric rows there, with every x position
+  # known?
+  layer_rows_kept <- function(plot) {
+    built <- ggplot2::ggplot_build(plot)
+    drawn <- vapply(plot$layers, function(layer) !inherits(layer$geom, "GeomBlank"), logical(1))
+    kept <- vapply(built$data[drawn], function(layer) {
+      x_cols <- intersect(c("x", "xend"), names(layer))
+      nrow(layer) == 6L && !anyNA(layer[, x_cols])
+    }, logical(1))
+    sum(drawn) == 5L && all(kept)
+  }
+  db_warnings <- character(0)
+  db_plots <- withCallingHandlers(
+    plot_dumbbell(db_bench, db_spread, db_test, db_ci, test_label = "Internal test"),
+    warning = function(w) {
+      db_warnings <<- c(db_warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+  by_method_ok <- withCallingHandlers(layer_rows_kept(db_plots$by_method), warning = function(w) {
+    db_warnings <<- c(db_warnings, conditionMessage(w)); invokeRestart("muffleWarning")
+  })
+  by_metric_ok <- withCallingHandlers(layer_rows_kept(db_plots$by_metric), warning = function(w) {
+    db_warnings <<- c(db_warnings, conditionMessage(w)); invokeRestart("muffleWarning")
+  })
+  stopifnot(by_method_ok, by_metric_ok, length(db_warnings) == 0L)
+  cat("PASS: dumbbell figures keep every bar, line and dot above 1, with no warning\n")
+  # The x range of each panel of the figure by metric, by panel name.
+  metric_layout <- ggplot2::ggplot_build(db_plots$by_metric)$layout
+  panel_names <- as.character(metric_layout$layout$metric[order(metric_layout$layout$PANEL)])
+  panel_upper <- vapply(metric_layout$panel_params, function(pp) pp$x.range[2], numeric(1))
+  names(panel_upper) <- panel_names
+  stopifnot(panel_upper[["logloss"]] >= 2.1, panel_upper[["accuracy"]] < 1.2)
+  cat("PASS: in the figure by metric only the log-loss panel widens past 1\n")
+}
+
+# ── 19. roc_curves_by_fold(): no curve for a fold with one class ───────────
+# Under LODO a held-out group can hold samples of one class only. Such a fold
+# has no ROC curve; drawn as one, it would be a diagonal that looks like a
+# fold scored at chance (step 14's ROC figure). Claim: on the LODO results of
+# the toy task with one fold cut down to its "case" samples, that fold is
+# left out, with no row of missing points, and the other folds and the
+# pooled curve stay.
+one_class_results <- data.table::copy(res_lodo)
+fold_one_prediction <- one_class_results$prediction[[1]]$clone(deep = TRUE)
+case_rows <- fold_one_prediction$row_ids[as.character(fold_one_prediction$truth) == "case"]
+one_class_results$prediction[[1]] <- fold_one_prediction$filter(case_rows)
+one_class_curves <- roc_curves_by_fold(one_class_results, "kknn", "case")
+stopifnot(setequal(unique(one_class_curves$fold), c("2", "3", "4", "pooled")),
+          !anyNA(one_class_curves$fpr), !anyNA(one_class_curves$tpr))
+cat("PASS: ROC by fold leaves out a fold whose test part holds one class\n")
+
+# ── 20. F1 is 0, not missing, when no positive is found ──────────────────────
+# score_base_metrics() (R/tabflux_scoring_helpers.R) scores every fold, the
+# pooled set and the test sets. When a test set holds positives but no sample
+# is called positive, F1 = 2 TP / (2 TP + FP + FN) = 0; mlr3 gives NaN there
+# (precision is undefined), and the fold mean of the benchmark table would
+# leave such a fold out and overstate F1. Without positives in the test set
+# F1 stays undefined. The positive class is the first class level, as
+# task$positive sets it in step 09.
+# binary_prediction(): a prediction from truth and response labels, with
+# probabilities that follow the response.
+binary_prediction <- function(truth, response) {
+  levels_pn <- c("pos", "neg")
+  prob_pos <- ifelse(response == "pos", 0.8, 0.2)
+  mlr3::PredictionClassif$new(
+    row_ids = seq_along(truth),
+    truth = factor(truth, levels = levels_pn),
+    response = factor(response, levels = levels_pn),
+    prob = cbind(pos = prob_pos, neg = 1 - prob_pos)
+  )
+}
+f1_measures <- c("classif.fbeta", "classif.precision", "classif.recall")
+missed_all <- score_base_metrics(binary_prediction(c("pos", "pos", "neg", "neg"), rep("neg", 4)), f1_measures)
+no_positives <- score_base_metrics(binary_prediction(rep("neg", 4), rep("neg", 4)), f1_measures)
+found_one <- score_base_metrics(binary_prediction(c("pos", "pos", "neg", "neg"), c("pos", "neg", "neg", "neg")), f1_measures)
+ok("F1 = 0 when positives exist and none is called positive (precision stays undefined)",
+   identical(missed_all[["classif.fbeta"]], 0) && is.na(missed_all[["classif.precision"]]) &&
+     missed_all[["classif.recall"]] == 0)
+ok("F1 stays undefined without positives in the test set, and is mlr3's own value otherwise",
+   is.na(no_positives[["classif.fbeta"]]) && isTRUE(all.equal(found_one[["classif.fbeta"]], 2 / 3)))
+
+# ── 21. fairness gaps: pooled, and only groups with enough samples ──────────
+# The fairness gaps (dataset.pta, binary targets) compare the true-positive
+# rate, false-positive rate and balanced accuracy of the PTA groups. Two
+# rules keep a gap from being set by noise:
+#   - a group's rate counts only with at least fairness_min_class_n (5)
+#     distinct samples of the class it is computed on; repeated predictions
+#     of the same sample (repeated_cv, subsampling) do not count twice;
+#   - the benchmark's gaps are computed once on each method's pooled
+#     out-of-fold predictions, not averaged over folds (a fold holds few
+#     samples of each group).
+# A hand-made prediction: groups G1 and G2 with 10 positives and 10
+# negatives each, group G3 with 1 of each. G1 finds 8 of its positives, G2
+# 6; G3 misses its one positive and calls its negative positive. Counted, G3
+# would set the TPR gap to 0.8 and the FPR gap to 1; left out, the gaps come
+# from G1 and G2 only: TPR 0.8 - 0.6 = 0.2, FPR 0.1 - 0.0 = 0.1.
+fair_truth <- c(rep("pos", 10), rep("neg", 10), rep("pos", 10), rep("neg", 10), "pos", "neg")
+fair_response <- c(rep("pos", 8), rep("neg", 2), "pos", rep("neg", 9),
+                   rep("pos", 6), rep("neg", 4), rep("neg", 10),
+                   "neg", "pos")
+fair_groups <- c(rep("G1", 20), rep("G2", 20), "G3", "G3")
+fair_pred <- binary_prediction(fair_truth, fair_response)
+fair_lookup <- setNames(fair_groups, as.character(seq_along(fair_groups)))
+fair_gaps <- compute_fairness_gaps(fair_pred, NULL, "pos", pta_lookup = fair_lookup)
+ok("a PTA group with fewer than 5 samples of a class is left out of that class's gap",
+   isTRUE(all.equal(fair_gaps[["fairness.tpr"]], 0.2)) && isTRUE(all.equal(fair_gaps[["fairness.fpr"]], 0.1)) &&
+     isTRUE(all.equal(fair_gaps[["fairness.bacc"]], abs((0.8 + 0.9) / 2 - (0.6 + 1.0) / 2))))
+# Distinct samples: a group of 2 positives and 2 negatives predicted in three
+# repeats (12 predictions) still has 2 of each and stays out, so with one
+# other group no gap is left.
+repeat_truth <- c(rep("pos", 6), rep("neg", 6), "pos", "pos", "neg", "neg")
+repeat_pred <- binary_prediction(repeat_truth, repeat_truth)
+small_and_big <- c(rep("big", 12), rep("small", 4))
+repeat_lookup <- setNames(small_and_big, as.character(seq_along(small_and_big)))
+repeated_pred <- do.call(c, list(repeat_pred, repeat_pred, repeat_pred, keep_duplicates = TRUE))
+repeated_stats <- fairness_group_stats(repeated_pred, NULL, "pos", pta_lookup = repeat_lookup)
+ok("group sizes count distinct samples, not repeated predictions",
+   length(repeated_pred$row_ids) == 3 * length(repeat_truth) &&
+     repeated_stats$n_pos[repeated_stats$pta == "small"] == 2 &&
+     all(is.na(compute_fairness_gaps(repeated_pred, NULL, "pos", pta_lookup = repeat_lookup))))
+# The note step 14 prints names the groups left out and the gaps they miss.
+fair_note <- fairness_gap_note(fairness_group_stats(fair_pred, NULL, "pos", pta_lookup = fair_lookup), "pos")
+ok("the fairness note says how the gaps are computed and lists the groups left out",
+   grepl("pooled out-of-fold predictions", fair_note, fixed = TRUE) &&
+     grepl("G3 (1 'pos', 1 other: left out of TPR, FPR, balanced accuracy)", fair_note, fixed = TRUE) &&
+     !grepl("G1 (", fair_note, fixed = TRUE))
+# The groups left out are listed in alphabetical order, whatever the order of
+# the predictions: add a second small group, G0 (1 positive, 1 negative),
+# after G3 and check that the note lists G0 first.
+sorted_truth <- c(fair_truth, "pos", "neg")
+sorted_response <- c(fair_response, "pos", "neg")
+sorted_groups <- c(fair_groups, "G0", "G0")
+sorted_lookup <- setNames(sorted_groups, as.character(seq_along(sorted_groups)))
+sorted_note <- fairness_gap_note(fairness_group_stats(binary_prediction(sorted_truth, sorted_response), NULL, "pos",
+                                                      pta_lookup = sorted_lookup), "pos")
+position_g0 <- regexpr("G0 (", sorted_note, fixed = TRUE)
+position_g3 <- regexpr("G3 (", sorted_note, fixed = TRUE)
+ok("the groups left out are listed in alphabetical order",
+   position_g0 > 0 && position_g3 > 0 && position_g0 < position_g3)
+# Pooled, not per fold: on the LODO folds of the toy task each fold tests one
+# site, so with the site as PTA a fold has a single group and no gap; the
+# mean of per-fold gaps was therefore NA. aggregate_benchmark_scores() must
+# give the gaps of the pooled predictions instead, as the last three columns.
+site_lookup <- group_lookup
+bench_fair <- aggregate_benchmark_scores(res_lodo, lapply(measures, msr), task, "case",
+                                         fairness_active = TRUE, pta_lookup = site_lookup)
+pooled_fair <- compute_fairness_gaps(pool_outer_predictions(res_lodo, "kknn"), task, "case", pta_lookup = site_lookup)
+ok("benchmark fairness gaps come from the pooled out-of-fold predictions, after the fold means",
+   identical(tail(names(bench_fair), 3), c("fairness.fpr", "fairness.tpr", "fairness.bacc")) &&
+     !is.na(bench_fair$fairness.fpr) &&
+     isTRUE(all.equal(unlist(bench_fair[1, c("fairness.fpr", "fairness.tpr", "fairness.bacc")]), pooled_fair)) &&
+     isTRUE(all.equal(bench_fair$classif.bacc,
+                      aggregate_benchmark_scores(res_lodo, lapply(measures, msr), task, "case")$classif.bacc)))
+
+# ── 22. folds whose fold means mislead: warning or note ──────────────────────
+# fold_mean_problems() (step 14) looks at each outer fold's test part (the
+# class_counts column of fold_metrics) and at how many folds each metric has
+# a value in (fold_metric_spread()):
+#   - a fold of one class or one sample, or a metric with no value in some
+#     folds: a warning that points to the pooled out-of-fold metrics;
+#   - a multi-class fold that lacks some classes: a note with each method's
+#     pooled balanced accuracy;
+#   - folds that hold every class: neither.
+# toy_fold_metrics(): a per-fold table as step 14 labels it, one method.
+toy_fold_metrics <- function(n_test, class_counts, bacc, f1 = NULL) {
+  out <- data.frame(method = "Random Forest", iteration = seq_along(n_test), n_test = n_test,
+                    class_counts = class_counts, `balanced accuracy` = bacc, check.names = FALSE)
+  if (!is.null(f1)) out$f1 <- f1
+  out
+}
+clean_folds <- toy_fold_metrics(c(8, 8, 8), rep("Diseased=4; Healthy=4", 3), c(0.8, 0.7, 0.9), f1 = c(0.8, 0.6, 0.9))
+one_class_folds <- toy_fold_metrics(c(8, 8, 8), c("Diseased=4; Healthy=4", "Diseased=0; Healthy=8", "Diseased=4; Healthy=4"),
+                                    c(0.8, 1.0, 0.9), f1 = c(0.8, NA, 0.9))
+one_sample_folds <- toy_fold_metrics(c(1, 1, 1), c("Diseased=1; Healthy=0", "Diseased=0; Healthy=1", "Diseased=0; Healthy=1"),
+                                     c(1, 0, 1))
+some_class_folds <- toy_fold_metrics(c(9, 9, 9), c("a=3; b=3; c=3", "a=4; b=5; c=0", "a=3; b=3; c=3"), c(0.8, 0.6, 0.7))
+# Both classes in every fold, but F1 has no value in one fold (e.g. no sample
+# called positive there): a warning about that only.
+missing_only_folds <- toy_fold_metrics(c(8, 8, 8), rep("Diseased=4; Healthy=4", 3), c(0.8, 0.5, 0.9),
+                                       f1 = c(0.8, NA, 0.9))
+# A three-class target with one single-class fold: AUC is not scored there.
+multi_one_class_folds <- toy_fold_metrics(c(9, 9, 9), c("a=3; b=3; c=3", "a=9; b=0; c=0", "a=3; b=3; c=3"),
+                                          c(0.8, 1.0, 0.7))
+pooled_toy <- data.frame(method = "Random Forest", `balanced accuracy` = 0.55, check.names = FALSE)
+clean_problems <- fold_mean_problems(clean_folds, fold_metric_spread(clean_folds), pooled_toy)
+one_class_problems <- fold_mean_problems(one_class_folds, fold_metric_spread(one_class_folds), pooled_toy)
+one_sample_problems <- fold_mean_problems(one_sample_folds, fold_metric_spread(one_sample_folds), pooled_toy)
+some_class_problems <- fold_mean_problems(some_class_folds, fold_metric_spread(some_class_folds), pooled_toy)
+missing_only_problems <- fold_mean_problems(missing_only_folds, fold_metric_spread(missing_only_folds), pooled_toy)
+multi_one_class_problems <- fold_mean_problems(multi_one_class_folds, fold_metric_spread(multi_one_class_folds), pooled_toy)
+ok("folds that hold every class: no warning and no note",
+   is.null(clean_problems$warning) && is.null(clean_problems$note))
+ok("a single-class fold and a metric missing in a fold: a warning naming both and pointing to oof_metrics.csv",
+   grepl("1 of 3 outer folds test a single class (folds 2)", one_class_problems$warning, fixed = TRUE) &&
+     grepl("Random Forest f1 (2 of 3 folds)", one_class_problems$warning, fixed = TRUE) &&
+     grepl("metrics/oof_metrics.csv", one_class_problems$warning, fixed = TRUE) &&
+     is.null(one_class_problems$note))
+ok("single-sample folds (outer loo without groups): a warning that says what to change",
+   grepl("3 of 3 outer folds test a single sample", one_sample_problems$warning, fixed = TRUE) &&
+     grepl("set dataset.group, or use evaluation.outer: cv", one_sample_problems$warning, fixed = TRUE) &&
+     !grepl("Single-class folds come from", one_sample_problems$warning, fixed = TRUE))
+ok("a metric missing in some folds only: a warning without the one-class and one-sample sentences",
+   grepl("Random Forest f1 (2 of 3 folds)", missing_only_problems$warning, fixed = TRUE) &&
+     !grepl("In a fold with one class", missing_only_problems$warning, fixed = TRUE) &&
+     !grepl("folds come from", missing_only_problems$warning, fixed = TRUE))
+ok("a single-class fold of a multi-class target: AUC is not named",
+   grepl("1 of 3 outer folds test a single class (folds 2)", multi_one_class_problems$warning, fixed = TRUE) &&
+     !grepl("AUC", multi_one_class_problems$warning, fixed = TRUE) &&
+     grepl("AUC, PR AUC", one_class_problems$warning, fixed = TRUE))
+ok("a multi-class fold that lacks a class: a note with the pooled balanced accuracy, no warning",
+   is.null(some_class_problems$warning) &&
+     grepl("1 of 3 outer folds test only some of the 3 classes", some_class_problems$note, fixed = TRUE) &&
+     grepl("Random Forest 0.550", some_class_problems$note, fixed = TRUE))
+
+# ── 23. majority_fold_label(): a tie between fold labels ─────────────────────
+# Under repeated_cv or subsampling a sample can be tested by several folds,
+# and step 14 gives it the label most of them gave (predictions.csv, the
+# prediction overview). With an even split, the tie must go to the class its
+# averaged probabilities favour (divided by the class's training share under
+# the class-prior correction), not to the class whose name sorts first.
+# Two classes; "Diseased" sorts before "Healthy". Training shares 0.4 / 0.6.
+two_weights <- c(Diseased = 0.4, Healthy = 0.6)
+ok("a clear majority wins, whatever the probabilities",
+   majority_fold_label(c("Healthy", "Healthy", "Diseased"),
+                       c(Diseased = 0.9, Healthy = 0.1), two_weights) == "Healthy")
+ok("one fold, one label: that label",
+   majority_fold_label("Diseased", c(Diseased = 0.2, Healthy = 0.8), two_weights) == "Diseased")
+# A tie with mean P(Diseased) 0.45 / P(Healthy) 0.55: without the
+# correction (weights 1) Healthy has the larger probability and wins; the
+# alphabetical rule would have said Diseased.
+ok("a tie goes to the larger mean probability, not the first name (no correction)",
+   majority_fold_label(c("Diseased", "Healthy"), c(Diseased = 0.45, Healthy = 0.55),
+                       c(Diseased = 1, Healthy = 1)) == "Healthy")
+# With the correction P(Diseased) 0.45 is above its training share 0.4, so
+# Diseased wins (0.45 / 0.4 > 0.55 / 0.6), as each fold would decide.
+ok("a tie under the class-prior correction: probability over training share",
+   majority_fold_label(c("Healthy", "Diseased"), c(Diseased = 0.45, Healthy = 0.55),
+                       two_weights) == "Diseased")
+# Three classes tied one vote each (three repeats): the largest mean
+# probability wins; a class with fewer votes is never chosen, even with a
+# higher probability.
+three_probs <- c(dairy = 0.2, fish = 0.3, meat = 0.5)
+three_weights <- c(dairy = 1, fish = 1, meat = 1)
+ok("a three-way tie goes to the largest mean probability",
+   majority_fold_label(c("dairy", "fish", "meat"), three_probs, three_weights) == "meat")
+ok("only the tied top classes compete",
+   majority_fold_label(c("dairy", "fish", "dairy", "fish"), three_probs, three_weights) == "fish")
+ok("a missing probability never wins a tie",
+   majority_fold_label(c("dairy", "fish"), c(dairy = NA, fish = 0.1, meat = 0.9), three_weights) == "fish")
 
 # Reached only when every check above has passed.
 cat("\nAll prediction-helper tests passed.\n")

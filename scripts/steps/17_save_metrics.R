@@ -160,5 +160,8 @@ saveRDS(
 # the run folder): a full path would only show where the run folder sits on
 # this machine. Then the wide table, for the report.
 report_note("Saved metric exports to: ", basename(metrics_dir), "/ in the run folder")
-print(performance_metrics_wide)
+# Printed as a plain data.frame: a tibble is cut to the console width and
+# would show only the first columns (level, split, target, counts), none of
+# the scores; a data.frame wraps every column onto further lines.
+print(as.data.frame(performance_metrics_wide), row.names = FALSE)
 # ---- End of step code ----

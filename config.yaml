@@ -88,8 +88,8 @@ execution:
   # num_threads / num_jobs), so with auto the tuned settings can differ
   # between machines with different core counts: pin num_threads and
   # num_jobs to repeat a run on another machine. With more than three workers
-  # per core this R process may use, the run stops when the tuning begins
-  # (docs/workflow/learners.md, Parallelism).
+  # per core this R process may use, the run stops in Define Task (step 09),
+  # before any training (docs/workflow/learners.md, Parallelism).
   num_jobs: auto
   # Size limit (GB, default 2) of what one worker process may receive: the
   # model, the data and the functions using them. Raise it on a "globals too
@@ -121,8 +121,9 @@ dataset:
   # YOUR run label, not the TabFlux version (default "v1.0.0"). It names the
   # run folder, the reports (tabflux_<version>_<level>.html) and the
   # cross-level folder. A rerun into an existing run folder reuses the tuned
-  # models and fold predictions saved there (or stops when they no longer
-  # match the folds), so give every experiment and every test run its own.
+  # models and fold predictions saved there (or stops when they were made on
+  # other folds, other data or with other settings), so give every
+  # experiment and every test run its own.
   version: "v1"
   # The metadata column with the class labels (default "": set it; "outcome"
   # is a placeholder). Samples without a label are dropped.
@@ -159,11 +160,13 @@ dataset:
   # Binary targets: the class counted as "positive" (recall, precision,
   # specificity, AUC, the class whose SHAP panel is drawn). Default "": the
   # smaller class, or the first name alphabetically when the classes are even,
-  # so name it then. Multi-class targets: leave it empty.
+  # so name it then. Write it exactly as in the metadata (case included), in
+  # quotes; a name that is not a class stops the run in step 06. Multi-class
+  # targets: leave it empty (a value is ignored, with a note).
   positive_class: ""
 
-# The data files. Step 03 checks which paths are set, not that the files
-# exist; step 05 reads the training files, step 18 the test files. Relative
+# The data files. Step 03 checks that the files this run will read exist;
+# step 05 reads the training files, step 18 the test files. Relative
 # paths count from the project root (/work in the container); .csv.gz is read
 # directly. Layout: docs/getting-started/your-data.md.
 input:
@@ -189,7 +192,8 @@ input:
   # are scored, the others only predicted. test_counts_path needs
   # test_meta_path, and a rank needs test_taxa_path. At ASV level both sides
   # need the ASV sequences (IDs like ASV_12 differ between datasets); at SGB
-  # level step 18 stops.
+  # level it is not supported: that level stops in step 03, before its
+  # training (levels listed before it still run).
   test_counts_path: ""
   test_taxa_path: ""
   test_meta_path: ""
@@ -229,7 +233,7 @@ preprocessing:
   # Defaults 5, 1 and 1. Fractions below 1 are for quick test runs only: give
   # such a run its own dataset.version.
   min_samples_per_class: 5  # classes with fewer samples are dropped before anything is fitted
-  samples_to_keep: 1        # fraction of samples kept per class (quick tests); 1 = all
+  samples_to_keep: 1        # fraction of samples kept per class, at least min_samples_per_class (quick tests); 1 = all
   feat_to_keep: 1           # fraction of the most abundant features kept (quick tests); 1 = all
   # Class balancing of the training rows, inside every fold. "" (default) =
   # automatic: "smote" on two classes, "balance" on more; "none" = off;
@@ -263,8 +267,9 @@ preprocessing:
   # Wrapper feature selection (default true): an information-gain prefilter,
   # then recursive elimination with a random forest, keeping the smallest
   # taxon set within one standard error of the best score (on 10 training
-  # samples or fewer, an ensemble of four learners instead). Repeated inside
-  # every outer fold when evaluation.nested is true. false = filtering applies.
+  # samples or fewer, an ensemble of four learners instead, three on more
+  # than two classes). Repeated inside every outer fold when
+  # evaluation.nested is true. false = filtering applies.
   selecting: true
   # Cheaper tuners (default true): glmnet, kknn and svm score many settings
   # on small row subsamples and pass the best half on to larger ones
@@ -319,8 +324,9 @@ output:
   # results.
   dir: ""
   # Report title and author line. "" (default) = the title "Predicting
-  # <target> from <tax_level>-level profiles", with dataset.id and
-  # dataset.version in the subtitle, and no author line.
+  # <target> from <level>-level profiles" (level: ASV, SGB or the rank name),
+  # with dataset.id and dataset.version in the subtitle, and no author line.
+  # Neither may contain a backslash (\): the run stops at step 04 if one does.
   report_title: ""
   report_author: ""
 
@@ -333,16 +339,22 @@ importance:
   method: "shap"          # shap | perm (permutation importance) | none (skip the step)
   # Levels that get the step in a run through the wrapper; [] (default) =
   # every level. Here family and genus: SHAP is the slowest optional step (on
-  # TabPFN about 10 s per explained sample), so name the levels you report.
+  # TabPFN one slow prediction call per explained sample), so name the levels
+  # you report.
   levels: [family, genus]
-  # SHAP cost grows with samples explained x taxa x classes x draws. Above the
-  # cap a random subset of the training samples is explained. Defaults 100
-  # and 300.
+  # SHAP cost grows with samples explained x taxa x draws: for each explained
+  # sample the model predicts 2 x draws x taxa made-up rows, and one
+  # prediction gives every class's probability, so more classes add no rows.
+  # Above the cap a random subset of the training samples is explained.
+  # Defaults 100 and 300.
   shap_sample_size: 100     # draws per Shapley value (all but TabPFN); more = steadier, slower
   shap_max_rows: 300        # training samples explained, any learner
   # The same two for TabPFN (defaults 10 and 20). Each explained sample costs
-  # one slow call whatever the draws, so 100 samples take about 17-20 min per
-  # level. Here 25 and 100, as in the cFMD configs.
+  # one slow call, so the number of samples sets the time. On the GPU
+  # workstation (TabFlux 1.7.0) step 19 took 7.1 min for 30 samples in the
+  # amplicon demo (about 14 s per call) and 32.8 min for 100 samples in the
+  # cFMD case study (about 19 s per call). Here 25 and 100, as in the cFMD
+  # configs.
   tabpfn_shap_sample_size: 25  # draws per Shapley value for TabPFN
   tabpfn_shap_max_rows: 100    # training samples explained for TabPFN
 
@@ -355,8 +367,9 @@ evaluation:
   # selection, tuning and the outer folds, scored once by the final models in
   # step 15 (Prediction). 0 (default) = none: the outer folds are the
   # estimate, the right choice below ~1000 samples or when an external test
-  # set plays the confirmatory role. 0.2 = 20 % (whole groups when
-  # dataset.group is set, stratified by class otherwise); below 0.5.
+  # set plays the confirmatory role. 0.2 = 20 % of the samples, stratified by
+  # class; with dataset.group set, 20 % of the groups (whole groups), so the
+  # share of samples depends on the groups drawn. Below 0.5.
   test_split: 0
   # How the training data are scored: "cv" (default; k-fold), "repeated_cv",
   # "subsampling" (repeated random splits), "loo" (one sample per fold) or
@@ -370,7 +383,7 @@ evaluation:
   # Defaults 10 and 3. Folds are capped at the number of groups (ungrouped:
   # the size of the rarest class), at least 2.
   outer_folds: 10          # cv / repeated_cv; subsampling tests 1/outer_folds of the samples per split
-  outer_repeats: 3         # repeated_cv / subsampling
+  outer_repeats: 3         # repeated_cv / subsampling; no effect with one group per fold
   # true (default) = feature selection and tuning are repeated inside every
   #   outer fold, on that fold's training part only (honest estimate; costs
   #   about "number of folds" times the selection + tuning time)
@@ -390,7 +403,7 @@ evaluation:
   # training sample for every setting tried. Defaults: 5 folds, 3 repeats.
   inner: "auto"
   inner_folds: 5           # folds of the inner k-fold, and the group cap above
-  inner_repeats: 3         # repetitions of the inner repeated k-fold
+  inner_repeats: 3         # repetitions of the inner repeated k-fold; none with one group per fold
   # Predicted category = largest probability divided by the class's training
   # frequency, the same rule for every learner. It is the decision that
   # maximises balanced accuracy; probabilities, and so log-loss, are unchanged.
@@ -400,9 +413,10 @@ evaluation:
 
 # The ordination plots (PCA, t-SNE) of steps 07 and 12; no effect on the
 # models, rarely changed. Above downsample_threshold samples (default 10000)
-# the plots draw a random subset of downsample_size (default 1000). Step 07
-# leaves out taxa present in fewer than prevalence_threshold (a fraction,
-# default 0.05) of the samples; step 12 does so only with normalization "none".
+# the plots draw a random subset of downsample_size (default 1000; it must
+# not be larger than downsample_threshold). Step 07 leaves out taxa present
+# in fewer than prevalence_threshold (a fraction, default 0.05) of the
+# samples; step 12 does so only with normalization "none".
 visualization:
   downsample_threshold: 10000
   downsample_size: 1000

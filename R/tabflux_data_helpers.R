@@ -18,24 +18,40 @@
 #   - step 08 (08_normalize_abundances.R): checks for empty samples, then
 #     normalizes the training table;
 #   - step 18 (18_external_test.R): build_feature_matrix() again for the
-#     external test set, then alignment and normalization.
+#     external test set, then alignment and normalization; the last two
+#     sections read and check the input files (step 05 and step 18);
+#   - the multi-level wrapper (scripts/run_multi_tax_levels.R): the early
+#     rank check, before any level runs.
 #   Tests: Rscript tests/test_data_helpers.R (from the repository root).
 # Main functions:
 #   sequence_based_feature_ids()   ASV sequences -> stable IDs "ASV_<12 hex>"
 #   looks_like_sequences()         are the feature names DNA sequences?
 #   taxon_assignments_at_rank()    taxa table -> one taxon name per feature
+#   count_features_named_per_rank() features named per rank (wrapper check)
+#   no_taxon_at_rank_message()     why no feature is named at the rank
 #   aggregate_counts_by_taxon()    feature counts -> taxon counts at one rank
 #   taxonomy_string_per_feature()  taxa table -> one taxonomy string per ASV
 #   feature_labels_with_taxonomy() ASV figure labels "<ID> (<last two ranks>)"
 #   find_empty_samples()           samples with zero reads (step 08's guard)
 #   normalize_abundance()          raw counts -> depth-corrected values
 #   align_features_to_reference()  new dataset -> the training feature columns
+#   read_id_table()                reads a table whose first column holds IDs
+#                                  (steps 05 and 18)
+#   stop_if_repeated_samples(), find_text_count_columns(),
+#   find_repeated_metadata_ids(), find_missing_like_labels(),
+#   find_case_variant_labels(), example_ids()
+#                                  step 05's checks of the inputs
+#   trim_class_labels()            spaces around class labels (steps 05, 18)
+#   has_sequence_ids(), external_ids_in_training(), external_label_mismatches()
+#                                  step 18's checks of the external test set
 # Terms: ASV = amplicon sequence variant, one exact DNA sequence from a
 #   denoiser such as DADA2. Rank prefix = the "g__" in "g__Bacillus", which
 #   says which rank a taxonomy field holds.
 #   cFMD = the curated Food Metagenomic Data, public food metagenomes
 #   profiled with MetaPhlAn 4 into SGBs (species-level genome bins).
-# Packages: base R, plus digest for the md5 hashes (called as digest::digest()).
+# Packages: base R, plus digest for the md5 hashes (called as digest::digest())
+#   and data.table for read_id_table() and read_taxonomy_for_rank_check()
+#   (data.table::fread()).
 # =============================================================================
 
 
@@ -138,13 +154,21 @@ taxonomy_rank_prefixes <- c(
   family = "f__", genus = "g__", species = "s__"
 )
 
-# Turn placeholder taxon labels into NA and strip one-letter rank prefixes.
+# Turn placeholder taxon labels into NA and strip rank prefixes.
 #
 # Why: "uncultured", "unassigned" or a bare "g__" are not taxa: they mean the
 # classifier could not name the organism. Kept as names, every unnamed genus in
 # the dataset would pool into one fake taxon "uncultured". As NA they are
 # dropped (and counted) by aggregate_counts_by_taxon(). A real prefixed name
 # keeps the name itself ("g__Bacillus" -> "Bacillus").
+# Two prefix styles are stripped:
+#   * one letter per rank ("g__Bacillus"), as QIIME 2 (SILVA 138 and later),
+#     GTDB, MetaFlux, UNITE and Kraken2-based tables write them;
+#   * a level number ("D_5__Bacillus"), as older QIIME 2 classifiers trained
+#     on SILVA 132 write them (D_0__ = domain ... D_6__ = species). Without
+#     this, every name would keep its "D_5__", and "D_5__uncultured" would not
+#     be seen as a placeholder: unrelated unnamed genera of different
+#     families would be summed into one fake taxon.
 #
 # Input:  labels: one rank column of the taxa table, or fields of taxonomy
 #         strings.
@@ -154,13 +178,16 @@ taxonomy_rank_prefixes <- c(
 # extend the list if a classifier or database uses another "no name" label.
 clean_taxon_labels <- function(x) {
   x <- trimws(as.character(x))
-  # QIIME-style prefixes: "g__Bacillus" -> "Bacillus"; a bare "g__" -> "".
-  x <- sub("^[a-zA-Z]__", "", x)
+  # Rank prefixes: "g__Bacillus" or "D_5__Bacillus" -> "Bacillus"; a bare
+  # "g__" or "D_5__" -> "".
+  x <- sub("^([a-zA-Z]|D_[0-9]+)__", "", x)
   # Placeholder = empty (e.g. what a bare prefix leaves) or a "no name" word.
+  # "ambiguous_taxa" is the label SILVA 132 classifiers give a field they
+  # could not decide on.
   placeholder <- !nzchar(x) | tolower(x) %in% c(
     "na", "nan", "null", "none", "unknown", "unclassified", "unassigned",
     "uncultured", "unidentified", "metagenome", "uncultured bacterium",
-    "uncultured organism", "uncultured soil bacterium"
+    "uncultured organism", "uncultured soil bacterium", "ambiguous_taxa"
   )
   x[placeholder] <- NA_character_
   x
@@ -235,7 +262,10 @@ species_from_genus_and_cell <- function(genus, species_cell) {
 #     "g__", means unassigned at that rank.
 #   * BY POSITION when no field has a prefix
 #     ("Bacteria;Pseudomonadota;...;Luteimonas;terricola"): field 1 is the
-#     kingdom ... field 7 the species (taxonomy_rank_positions).
+#     kingdom ... field 7 the species (taxonomy_rank_positions). SILVA 132
+#     strings ("D_0__Bacteria;...;D_5__Bacillus") are read this way too:
+#     their level numbers are not rank letters, and D_0 ... D_6 are exactly
+#     the seven positions. clean_taxon_labels() strips the "D_5__".
 # Output: the cleaned field (clean_taxon_labels()), or NA. For "species" this is
 #         the species field as written (epithet or whole name); the caller
 #         combines it with the genus.
@@ -308,6 +338,84 @@ taxon_from_taxonomy_string <- function(taxonomy_strings, rank_key) {
   fields_at(rank_key)
 }
 
+# Check that a rank column holds the rank its name says.
+#
+# Why: rank columns are read by their names, and clean_taxon_labels() then
+# strips the prefix, so nothing else would see a column holding the wrong
+# rank. This happens when a taxonomy string with an extra rank above the
+# genus (SILVA 144's d__ and k__, Kraken2, PR2) is split into Kingdom ...
+# Species columns by position: every column is then one rank off, the Genus
+# column holds "f__Bacillaceae", and a family-level model would be reported
+# as genus without a warning. The prefixes the values carry show the shift.
+# Only one-letter prefixes ("f__") are read, the ones clean_taxon_labels()
+# strips. Longer prefixes (PR2's "dv__", "sg__"), SILVA 132's level numbers
+# ("D_5__") and values without a prefix are not checked.
+# The run stops only when the values with another rank's prefix outnumber
+# those with the right prefix AND make up more than half of all non-empty
+# cells. Some tables fill a cell the classifier left empty with a higher rank
+# ("f__Rhizobiaceae" among "g__" names, or among names without a prefix, in a
+# Genus column); such a column is not shifted and is read as it is. In a
+# shifted table nearly every cell carries the wrong prefix, so it still stops.
+#
+# Input:  values      - one rank column of the taxa table, as read;
+#         column_name - the column's name as the user wrote it, for the
+#                       message;
+#         rank_key    - the rank the column stands for ("kingdom" ...
+#                       "species"). The kingdom also accepts the domain (d__),
+#                       as taxonomy_field() does.
+# Output: nothing (invisible NULL) when the column is fine; otherwise the run
+#         stops with a message naming the column, the prefix found and what
+#         to change.
+# Called by taxon_assignments_at_rank() on every rank column it reads (for
+# species: the Genus and the Species column).
+check_rank_column_prefixes <- function(values, column_name, rank_key) {
+  # Keep the non-empty cells only: NA and "" say nothing about the rank.
+  values <- trimws(as.character(values))
+  values <- values[!is.na(values) & nzchar(values)]
+  n_values <- length(values)
+
+  # The one-letter prefix of each value that has one ("f__Bacillaceae" ->
+  # "f"), lower-cased so "G__" counts as "g". Values without one are left out.
+  has_prefix <- grepl("^[a-zA-Z]__", values)
+  if (!any(has_prefix)) return(invisible(NULL))
+  prefix_letters <- tolower(substr(values[has_prefix], 1, 1))
+
+  # The letters that fit this rank: its own, plus "d" (domain) for the kingdom.
+  expected_letter <- substr(taxonomy_rank_prefixes[[rank_key]], 1, 1)
+  accepted_letters <- expected_letter
+  if (rank_key == "kingdom") accepted_letters <- c(expected_letter, "d")
+
+  n_prefixed <- length(prefix_letters)
+  n_fitting <- sum(prefix_letters %in% accepted_letters)
+  n_other <- n_prefixed - n_fitting
+  # The column is read as it is when the right prefix is at least as common
+  # as the wrong ones, or when the wrong ones are half of the non-empty cells
+  # or fewer (a few fill-ins among names without a prefix).
+  if (n_other <= n_fitting) return(invisible(NULL))
+  if (n_other * 2 <= n_values) return(invisible(NULL))
+
+  # Most values carry another rank's prefix: the columns look shifted. Name the
+  # most common wrong prefix and, when it is one of the known ranks, its rank.
+  other_letters <- prefix_letters[!prefix_letters %in% accepted_letters]
+  letter_counts <- sort(table(other_letters), decreasing = TRUE)
+  found_letter <- names(letter_counts)[1]
+  rank_of_letter <- c(d = "domain", k = "kingdom", p = "phylum", c = "class",
+                      o = "order", f = "family", g = "genus", s = "species")
+  found_text <- paste0(found_letter, "__")
+  if (found_letter %in% names(rank_of_letter)) {
+    found_text <- paste0(found_text, " (", rank_of_letter[[found_letter]], ")")
+  }
+  stop(sprintf(paste0(
+    "Column '%s' of the taxon table holds mostly values with ",
+    "the prefix %s, not %s (%d of %d non-empty values). The rank columns ",
+    "look shifted, e.g. after splitting a taxonomy string with an extra rank ",
+    "above the genus into columns by position. Name each column after the rank ",
+    "its prefixes show, or remove the rank columns and give a 'taxonomy' column ",
+    "instead, which is read by its prefixes."),
+    column_name, found_text, taxonomy_rank_prefixes[[rank_key]],
+    as.integer(letter_counts[[1]]), n_values), call. = FALSE)
+}
+
 # Extract the taxon name at one rank for every feature of a taxa table.
 #
 # Input:  taxa_df - the taxa table, one row per feature, in the row order of
@@ -320,7 +428,8 @@ taxon_from_taxonomy_string <- function(taxonomy_strings, rank_key) {
 #         rank_key - "kingdom" ... "species" (tax_level_key, set in step 03).
 # Output: one taxon name per row (NA = unassigned at that rank). Species is
 #         "<Genus> <epithet>", or the whole name when the Species column holds
-#         it (species_from_genus_and_cell()).
+#         it (species_from_genus_and_cell()). Stops when a rank column holds
+#         mostly another rank's prefix (check_rank_column_prefixes()).
 # Called by build_feature_matrix() (steps 05 and 18) when counts are summed to
 # a rank; the result goes straight into aggregate_counts_by_taxon().
 taxon_assignments_at_rank <- function(taxa_df, rank_key) {
@@ -330,9 +439,15 @@ taxon_assignments_at_rank <- function(taxa_df, rank_key) {
   }
 
   # Case-insensitive lookup of the rank columns: "Genus" and "genus" both work.
-  find_col <- function(name) {
+  # find_col_name() gives the column's name as written (NULL if none), for
+  # the messages; find_col() gives its values.
+  find_col_name <- function(name) {
     hit <- which(tolower(names(taxa_df)) == tolower(name))
-    if (length(hit)) taxa_df[[hit[1]]] else NULL
+    if (length(hit)) names(taxa_df)[hit[1]] else NULL
+  }
+  find_col <- function(name) {
+    col_name <- find_col_name(name)
+    if (is.null(col_name)) NULL else taxa_df[[col_name]]
   }
 
   rank_col <- find_col(rank_key)
@@ -342,25 +457,164 @@ taxon_assignments_at_rank <- function(taxa_df, rank_key) {
       # The Species column holds the epithet (DADA2) or the whole name
       # (MetaFlux, UNITE, GTDB); species_from_genus_and_cell() handles both.
       # Either way the genus is needed, so a table without it stops here
-      # with a clear message.
+      # with a clear message. (count_features_named_per_rank() recognises
+      # this message by its words "but no 'Genus' column"; keep them.)
       genus_col <- find_col("genus")
       if (is.null(genus_col)) {
         stop("Taxon table has a 'Species' column but no 'Genus' column; ",
              "species names are built from both.")
       }
+      # Both columns must hold their own rank: in shifted columns the Genus
+      # column holds families and the Species column genera.
+      check_rank_column_prefixes(genus_col, find_col_name("genus"), "genus")
+      check_rank_column_prefixes(rank_col, find_col_name("species"), "species")
       return(species_from_genus_and_cell(clean_taxon_labels(genus_col),
                                          clean_taxon_labels(rank_col)))
     }
+    # The column must hold the rank its name says (stops if it looks shifted).
+    check_rank_column_prefixes(rank_col, find_col_name(rank_key), rank_key)
     return(clean_taxon_labels(rank_col))
   }
 
   # No column for this rank: read it from the taxonomy string instead
   # (taxonomy_field() cleans each field itself).
+  # (count_features_named_per_rank() recognises the stop below by its words
+  # "nor a 'taxonomy' column"; keep them.)
   tax_col <- find_col("taxonomy")
   if (is.null(tax_col)) {
     stop("Taxon table has neither a '", rank_key, "' column nor a 'taxonomy' column.")
   }
   taxon_from_taxonomy_string(tax_col, rank_key)
+}
+
+# ── Early rank check for the multi-level wrapper ──────────────────────────────
+# The wrapper (scripts/run_multi_tax_levels.R) runs the levels listed in
+# dataset.tax_level one after another and stops at the first that fails.
+# Whether the input names any feature at a rank (e.g. species, which many
+# 16S classifiers never reach) is otherwise first known in that level's
+# step 05, after every earlier level has run in full. These two functions let
+# the wrapper read the training taxonomy once and stop before any level runs.
+
+# Read the training taxonomy, for the wrapper's early rank check.
+#
+# Input:  input_cfg    - the config's input section (input.counts_path,
+#                        input.taxa_path, input.asv_path), input.source
+#                        "files" only (the wrapper skips cFMD input);
+#         project_root - the project folder: a relative path is read from
+#                        it, as step 03 does (resolve_input_path()).
+# What it does: three-file layout (counts_path + taxa_path set): reads the
+#         whole taxon table with read_id_table(), as step 05 does. Single-file layout (asv_path):
+#         reads the column names first, then only the column named
+#         'taxonomy' (any case, as step 05 finds it), which keeps a large
+#         count table quick to check.
+# Output: the taxonomy as a data frame (rank columns and/or a 'taxonomy'
+#         column, one row per feature), or NULL when there is nothing to
+#         check here: no layout or both layouts set, a missing or unreadable
+#         file, or a single table without a taxonomy column. Steps 03 and 05
+#         stop with their own clear message in each of those cases, so a NULL
+#         here only means "leave it to them".
+# Needs data.table (fread(), as step 05). Called by the wrapper, which passes
+# the result to count_features_named_per_rank().
+read_taxonomy_for_rank_check <- function(input_cfg, project_root) {
+  # One path from the config as text; "" when the key is missing or empty.
+  config_text <- function(x) {
+    if (is.null(x) || !length(x) || is.na(x[[1]])) return("")
+    trimws(as.character(x[[1]]))
+  }
+  # A full path (starting with "/" or a drive letter such as "C:") stays as
+  # written; a relative one counts from the project folder.
+  full_path <- function(path) {
+    if (grepl("^(/|[A-Za-z]:)", path)) path else file.path(project_root, path)
+  }
+
+  counts_path <- config_text(input_cfg$counts_path)
+  taxa_path <- config_text(input_cfg$taxa_path)
+  asv_path <- config_text(input_cfg$asv_path)
+
+  # Exactly one layout must be set, as step 03 requires; otherwise step 03
+  # explains the problem, so there is nothing to check here.
+  three_file_layout <- nzchar(counts_path) && nzchar(taxa_path)
+  single_file_layout <- nzchar(asv_path)
+  if (three_file_layout == single_file_layout) return(NULL)
+
+  if (three_file_layout) {
+    taxa_file <- full_path(taxa_path)
+    if (!file.exists(taxa_file)) return(NULL)
+    # read_id_table() is the reader step 05 uses for this file (first
+    # column kept as text, a missing header found), so both see the same table.
+    taxa_table <- tryCatch(
+      read_id_table(taxa_file, showProgress = FALSE),
+      error = function(e) NULL
+    )
+    if (is.null(taxa_table)) return(NULL)
+    return(as.data.frame(taxa_table))
+  }
+
+  # Single table: find the taxonomy column from the column names alone
+  # (nrows = 0 reads no data rows), then read that one column.
+  asv_file <- full_path(asv_path)
+  if (!file.exists(asv_file)) return(NULL)
+  column_names <- tryCatch(
+    names(data.table::fread(asv_file, nrows = 0, check.names = FALSE)),
+    error = function(e) NULL
+  )
+  taxonomy_column <- column_names[tolower(column_names) == "taxonomy"]
+  # No taxonomy column: step 05 stops at a rank with its own message.
+  if (!length(taxonomy_column)) return(NULL)
+  taxonomy_table <- tryCatch(
+    data.table::fread(asv_file, select = taxonomy_column[1], check.names = FALSE,
+                      showProgress = FALSE),
+    error = function(e) NULL
+  )
+  if (is.null(taxonomy_table)) return(NULL)
+  as.data.frame(taxonomy_table)
+}
+
+# Count the features the taxonomy names at each requested rank.
+#
+# Input:  taxa_df   - the taxonomy from read_taxonomy_for_rank_check();
+#         rank_keys - the requested ranks in lowercase ("genus", "species").
+# What it does: per rank, takes each feature's taxon name with
+#         taxon_assignments_at_rank(), the function step 05 uses, and counts
+#         the names that are not NA (placeholders such as "uncultured" or a
+#         bare "s__" count as unnamed, as in step 05).
+# Output: a named integer vector, one count per rank, e.g.
+#         c(genus = 120L, species = 0L). A rank the table cannot give at all
+#         (e.g. species from a DADA2 table without a Species column and
+#         without a taxonomy string) stops with a message naming the rank and
+#         dataset.tax_level, instead of failing later in that level's step 05.
+#         Any other stop from taxon_assignments_at_rank() is passed on as it
+#         is: rank columns that look shifted (check_rank_column_prefixes())
+#         are there but mislabelled, so that message's own advice (rename
+#         the columns, or give a 'taxonomy' column) is the right one, and
+#         "remove the level" would only move the stop to the next rank.
+# Called by the wrapper, which prints the counts and stops when one is 0.
+count_features_named_per_rank <- function(taxa_df, rank_keys) {
+  named_counts <- integer(0)
+  for (rank_key in rank_keys) {
+    taxon_names <- tryCatch(
+      taxon_assignments_at_rank(taxa_df, rank_key),
+      error = function(e) {
+        original_message <- conditionMessage(e)
+        # The two stops of taxon_assignments_at_rank() that mean "this rank
+        # is not in the table": no column for it and no taxonomy string, or
+        # a Species column without the Genus column it is built from. These
+        # two texts are matched here, so keep them in step with that function.
+        rank_missing <- grepl("nor a 'taxonomy' column", original_message, fixed = TRUE) ||
+          grepl("but no 'Genus' column", original_message, fixed = TRUE)
+        if (!rank_missing) {
+          stop(original_message, call. = FALSE)
+        }
+        stop(sprintf(
+          paste0("dataset.tax_level: the '%s' level cannot be read from the taxonomy (%s). ",
+                 "Remove it from dataset.tax_level, or add that rank to the taxon table."),
+          rank_key, original_message
+        ), call. = FALSE)
+      }
+    )
+    named_counts[[rank_key]] <- sum(!is.na(taxon_names))
+  }
+  named_counts
 }
 
 # ── Figure labels at ASV level ────────────────────────────────────────────────
@@ -463,8 +717,9 @@ feature_labels_with_taxonomy <- function(feature_ids, taxonomy_strings, n_ranks 
   deepest_named <- function(s) {
     if (is.na(s) || !nzchar(trimws(s))) return("unclassified")
     fields <- trimws(strsplit(s, ";", fixed = TRUE)[[1]])
-    # clean_taxon_labels() strips one-letter prefixes only ("g__"); PR2's
-    # longer ones ("sbd__") are stripped first, so a bare "sbd__" is empty too.
+    # clean_taxon_labels() strips one-letter prefixes ("g__") and SILVA 132
+    # level numbers ("D_5__"); PR2's longer ones ("sbd__") are stripped
+    # first, so a bare "sbd__" is empty too.
     named <- fields[!is.na(clean_taxon_labels(sub("^[a-z]{1,3}__", "", fields)))]
     if (!length(named)) return("unclassified")
     paste(utils::tail(named, n_ranks), collapse = "; ")
@@ -474,6 +729,99 @@ feature_labels_with_taxonomy <- function(feature_ids, taxonomy_strings, n_ranks 
 }
 
 # ── Summing counts per taxon ──────────────────────────────────────────────────
+
+# Explain why no feature is named at the requested rank.
+#
+# Why: when not a single feature gets a name at the rank, the run cannot go
+# on. Two causes are common, and they need different changes:
+#   * the classifier never reached this rank (SINTAX on SILVA stops at the
+#     genus, so a species level names nothing): choose a higher rank;
+#   * the taxonomy strings are not split by ";" (MetaPhlAn and Kraken2 "mpa"
+#     exports use "|"), so each string is read as one field: change the
+#     separator.
+# aggregate_counts_by_taxon() gets only the taxon names and cannot tell them
+# apart; this function looks at the taxon table itself.
+#
+# Input:  taxa_df  - the taxa table build_feature_matrix() (step 05) received:
+#                    rank columns and/or a 'taxonomy' string column;
+#         rank_key - the requested rank ("kingdom" ... "species");
+#         label    - "Training" or "External test", the table at fault.
+# Output: one message text. Three cases, in the order taxon_assignments_at_rank()
+#         reads the table:
+#           1. a column for the rank exists (rank columns win): it holds only
+#              empty cells or placeholders (for species: no row has both a
+#              named Genus and a named Species cell); no taxonomy string was
+#              read, so none is shown;
+#           2. the strings were read and none contains ";": the separator;
+#           3. the strings were read but none names the rank: choose a higher
+#              rank.
+#         Cases 2 and 3 show the longest string, which shows how deep the
+#         naming of the table goes.
+# Called by build_feature_matrix() in step 05 (training data) and, through it,
+# step 18 (external test set), which stops with this text.
+no_taxon_at_rank_message <- function(taxa_df, rank_key, label) {
+  rank_key <- tolower(rank_key)
+  column_names <- tolower(names(taxa_df))
+  opening <- sprintf("%s data: none of the %d features is named at the '%s' rank.",
+                     label, nrow(taxa_df), rank_key)
+  choose_higher <- "Choose a higher rank, or remove this one, in dataset.tax_level."
+
+  # Case 1: a rank column was read. For a single rank the column itself is
+  # empty. For species, a name needs both a named Genus cell and a named
+  # Species cell in the same row; usually the genera are there and only the
+  # Species column is empty, so the message says what is missing (no row with
+  # both) instead of blaming the Genus column.
+  if (rank_key %in% column_names) {
+    rank_column <- names(taxa_df)[match(rank_key, column_names)]
+    if (rank_key == "species") {
+      genus_column <- names(taxa_df)[match("genus", column_names)]
+      reason <- sprintf(paste0(
+        "No row of the taxon table has both a named '%s' cell and a named '%s' ",
+        "cell, and a species name is built from both (empty cells and ",
+        "placeholders such as 'uncultured' count as unnamed)."),
+        genus_column, rank_column)
+    } else {
+      reason <- sprintf(paste0(
+        "The '%s' column of the taxon table holds only empty cells or ",
+        "placeholders (such as 'uncultured')."), rank_column)
+    }
+    return(paste0(opening, " ", reason, " ", choose_higher))
+  }
+
+  # Cases 2 and 3: the 'taxonomy' strings were read. Empty strings are left out.
+  lineages <- as.character(taxa_df[[match("taxonomy", column_names)]])
+  lineages <- lineages[!is.na(lineages) & nzchar(trimws(lineages))]
+  if (!length(lineages)) {
+    return(paste0(opening, " The 'taxonomy' column of the taxon table is empty for every feature."))
+  }
+  longest <- lineages[which.max(nchar(lineages))]
+  example_text <- sprintf(" Longest taxonomy string: '%s'.", longest)
+
+  # Case 2: no string contains ";", so none was split into ranks.
+  if (!any(grepl(";", lineages, fixed = TRUE))) {
+    reason <- paste0("No taxonomy string contains ';'. TabFlux splits the ranks on ';' ",
+                     "(d__Bacteria;p__Bacillota;...;g__Bacillus): change the separator ",
+                     "in the taxon table (MetaPhlAn and Kraken2 'mpa' exports use '|').")
+    return(paste0(opening, " ", reason, example_text))
+  }
+
+  # Case 3: the strings are split, but none names this rank. Say which field
+  # was looked for: the rank's prefix, or its position in strings without
+  # prefixes (a species needs both the genus and the species field; the
+  # kingdom also accepts the domain prefix d__, as taxonomy_field() does).
+  if (rank_key == "species") {
+    looked_for <- "a g__ and an s__ field, or fields 6 and 7 in strings without prefixes"
+  } else if (rank_key == "kingdom") {
+    looked_for <- sprintf("a k__ or d__ field, or field %d in strings without prefixes",
+                          taxonomy_rank_positions[["kingdom"]])
+  } else {
+    looked_for <- sprintf("a %s field, or field %d in strings without prefixes",
+                          taxonomy_rank_prefixes[[rank_key]], taxonomy_rank_positions[[rank_key]])
+  }
+  reason <- sprintf("No taxonomy string names this rank (looked for %s). %s",
+                    looked_for, choose_higher)
+  paste0(opening, " ", reason, example_text)
+}
 
 # Sum feature counts into taxon counts at one rank.
 #
@@ -526,16 +874,16 @@ aggregate_counts_by_taxon <- function(counts, taxon) {
 # Report samples whose total read count is zero.
 # Such a sample carries no community information: its relative abundance would
 # be 0/0, and normalize_abundance() refuses it. Step 06 drops these samples
-# with a note, but before its feature cap (preprocessing.feat_to_keep). Step 08
+# with a note, and stops the run when its feature cap
+# (preprocessing.feat_to_keep < 1) leaves a sample without reads. Step 08
 # calls this function as a guard just before normalizing and stops the run if
-# one got through: steps run out of order, or feat_to_keep < 1 removed every
-# taxon a sample had reads in.
+# one got through anyway, which only happens when steps ran out of order.
 #
 # Input:  data.frame/matrix, rows = samples, cols = features, raw counts
 #         (feature columns only: no Sample/target/group/pta columns).
 # Output: the row names of the empty samples (empty when none). A data.frame
 #         without row names, as step 08 passes, gives row POSITIONS ("1",
-#         "5") instead of sample IDs.
+#         "5") instead of sample IDs; step 08 looks the sample IDs up.
 find_empty_samples <- function(abundance) {
   totals <- rowSums(as.matrix(abundance))
   rownames(abundance)[totals == 0]
@@ -721,4 +1069,309 @@ align_features_to_reference <- function(abundance, reference_features) {
     # leaves it unpredicted.
     pct_reads_covered = 100 * reads_covered / pmax(reads_total, 1)
   )
+}
+
+
+# ── Reading and checking the input tables (steps 05 and 18) ──────────────────
+
+# Read a table whose first column holds IDs: a count table (feature IDs, or
+# sample IDs in a samples x features table), a taxon table (feature IDs) or
+# a metadata table (sample IDs).
+#
+# Why: line 1 of these tables is always the column names, and the IDs are
+# labels, not numbers. fread() guesses both, and guesses wrong when the
+# sample names are numbers such as 001, 002, ...:
+#   * the type of each column: an ID column of numbers would become integers,
+#     and "001" would turn into 1, which then no longer matches "001" in the
+#     other files. So column 1 is always read as text
+#     (colClasses = list(character = 1)).
+#   * whether line 1 is a header: when every name on line 1 looks like a
+#     number, fread() takes it for data and names the columns V1, V2, ...
+#     Only in that case (the names are exactly V1, V2, ...) is the file read
+#     again with header = TRUE.
+# header = TRUE is not used on the first read on purpose: R's write.table()
+# with row names writes a header one field shorter than the data rows, and
+# only fread()'s own guess reads such a file correctly.
+#
+# Input:  path - a .csv / .tsv / .txt file, gzipped or not;
+#         ...  - further fread() arguments, passed to both reads (e.g.
+#                showProgress; count tables add integer64 = "double", so very
+#                large counts are read as ordinary numbers: the integer64
+#                type would be misread, without an error, by rowsum() and
+#                as.matrix() further on).
+# Output: a data.table, column 1 as text, column names as in the file
+#         (check.names = FALSE).
+# Used by step 05 for input.meta_path, input.counts_path, input.taxa_path and
+# input.asv_path, and by step 18 for input.test_counts_path,
+# input.test_taxa_path and input.test_meta_path, so the training and the
+# external files compare their IDs the same way.
+read_id_table <- function(path, ...) {
+  table_read <- data.table::fread(path, colClasses = list(character = 1),
+                                  check.names = FALSE, ...)
+  # Names V1, V2, ... in that exact order mean fread() found no header.
+  default_names <- paste0("V", seq_len(ncol(table_read)))
+  if (identical(names(table_read), default_names)) {
+    table_read <- data.table::fread(path, header = TRUE, colClasses = list(character = 1),
+                                    check.names = FALSE, ...)
+  }
+  table_read
+}
+
+# Stop when a sample name appears more than once in a count table.
+#
+# Why: a column pasted twice (a spreadsheet slip, a library merged twice)
+# passes fread() without a warning. Later, when the table is turned so that
+# samples become rows, R renames ALL row names once one of them repeats
+# ("pea SRR1" -> "pea.SRR1", the copy "SRR1" -> "SRR1.1"). The samples then no
+# longer match the metadata: the run either stops with a message that blames
+# the sample IDs, or drops some samples without a word.
+#
+# Input:  sample_names: the sample names as read (column names of a features
+#         x samples table, or the first column of a samples x features
+#         table); where: the file and config key, for the message.
+# Output: nothing; stops the run when a name repeats, naming up to 5 of them.
+# Called by step 05 for each count-table layout (and, through
+# build_feature_matrix(), by step 18 for the external test counts).
+stop_if_repeated_samples <- function(sample_names, where) {
+  sample_names <- as.character(sample_names)
+  repeated <- unique(sample_names[duplicated(sample_names)])
+  if (length(repeated)) {
+    stop(sprintf(paste0(
+      "Sample name(s) appear more than once in %s: %s. ",
+      "Keep one column (or row) per sample."),
+      where, paste(head(repeated, 5), collapse = ", ")), call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+# Find the count columns that hold text instead of numbers.
+#
+# Why: every column of a count table after the first must hold the raw counts
+# of one sample. A 'sequence' or 'taxonomy' column left in the file, or one
+# cell such as "n.d.", makes fread() read that column as text, and the first
+# sum over the table then stops with a bare R error that names neither the
+# file nor the column. This finds those columns so the caller can name them.
+# A column with no value at all (fread() reads it as logical NA, e.g. from a
+# separator at the end of every line) is NOT text: it is a sample with no
+# counts, and TabFlux accepts it (that sample simply has no reads).
+#
+# Input:  counts: a features x samples data frame (the feature IDs already
+#         moved to the row names).
+# Output: a named character vector: one element per text column, named by the
+#         column, holding its first value that is not a number (e.g. "n.d.");
+#         empty when every column is a number column.
+# Called by build_feature_matrix() (step 05, and step 18 for the external
+# test counts) before it sums anything. Step 18 also calls it directly on the
+# external counts, before it builds the external table, for a message that
+# names input.test_counts_path.
+find_text_count_columns <- function(counts) {
+  first_bad_values <- character(0)
+  for (column_name in names(counts)) {
+    values <- counts[[column_name]]
+    holds_numbers <- is.numeric(values)
+    holds_nothing <- all(is.na(values))
+    if (!holds_numbers && !holds_nothing) {
+      values_as_text <- as.character(values)
+      not_a_number <- is.na(suppressWarnings(as.numeric(values_as_text))) & !is.na(values_as_text)
+      first_bad_values[column_name] <- values_as_text[not_a_number][1]
+    }
+  }
+  first_bad_values
+}
+
+# Find sample IDs listed more than once in the metadata, and those whose rows
+# disagree.
+#
+# Why: a sheet that lists a sample twice (e.g. a first row "Diseased" and a
+# later, corrected row "Healthy") would otherwise pass without a message, and
+# the first row would decide the sample's class. When the repeated rows hold
+# the same values in the columns TabFlux uses, the first row can be kept
+# safely; when they differ, only the user knows which one is right.
+#
+# Input:  meta_ids: the sample IDs of the metadata (first column), in file
+#         order, as text; meta_values: a data frame with the same rows in the
+#         same order, holding only the columns that matter (outcome, group,
+#         PTA); ids_with_counts: the sample names of the count table. A
+#         repeated ID without counts is ignored: it is not used anyway (a
+#         master sheet covering several runs may list such samples twice).
+# Output: list(
+#   repeated_ids - repeated IDs that have counts
+#   conflicts    - one text per repeated ID and column whose values differ,
+#                  e.g. "'S1' (health: Diseased / Healthy)". Values that
+#                  differ only by leading/trailing spaces count as equal.
+# )
+# Called by step 05 before the samples of the two files are matched.
+find_repeated_metadata_ids <- function(meta_ids, meta_values, ids_with_counts) {
+  meta_ids <- as.character(meta_ids)
+  is_repeat_with_counts <- duplicated(meta_ids) & meta_ids %in% ids_with_counts
+  repeated_ids <- unique(meta_ids[is_repeat_with_counts])
+
+  conflicts <- character(0)
+  for (sample_id in repeated_ids) {
+    rows_of_sample <- meta_ids == sample_id
+    for (column_name in names(meta_values)) {
+      # Leading and trailing spaces are ignored: step 05 trims them from the
+      # outcome labels further down (trim_class_labels()), so "Healthy" and
+      # "Healthy " end up as one class and are not a real disagreement. The
+      # group and PTA columns are compared the same way, for one simple rule;
+      # only the first row of the ID is kept in any case.
+      values_as_text <- trimws(as.character(meta_values[rows_of_sample, column_name]))
+      values <- unique(values_as_text)
+      if (length(values) > 1) {
+        conflicts <- c(conflicts, sprintf("'%s' (%s: %s)", sample_id, column_name,
+                                          paste(values, collapse = " / ")))
+      }
+    }
+  }
+  list(repeated_ids = repeated_ids, conflicts = conflicts)
+}
+
+# Class labels that usually mean "missing".
+#
+# Why: only an empty cell or NA counts as a missing class label. Spellings
+# such as "N/A" or "unknown" are kept as classes: a binary health column with
+# a few "unknown" cells becomes a three-class task, and the model learns to
+# predict "unknown". The list holds the common spreadsheet spellings plus the
+# missing-value terms of the INSDC / NCBI BioSample sheets, which public
+# microbiome metadata often uses. Matched ignoring case.
+#
+# Input:  labels: the distinct class labels (text).
+# Output: the labels that look like a missing value, as written.
+# Called by step 05, which warns and keeps the samples.
+find_missing_like_labels <- function(labels) {
+  missing_words <- c("na", "n/a", "nan", "null", "none", "unknown", "-", "?",
+                     "missing", "not applicable", "not collected",
+                     "not provided", "restricted access")
+  labels <- as.character(labels)
+  labels[tolower(labels) %in% missing_words]
+}
+
+# Class labels that differ from another label only in upper/lower case.
+#
+# Why: "Healthy" and "healthy" are two different classes for R. They are
+# most likely one class written two ways, and the smaller spelling is then
+# dropped by the class-size filter (step 06) with its samples. Every member of
+# such a group is returned, not only the second one, so the message can name
+# them all.
+#
+# Input:  labels: the distinct class labels (text).
+# Output: the labels that share their lower-case form with another label.
+# Called by step 05, which warns and keeps the labels as they are.
+find_case_variant_labels <- function(labels) {
+  labels <- as.character(labels)
+  lower_case <- tolower(labels)
+  repeated_lower_case <- lower_case[duplicated(lower_case)]
+  labels[lower_case %in% repeated_lower_case]
+}
+
+# Remove the spaces at either end of text class labels.
+#
+# Why: a label written "Healthy " (often from a quoted spreadsheet cell) is
+# a different class from "Healthy" for R. Both the training outcome and the
+# external labels must be trimmed the same way: if only one side were
+# trimmed, a "Healthy " written in both files would no longer match, and
+# the external samples would silently lose their scores. Spaces inside a
+# label ("Not sick") are kept.
+#
+# Input:  labels: the class labels as read from the metadata (text; NA for
+#         a missing label).
+# Output: list(
+#   labels    - the labels without spaces at either end (NA stays NA),
+#   n_trimmed - how many cells changed, for the caller's note
+# )
+# Called by step 05 for the training outcome (text outcomes only; number
+# codes are left as they are) and by step 18 for the external labels.
+trim_class_labels <- function(labels) {
+  labels_as_read <- as.character(labels)
+  labels_trimmed <- trimws(labels_as_read)
+  n_trimmed <- sum(!is.na(labels_trimmed) & labels_trimmed != labels_as_read)
+  list(labels = labels_trimmed, n_trimmed = n_trimmed)
+}
+
+# A few IDs as examples for a message, each cut to a readable length.
+#
+# Why: messages about samples that do not match should show what the IDs look
+# like (row numbers, "001" against "1", "-" against "_"). Sample names can be
+# long (e.g. a whole DNA sequence), so each is cut.
+#
+# Input:  ids: the IDs; n: how many to show; max_chars: longest shown part.
+# Output: one text, e.g. "S1, S2, S3".
+# Called by step 05 for the sample-matching note and stop, and by
+# build_feature_matrix() to show a count cell that is not a number.
+example_ids <- function(ids, n = 3L, max_chars = 30L) {
+  shown <- substr(as.character(head(ids, n)), 1, max_chars)
+  paste(shown, collapse = ", ")
+}
+
+
+# ── External test set: checks of its files (step 18) ─────────────────────────
+# Step 18 reads the input.test_* files only at the end of a run, after all
+# training (with read_id_table(), above). These helpers turn the usual
+# mistakes in them into messages that name the cause, instead of an R error
+# after the training. A text column in the external counts is found by
+# find_text_count_columns(), above, as for the training counts.
+
+# Will build_feature_matrix() (step 05) name these features by their sequence?
+#
+# Why: at ASV level an external ASV can only be matched to a training ASV
+# through its sequence (IDs like "ASV_12" are numbered per dataset).
+# build_feature_matrix() takes the sequence from a 'sequence' column of the
+# taxon table, or uses the feature IDs themselves when they are sequences
+# (DADA2 and MetaFlux tables). This test applies the same two rules, so step
+# 18 refuses exactly the tables that cannot be matched.
+# Input:  taxa_info   - the taxon table (data frame), or NULL when there is none;
+#         feature_ids - the feature IDs of the counts table (its first column).
+# Output: TRUE or FALSE.
+# Used by step 18 before it builds the external table at ASV level.
+has_sequence_ids <- function(taxa_info, feature_ids) {
+  has_sequence_column <- !is.null(taxa_info) && any(tolower(names(taxa_info)) == "sequence")
+  has_sequence_column || looks_like_sequences(feature_ids)
+}
+
+# External samples whose ID is also a sample the final models were fit on.
+#
+# Why: an external test set is meant to be independent. A sample that was
+# also in the training data was seen by the models, so its external score is
+# not a test. Two datasets can also reuse a name (S1, Sample_1) for different
+# samples, so step 18 only warns and drops nothing.
+# Input:  external_ids  - the external sample names;
+#         train_row_ids - the row ids of task_train (step 09): the samples the
+#                         final models were fit on. Internal test samples
+#                         (evaluation.test_split) are not among them;
+#         sample_lookup - data.frame(row_id, Sample) from step 09, which turns
+#                         row ids into sample names.
+# Output: the external IDs that are also training sample names, in the
+#         external order (character(0) when none).
+# Used by step 18, which warns when this is not empty.
+external_ids_in_training <- function(external_ids, train_row_ids, sample_lookup) {
+  train_positions <- match(train_row_ids, sample_lookup$row_id)
+  train_sample_ids <- as.character(sample_lookup$Sample[train_positions])
+  intersect(as.character(external_ids), train_sample_ids)
+}
+
+# External labels that are not a training class.
+#
+# Why: only samples whose label is exactly a training class are scored; any
+# other label makes the sample prediction-only. That is right for controls or
+# an extra condition, but a spelling difference ("diseased" for "Diseased")
+# would silently cost every external metric.
+# Input:  labels       - the external labels (NA for samples without one);
+#         class_levels - the training classes.
+# Output: list(
+#   other_counts - how many samples carry each label that is not a class
+#                  (a named integer vector; blanks and NA left out),
+#   near_match   - those of them that equal a class once upper/lower case
+#                  and spaces at either end are ignored
+# )
+# Used by step 18: a note lists other_counts, a warning names near_match.
+external_label_mismatches <- function(labels, class_levels) {
+  labels <- as.character(labels)
+  found_labels <- unique(labels[!is.na(labels)])
+  other_labels <- setdiff(found_labels, c(class_levels, ""))
+  # One count per label, in the order the labels first appear.
+  other_counts <- vapply(other_labels, function(x) sum(labels == x, na.rm = TRUE), integer(1))
+  # Compare both sides in lower case and without spaces at either end.
+  simplified_classes <- tolower(trimws(class_levels))
+  near_match <- other_labels[tolower(trimws(other_labels)) %in% simplified_classes]
+  list(other_counts = other_counts, near_match = near_match)
 }

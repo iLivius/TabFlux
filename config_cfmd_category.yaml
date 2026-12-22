@@ -17,8 +17,8 @@
 # AUC is undefined. Five folds put about eleven datasets, and several
 # categories, in each test fold (docs/cfmd/running.md).
 # Nested: feature selection and tuning are redone inside every fold.
-# Learners: TabPFN 3.5, random forest, XGBoost. About 52 min on a 16-core
-# workstation with one GPU.
+# Learners: TabPFN 3.5, random forest, XGBoost. About 1 h 11 min on a 16-core
+# workstation with one GPU (TabFlux 1.7.0, cFMD download already cached).
 #
 # The image ships this file; run it as it stands (TABPFN_TOKEN is exported
 # once in the host shell, see docs/getting-started/installation.md):
@@ -74,7 +74,8 @@ runtime:
 # were 32 (16 cores, 2 threads each) in the run of docs/cfmd/results.md. To
 # repeat it elsewhere, pin both to 32 in a copy of this file and run it as in
 # "Reproducing it" there; with 10 or fewer CPU threads also raise the worker
-# limit as shown there, or the run stops when ranger's tuning begins.
+# limit as shown there, or the run stops in step 09 (Define Task), before any
+# model is fitted, with a message naming the settings to change.
 execution:
   # Base seed. Each outer fold and the final models get a seed derived from
   # it, and each learner its own within those, so a learner's results do not
@@ -112,7 +113,8 @@ dataset:
   # (<date>_TabFlux_category_target_category_tax_sgb_saved_learners); they
   # also form the report subtitle. A rerun under the same name (same day)
   # reuses the tuning and models saved in that folder, or stops if they were
-  # made on other folds: give a run with other settings its own version.
+  # made on other folds, other data or with other settings: give a run with
+  # other settings its own version.
   id: "TabFlux"
   version: "category"
   # cFMD metadata column with the food category of each sample (dairy, meat,
@@ -148,8 +150,8 @@ input:
   # collection, and a held-out slice of cFMD would come from the same
   # population. The grouped outer folds are the estimate. At SGB level an
   # external test set cannot be used: step 18 matches unaggregated taxa only
-  # by their ASV sequence, so it stops there, after the whole evaluation has
-  # run. At a rank such as species it needs test_taxa_path.
+  # by their ASV sequence, so the run stops at its start (step 03). At a
+  # rank such as species it needs test_taxa_path.
   test_counts_path: ""
   test_taxa_path: ""
   test_meta_path: ""
@@ -163,9 +165,10 @@ input:
     # Release tag, pinned: file formats and taxon names changed between
     # releases (docs/cfmd/database.md).
     ref: "v1.3.2"
-    # [] = every dataset with a profile (107 of the 109 in v1.3.2). On a
-    # CPU-only machine name a few small datasets instead
-    # (docs/cfmd/running.md).
+    # [] = every dataset with a profile (107 of the 109 in v1.3.2). Without a
+    # GPU name a few datasets instead, e.g. the three of "Smaller and faster"
+    # in docs/getting-started/quick-start.md (346 samples); see "Without a
+    # GPU" in docs/cfmd/running.md.
     datasets: []
     # Datasets with fewer samples are dropped (a held-out group needs enough
     # samples to be scored): 65 datasets, 3,886 samples remain. Before that,
@@ -185,8 +188,8 @@ preprocessing:
   # whole studies are held out, and lower balanced accuracy for reasons
   # unrelated to the biology.
   min_samples_per_class: 50
-  # Fractions of samples (per class) and of the most abundant taxa kept, for
-  # quick test runs; 1 = all.
+  # Fractions of samples (per class, at least min_samples_per_class) and of
+  # the most abundant taxa kept, for quick test runs; 1 = all.
   samples_to_keep: 1
   feat_to_keep: 1
   # Class balancing of the training rows: "" = automatic, "none" = off,
@@ -253,10 +256,11 @@ importance:
   # estimated by swapping in values from other samples: this many draws per
   # value (more = steadier, slower).
   shap_sample_size: 100
-  shap_max_rows: 300        # training rows explained, any learner; the step costs rows x features x classes
+  shap_max_rows: 300        # training rows explained, any learner; the cost grows with rows x features x draws
   # When TabPFN is the best model: 25 draws per Shapley value, 100 samples.
-  # Each explained sample is one prediction call of about 10 s, so 100
-  # samples take roughly 17-20 min.
+  # Each explained sample is one prediction call. On the GPU workstation
+  # (TabFlux 1.7.0, this run) step 19 took 32.8 min for the 100 samples,
+  # about 19 s per call.
   tabpfn_shap_sample_size: 25
   tabpfn_shap_max_rows: 100
 
@@ -298,7 +302,9 @@ evaluation:
 # taxa and, because selecting is true, step 12 on the selected taxa.
 visualization:
   # Above downsample_threshold samples, a random downsample_size of them are
-  # plotted. 3,680 samples here: all are plotted.
+  # plotted. 3,680 samples here: below the threshold, so no sample is dropped
+  # by downsampling; samples with no reads in the kept taxa are left out, with
+  # a note.
   downsample_threshold: 10000
   downsample_size: 1000
   # Taxa present in fewer than this fraction of the samples are left out of

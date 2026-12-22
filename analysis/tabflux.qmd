@@ -77,6 +77,24 @@ project_root <- normalizePath("..")
 if (!file.exists(file.path(project_root, "R", "tabflux_runner_helpers.R"))) {
   project_root <- Sys.getenv("TABFLUX_WORKDIR", unset = "")
 }
+# Neither place has the helpers: stop here, saying where R looked and what to
+# change. Without this check, source() below fails with R's bare "cannot open
+# the connection" (under quarto render the path is not even shown), and the
+# clear checks further down are never reached. This happens to a copy of
+# the template kept anywhere but a folder directly inside the TabFlux folder,
+# when TABFLUX_WORKDIR is unset or names another folder (for instance a stale
+# line in a .Renviron file, hence its value is shown).
+if (!file.exists(file.path(project_root, "R", "tabflux_runner_helpers.R"))) {
+  workdir_value <- Sys.getenv("TABFLUX_WORKDIR", unset = "")
+  if (!nzchar(workdir_value)) {
+    workdir_value <- "not set"
+  }
+  stop("Cannot find R/tabflux_runner_helpers.R. It is looked for one folder above ",
+       "R's working folder (", getwd(), "), then in TABFLUX_WORKDIR (", workdir_value, "). ",
+       "Quarto starts R in the report template's folder: keep the template in a folder ",
+       "directly inside the TabFlux folder (as analysis/ is), or set TABFLUX_WORKDIR to ",
+       "the full path of the TabFlux folder.", call. = FALSE)
+}
 source(file.path(project_root, "R", "tabflux_runner_helpers.R"))
 # No TABFLUX_RUN_DIR: there is no run to show. Stop, saying how to set it.
 run_dir <- Sys.getenv("TABFLUX_RUN_DIR", unset = "")
@@ -85,17 +103,34 @@ if (!nzchar(run_dir)) {
        "Run scripts/run_multi_tax_levels.R, or set TABFLUX_RUN_DIR=<full path of the run folder> ",
        "in the shell before quarto render.", call. = FALSE)
 }
-# A folder without report_parts/ (a mistyped path, a relative path meant from
-# another folder, a run that stopped before step 03 made the run folder, or a
-# run folder made by TabFlux 1.6.0 or earlier) would give a report saying
-# "This step has not been run yet." for every step, and Quarto would still
-# report success. Stop instead, naming the folder and the folder a relative
-# path is read from (getwd(), i.e. analysis/).
+# Two different mistakes end up here, and each needs a different fix, so they
+# are checked one at a time. Without these checks the report would say "This
+# step has not been run yet." for every step, and Quarto would still report
+# success.
+#   1. The folder does not exist: a typo, a relative path (read from
+#      analysis/, where Quarto starts R, i.e. getwd()), or a run that stopped
+#      before step 03 made its run folder.
+#   2. The folder exists but has no report_parts/: the steps were run by hand
+#      (only the step runner saves report parts), the folder is not a run
+#      folder (out/ itself, a *_multi_tax_results folder), the run stopped
+#      right after step 03 because TABFLUX_RUN_DIR named another folder, or
+#      the run folder was made by TabFlux 1.6.0 or earlier.
+# Both messages start with the same words, so docs/troubleshooting.md finds
+# them under one heading.
+if (!dir.exists(run_dir)) {
+  stop("No report_parts/ folder in '", run_dir, "': the folder does not exist ",
+       "(a relative path is read from ", getwd(), "). Check the path and give ",
+       "the run folder's full path.", call. = FALSE)
+}
 if (!dir.exists(file.path(run_dir, "report_parts"))) {
-  stop("No report_parts/ folder in '", run_dir, "' (a relative path is read ",
-       "from ", getwd(), "). TABFLUX_RUN_DIR must name the run folder of a ",
-       "finished run: give its full path. A run folder made by TabFlux 1.6.0 ",
-       "or earlier has no report_parts/ and cannot be shown.", call. = FALSE)
+  stop("No report_parts/ folder in '", run_dir, "'. Only the step runner saves ",
+       "them. Steps run by hand save none: run the wrapper with the same config, ",
+       "on the same day or with output.run_date set to the date in the folder's ",
+       "name; it reuses the models and per-fold results saved there and writes ",
+       "the report. Other causes: the folder is not a run folder (e.g. out/ or a ",
+       "*_multi_tax_results folder), the run stopped right after step 03, or the ",
+       "folder was made by TabFlux 1.6.0 or earlier, which the report cannot show.",
+       call. = FALSE)
 }
 ```
 
@@ -126,7 +161,7 @@ show_step_output(run_dir, "02_methods_and_libraries")
 
 #### Set Parameters
 
-Turns every config value into a validated R variable. Validation happens here on purpose: a typo should stop the run now, not after hours of tuning. This section also builds the run-folder name (date, id, version, target, taxonomic level) and the report title, so runs never overwrite each other and an interrupted one can be resumed.
+Turns every config value into a validated R variable. Validation happens here on purpose: a typo should stop the run now, not after hours of tuning. This section also builds the run-folder name (date, id, version, target, taxonomic level) and the report title. Runs that differ in one of these five values get separate run folders; a rerun with the same five values works in the same folder, so an interrupted run can be resumed. Other settings, such as `methods.pick`, are not part of the name: a run that changes only them works in the earlier run's folder, reuses the saved results it can, and stops when those results were made from other input files, data settings or inner-fold settings. The report file, `tabflux_<version>_<level>.html`, is named by version and level alone, so a later run with the same two replaces it.
 
 ```{r settings, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
@@ -227,11 +262,11 @@ show_step_output(run_dir, "12_inspect_selected_taxa")
 
 Each picked method gets a graph — the preprocessing above, then the learner — and both are tuned together, scored by inner resampling on balanced accuracy and log-loss (a penalty for confident wrong probabilities; lower is better).
 
-The tuner depends on the learner: grid search for glmnet, kknn and SVM, Hyperband for the random forest, random search for XGBoost and the MLP, one fixed setting for TabPFN. `fast_tuning` switches glmnet, kknn and SVM to successive halving, runs one Hyperband round instead of three and halves the random searches; the Define Task section turns it off below 25 features or 500 samples. With `evaluation.inner: auto`, inner resampling under a grouping column is leave-one-group-out up to max(inner_folds, 10) groups and k-fold over the groups above that; without one, it is k-fold or repeated k-fold. An explicit `evaluation.inner` (`cv`, `repeated_cv` or `loo`) is used for every learner with settings to compare instead, here and in the nested folds of the Benchmark section.
+The tuner depends on the learner: grid search for glmnet, kknn and SVM, Hyperband for the random forest, random search for XGBoost and the MLP, one fixed setting for TabPFN. When the preprocessing has search ranges of its own (the share of taxa kept with `filtering: infogain` or `varcor` and selection off, or the SMOTE and ADASYN settings), every learner tunes them too, and TabPFN then compares a few of their values on the inner folds. `fast_tuning` switches glmnet, kknn and SVM to successive halving, runs one Hyperband round instead of three and halves the random searches; the Define Task section turns it off below 25 features or 500 samples. With `evaluation.inner: auto`, inner resampling under a grouping column is leave-one-group-out up to max(inner_folds, 10) groups and k-fold over the groups above that; without one, it is k-fold or repeated k-fold. An explicit `evaluation.inner` (`cv`, `repeated_cv` or `loo`) is used for every learner with settings to compare instead, here and in the nested folds of the Benchmark section.
 
 Tuned learners are saved as `<method>_tuned_learner.rds` and reused by a rerun into the same run folder. Details in `R/tabflux_training_helpers.R`.
 
-**Reading the printouts below:** the scores in this section are each learner's *internal* search results — its own settings on its own tuning folds. They are not comparable between learners (one learner's search maximum against another's single fixed setting), and the printed values are inflated the way any best-of-many is. The fair model-to-model comparison is the Benchmark section, where all learners face the same folds.
+**Reading the printouts below:** the scores in this section are each learner's *internal* search results — its own settings on its own tuning folds. They are not comparable between learners: each is the best of its own learner's settings, and the learners try very different numbers of settings (TabPFN one or a few). The printed values are also inflated, for two reasons: each is the best of many settings, and with feature selection on, the taxa were selected on these same samples (Feature Selection section). The fair model-to-model comparison is the Benchmark section, where all learners face the same folds.
 
 ```{r classification, echo=FALSE, message=FALSE, warning=FALSE}
 #| output: asis
@@ -293,7 +328,7 @@ show_step_output(run_dir, "18_external_test")
 
 #### Feature Importance
 
-Which taxa the best model uses, and in which direction. `importance.method` picks permutation importance (shuffle one taxon, measure how much the error rises) or SHAP (per-sample contribution of each taxon to the predicted probability). Permutation importance cannot run for `mlp` and `tabpfn`: when one of them is the best model, it gets SHAP instead, with a warning. Written to `metrics/`. Skipped with `none`, or when the best model's fit failed and the majority-class stand-in of `preprocessing.learner_fallback` answers for it.
+Which taxa the best model uses (SHAP also says in which direction). `importance.method` picks permutation importance (shuffle one taxon, measure how much the error rises) or SHAP (per-sample contribution of each taxon to the predicted probability). Permutation importance cannot run for `mlp` and `tabpfn`: when one of them is the best model, it gets SHAP instead, with a warning. Written to `metrics/`; the bar chart shows the 30 strongest taxa, the CSV all of them. Skipped with `none`, for a level that a non-empty `importance.levels` leaves out, or when the best model's fit failed and the majority-class stand-in of `preprocessing.learner_fallback` answers for it.
 
 ```{r importance, echo = FALSE, message = FALSE, warning = FALSE}
 #| output: asis

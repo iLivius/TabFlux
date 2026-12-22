@@ -44,8 +44,8 @@ if (is.null(pred_df)) {
   # bar of +/- 1 SD across the outer folds (bench_spread), a magenta test dot
   # with its bootstrap interval (pred_ci), and a grey line between them. A short
   # line means the two estimates agree, not that the model is good. The x axis
-  # ends at 1: a logloss above 1 loses its dot and line, and a bar reaching past
-  # 1 (e.g. AUC 0.97 +/- 0.05 SD) is dropped, with no note in the report.
+  # covers 0 to 1 and widens to fit a logloss above 1 or a bar reaching past 1
+  # (e.g. AUC 0.97 +/- 0.05 SD), so every dot and bar is drawn.
   dumbbells <- plot_dumbbell(bench_df, bench_spread, pred_df, pred_ci, test_label = "Internal test")
   # Two layouts of the same pairs: "Benchmark vs internal test by method" (a
   # panel per method), then "... by metric" (a panel per metric).

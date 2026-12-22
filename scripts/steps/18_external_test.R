@@ -12,28 +12,33 @@
 # Takes in
 #   - step 14: learners_best, bench_df, bench_spread, best_model_id,
 #     best_method, platt_cal
-#   - step 09 (cut by step 11 when selecting is on): task_train
+#   - step 09 (cut by step 11 when selecting is on): task_train; sample_lookup
 #   - step 08: norm_feat_cols, level_read_totals
 #   - step 06: tab$target, dataset_attr, bmr_measures, positive_class
 #   - step 05: build_feature_matrix(), feature_name_map, aggregate_requested,
 #     feature_level
 #   - step 03: external_test_configured, test_*_path, test_group, target,
-#     normalization, pseudocount, relative_to, eval_prior_correction, seed,
-#     save_dir, metrics_dir
+#     tax_level_key, normalization, pseudocount, relative_to,
+#     eval_prior_correction, seed, save_dir, metrics_dir
 #   - step 02: methods
 #   - files: the input.test_* tables; stand_in.csv (run folder, outer_fold_NN/)
 # What it does (blocks 1-6 below; without input.test_counts_path only a note)
+#   0. Removes the external tables an earlier run left in metrics/.
 #   1. Builds the external samples x taxa table at the modelled rank (stops at
 #      SGB level, and at ASV level without sequence-based IDs).
 #   2. Aligns it to the reference taxa (missing -> zero, unknown -> dropped).
-#   3. QC per sample; normalises the samples with reads in the reference taxa.
-#   4. Reads labels and groups (input.test_group) from the metadata.
+#   3. QC per sample; normalises the samples with reads in the reference taxa
+#      (stops when no sample has any).
+#   4. Reads labels (spaces at either end removed, as in step 05) and groups
+#      (input.test_group) from the metadata; warns about sample IDs shared
+#      with training and near-miss class labels.
 #   5. Every model predicts; with 2+ scoreable samples also metrics, bootstrap
 #      95 % intervals and metrics per group.
 #   6. Writes the tables and draws the figures.
 # Produces (no later step uses this step's objects)
 #   - in metrics/, for the user (docs/reference/output.md; no later step or the
-#     wrapper reads them): external_predictions.csv (always);
+#     wrapper reads them; a rerun replaces them all):
+#     external_predictions.csv (whenever a test set is configured);
 #     per_class_recall_external.csv (1+ scoreable sample);
 #     external_test_metrics.csv, external_test_metrics_ci.csv (2+);
 #     external_test_metrics_by_group.csv (a group with 2+);
@@ -64,6 +69,25 @@
 # makes the table's taxa the training taxa, as in step 08; normalising before
 # the cut keeps both independent of which taxa feature selection kept.
 #
+# A rerun into the same run folder (same day, or output.run_date set) must not
+# leave an earlier run's external results next to this run's. Each table
+# below is written only when this run has something to put in it (e.g. no
+# per-group table without input.test_group), so a leftover could otherwise
+# pass for this run's: a per-group table of an earlier test set, or metrics
+# of a test set that this run no longer has. Remove all six first; the code
+# below writes again the ones this run produces. unlink() passes over files
+# that do not exist. A rerun that stops later in this step therefore leaves
+# none of them, not the earlier run's.
+old_external_files <- file.path(metrics_dir, c(
+  "external_predictions.csv",
+  "external_test_metrics.csv",
+  "external_test_metrics_ci.csv",
+  "external_test_metrics_by_group.csv",
+  "per_class_recall_external.csv",
+  "external_calibration.csv"
+))
+unlink(old_external_files)
+
 # Without input.test_counts_path: a note in the report, nothing else. The rest
 # of the step sits in the else-block below (not indented), closed at the end.
 if (!external_test_configured) {
@@ -78,47 +102,100 @@ if (!external_test_configured) {
 # (input.test_meta_path, read in block 4). integer64 = "double" reads very
 # large counts as ordinary numbers, as step 05 does. The feature IDs (made
 # unique) become the row names; the remaining columns are the samples.
-ext_counts_dt <- fread(test_counts_path, check.names = FALSE, showProgress = FALSE, integer64 = "double")
+# read_id_table() (R/tabflux_data_helpers.R) reads line 1 as the column names
+# and column 1 as text, also when the sample names look like numbers (001,
+# 002 ...); plain fread() would take such a line 1 for data. The taxon and
+# metadata tables below are read the same way, so IDs compare as text.
+ext_counts_dt <- read_id_table(test_counts_path, showProgress = FALSE, integer64 = "double")
 ext_counts_df <- as.data.frame(ext_counts_dt)
 ext_feature_ids <- make.unique(as.character(ext_counts_df[[1]]))
 ext_counts_df[[1]] <- NULL
 rownames(ext_counts_df) <- ext_feature_ids
 
+# A MetaFlux single-file table (asv_table_seqs.txt: sequence, the sample
+# columns, then 'taxonomy') can be given as input.test_counts_path. Its
+# 'taxonomy' column is text, not a sample: remove it, as step 05 does for the
+# training table. The taxonomy is read from input.test_taxa_path, which may
+# be the same file: its rows are matched to the counts by the first column.
+ext_taxonomy_cols <- names(ext_counts_df)[tolower(names(ext_counts_df)) == "taxonomy"]
+ext_counts_df[ext_taxonomy_cols] <- NULL
+# Every column left must hold counts. find_text_count_columns()
+# (R/tabflux_data_helpers.R; the same check build_feature_matrix() runs on
+# the training counts in step 05) gives each column that holds text, with its
+# first value that is not a number; an empty column passes and counts 0
+# reads. Another text column would stop the run further down; stop here
+# instead, with a message that names input.test_counts_path and the columns.
+ext_text_cols <- names(find_text_count_columns(ext_counts_df))
+if (length(ext_text_cols)) {
+  stop(sprintf(paste0(
+    "input.test_counts_path ('%s'): column(s) %s do not hold counts. Give the feature ID ",
+    "in the first column and one count column per sample; the taxonomy goes in ",
+    "input.test_taxa_path (it may be the same MetaFlux table)."),
+    basename(test_counts_path), paste(head(ext_text_cols, 5), collapse = ", ")),
+    call. = FALSE)
+}
+
 # Taxonomy table: needed to aggregate to a rank (and, at ASV level, for the
-# sequence column that makes IDs comparable across datasets). Its rows are put
+# sequence column that makes IDs comparable across datasets, unless the
+# feature IDs are the sequences themselves). Its rows are put
 # in the counts' order, so the two tables line up feature by feature; extra
 # rows are dropped, and a counted feature without a row stops the step.
 ext_taxa_df <- NULL
 if (nzchar(test_taxa_path)) {
-  ext_taxa_df <- as.data.frame(fread(test_taxa_path, check.names = FALSE, showProgress = FALSE))
+  ext_taxa_df <- as.data.frame(read_id_table(test_taxa_path, showProgress = FALSE))
   ext_match <- match(ext_feature_ids, make.unique(as.character(ext_taxa_df[[1]])))
+  # The first missing ID shows what went wrong (a header line read as data,
+  # or the two files listing different features).
   if (anyNA(ext_match)) {
-    stop(sprintf("%d external test feature(s) missing from '%s'.",
-                 sum(is.na(ext_match)), basename(test_taxa_path)))
+    first_missing <- ext_feature_ids[is.na(ext_match)][1]
+    stop(sprintf("%d external test feature(s) missing from '%s'. First missing: %s",
+                 sum(is.na(ext_match)), basename(test_taxa_path), first_missing),
+         call. = FALSE)
   }
   ext_taxa_df <- ext_taxa_df[ext_match, , drop = FALSE]
 }
 
 # Without aggregation (aggregate_requested FALSE, set by step 05 at ASV or SGB
 # level) the step needs ASVs named by their sequence: IDs like ASV_12 are
-# numbered per dataset, so only the sequence links an ASV across datasets. It
-# stops unless step 05 named the training ASVs by sequence hash (ASV_ + 12
-# hexadecimal characters) and the external taxonomy has a 'sequence' column,
-# from which build_feature_matrix() makes the same hashes. SGB codes are not
-# sequence hashes, so at SGB level the step always stops here: an external
-# test set at SGB level is not supported.
+# numbered per dataset, so only the sequence links an ASV across datasets.
+# SGB codes are not sequence hashes, so at SGB level the step stops first: an
+# external test set at SGB level is not supported. At ASV level it checks
+# each side and stops with one message per side that fails:
+#   - external side (ext_has_seq): build_feature_matrix() will name the
+#     external ASVs by sequence hash, because the external taxon table has a
+#     'sequence' column or the feature IDs are themselves sequences
+#     (has_sequence_ids(), R/tabflux_data_helpers.R: the same two rules);
+#   - training side (train_ids_hashed): step 05 named the training ASVs by
+#     sequence hash (ASV_ + 12 hexadecimal characters).
 if (!aggregate_requested) {
-  ext_has_seq <- !is.null(ext_taxa_df) &&
-    any(tolower(names(ext_taxa_df)) == "sequence")
+  if (identical(tax_level_key, "sgb")) {
+    stop(paste0(
+      "An external test set is not supported at SGB level (dataset.tax_level: SGB). ",
+      "Set input.test_counts_path to \"\" to run without it, or set dataset.tax_level ",
+      "to a taxonomic rank such as genus."),
+      call. = FALSE)
+  }
+  ext_has_seq <- has_sequence_ids(ext_taxa_df, ext_feature_ids)
   train_ids_hashed <- all(grepl("^ASV_[0-9a-f]{12}$", feature_name_map$feature_original))
-  if (!ext_has_seq || !train_ids_hashed) {
-    stop(
-      "External test prediction at ASV level needs sequence-based feature IDs ",
-      "on BOTH sides (a 'sequence' column in both taxon tables). Without them, ",
-      "IDs like 'ASV_12' name different organisms in each dataset and any join ",
-      "would silently match unrelated features. Aggregate to a taxonomic rank, ",
-      "or provide the sequences."
-    )
+  asv_id_problems <- character(0)
+  if (!ext_has_seq) {
+    asv_id_problems <- c(asv_id_problems, paste0(
+      "The external test set cannot be matched to the training ASVs: its feature IDs ",
+      "(first column of input.test_counts_path) are not sequences, and input.test_taxa_path ",
+      "is empty or has no 'sequence' column. IDs like 'ASV_12' are numbered per dataset. ",
+      "Add a 'sequence' column to the external taxon table, use the sequences as feature IDs, ",
+      "or set dataset.tax_level to a taxonomic rank."))
+  }
+  if (!train_ids_hashed) {
+    asv_id_problems <- c(asv_id_problems, paste0(
+      "The training ASVs were not named from their sequences. TabFlux does this only when ",
+      "input.taxa_path has a 'sequence' column, or when the feature IDs of input.counts_path ",
+      "or of a features x samples input.asv_path (with a 'taxonomy' column) are the sequences; ",
+      "a samples x features table in input.asv_path keeps its column names. Give the training ",
+      "data in one of those forms, or set dataset.tax_level to a taxonomic rank."))
+  }
+  if (length(asv_id_problems)) {
+    stop(paste(asv_id_problems, collapse = "\n"), call. = FALSE)
   }
 }
 
@@ -193,7 +270,8 @@ ext_qc <- data.frame(
 # normalize_abundance() would stop the step on their zero total. Two cases end
 # here: no reads at this rank, or reads only in taxa the models never saw
 # (dropped in block 2), which a check on reads_at_rank would miss. They skip
-# normalisation and prediction and keep a QC row in the export (block 6).
+# normalisation and prediction and keep a QC row in the export (block 6). If
+# no sample has any, the step stops (below).
 ext_empty <- ext_qc$Sample[ext_qc$reads_in_reference == 0]
 if (length(ext_empty)) {
   report_note("External sample(s) with no reads in the model's reference taxa ",
@@ -201,6 +279,21 @@ if (length(ext_empty)) {
           paste(ext_empty, collapse = ", "))
 }
 ext_usable <- setdiff(rownames(ext_aligned), ext_empty)
+# No external sample left to predict: usually the two datasets share no taxon
+# at this rank (at ASV level another amplified region or other trimming, or a
+# table of another marker). normalize_abundance() below would get an empty
+# table and stop with an error that names the wrong cause, so stop here and
+# say what to check. The tuned models stay saved in the run folder.
+if (length(ext_usable) == 0) {
+  stop(sprintf(paste0(
+    "None of the %d external samples has reads in the %d taxa the models were trained on ",
+    "(see the note above): nothing to predict. Check that both datasets use the same marker ",
+    "and taxonomy, and at ASV level the same amplified region and trimming. To finish the run ",
+    "without the external test, set input.test_counts_path to \"\"; a rerun on the same day ",
+    "reuses the tuned models."),
+    nrow(ext_aligned), nrow(reference_map)),
+    call. = FALSE)
+}
 # What each sample is divided by, as in training (preprocessing.relative_to):
 # "level" (the default; NULL here) = its reads in the reference taxa, the row
 # sums; "all_reads" = every read of the sample, counted before aggregation.
@@ -221,9 +314,10 @@ ext_norm <- normalize_abundance(
 
 # ── 4. Metadata: labels and grouping are both optional ────────────────────────
 # The metadata table: its first column is the sample name (made unique, used
-# as row names). A sample without a row gets no label and no group; a note
-# lists such samples.
-ext_meta_dt <- fread(test_meta_path, check.names = FALSE, showProgress = FALSE)
+# as row names; read as text by read_id_table(), so "001" stays "001" and
+# matches the counts' column names). A sample without a row gets no label and
+# no group; a note lists such samples.
+ext_meta_dt <- read_id_table(test_meta_path, showProgress = FALSE)
 ext_meta <- as.data.frame(ext_meta_dt)
 rownames(ext_meta) <- make.unique(as.character(ext_meta[[1]]))
 
@@ -232,10 +326,29 @@ if (length(meta_missing)) {
   report_note("External sample(s) without metadata row: ", paste(meta_missing, collapse = ", "))
 }
 
+# The external set should be independent of the training data. Compare its
+# sample names with the samples the final models were fit on: the rows of
+# task_train (step 09; internal test samples of evaluation.test_split are not
+# among them), turned into names through sample_lookup (step 09)
+# (external_ids_in_training(), R/tabflux_data_helpers.R). A shared name may be
+# the same sample, whose external score then is not a test, or a name two
+# datasets happen to share: so warn, show up to 10 names, and drop nothing.
+ext_in_training <- external_ids_in_training(rownames(ext_aligned), task_train$row_ids, sample_lookup)
+if (length(ext_in_training)) {
+  shown_ids <- paste(head(ext_in_training, 10), collapse = ", ")
+  if (length(ext_in_training) > 10) shown_ids <- paste0(shown_ids, ", ...")
+  report_warning(sprintf(paste0(
+    "%d external sample(s) have the same ID as a training sample (input.meta_path): %s. ",
+    "If they are the same samples, the models were fit on them and their external scores ",
+    "are not an independent test: remove them from input.meta_path or from the input.test_* ",
+    "files. If only the names coincide, ignore this warning."),
+    length(ext_in_training), shown_ids))
+}
+
 # Labels come from the column named by dataset.target, as in training; without
 # that column the step only predicts. class_levels = the training classes (the
-# levels of tab$target: step 06 names the class column "target"; step 05
-# makes a non-numeric class column a factor, step 09 a numeric one). A label
+# levels of tab$target: step 05 names the class column "target" and makes it
+# a factor, so numeric codes become class names such as "0" and "1"). A label
 # outside them (a control, an extra treatment) makes the sample
 # prediction-only.
 class_levels <- levels(tab$target)
@@ -244,6 +357,16 @@ ext_label <- if (target %in% names(ext_meta)) {
 } else {
   report_note(sprintf("No '%s' column in the external metadata: predictions only, no metrics.", target))
   rep(NA_character_, nrow(ext_aligned))
+}
+# The labels lose the spaces at either end, as the training labels do in step
+# 05 (trim_class_labels(), R/tabflux_data_helpers.R): a "Healthy " written in
+# both files then matches the class "Healthy". A note counts the cells
+# changed, as in step 05.
+ext_trimmed <- trim_class_labels(ext_label)
+ext_label <- ext_trimmed$labels
+if (ext_trimmed$n_trimmed > 0) {
+  report_note(sprintf("External metadata: removed leading/trailing spaces from %d '%s' label(s).",
+                      ext_trimmed$n_trimmed, target))
 }
 # Groups for the metrics per group: the column input.test_group, when set.
 ext_group <- if (nzchar(test_group) && test_group %in% names(ext_meta)) {
@@ -275,6 +398,31 @@ cat(sprintf(
   nrow(ext_info), sum(ext_info$scoreable), paste(class_levels, collapse = ", "),
   sum(!ext_info$scoreable)
 ))
+
+# External labels that are not a training class (controls, "Unknown", a class
+# dropped in training, or a spelling difference such as "diseased" for
+# "Diseased") make their samples prediction-only. The counts above do not say
+# which labels were found, so list them in a note, with the number of samples
+# each (external_label_mismatches(), R/tabflux_data_helpers.R). A label that
+# differs from a class only in upper/lower case is almost surely a spelling
+# difference that costs the user these samples' scores: warn, and name the
+# column and the classes to copy. (Spaces at either end cause no mismatch:
+# both sides are trimmed, above and in step 05.)
+label_check <- external_label_mismatches(ext_label, class_levels)
+if (length(label_check$other_counts)) {
+  other_label_text <- paste(sprintf("'%s' (%d)", names(label_check$other_counts),
+                                    label_check$other_counts), collapse = ", ")
+  report_note("External label(s) that are not a training class (these samples are prediction-only): ",
+              other_label_text, ".")
+}
+if (length(label_check$near_match)) {
+  report_warning(sprintf(paste0(
+    "External label(s) %s in column '%s' of input.test_meta_path differ from a training class ",
+    "(%s) only in upper/lower case, so their samples are not scored. Write them ",
+    "exactly as in the training metadata to score them."),
+    paste(sprintf("'%s'", label_check$near_match), collapse = ", "), target,
+    paste(class_levels, collapse = ", ")))
+}
 
 # ── 5. Predict with every tuned model ─────────────────────────────────────────
 # Every final model of step 14 (learners_best: one per method, fit on
@@ -459,10 +607,14 @@ if (!is.null(platt_cal) && exists("best_model_id")) {
       bacc_calibrated = round(bacc_of(score_cal$response_calibrated, score_cal$label), 4)
     ))
     for (g in sort(unique(stats::na.omit(score_cal$group)))) {
-      gi <- score_cal$group == g
-      if (sum(gi) < 2) next
+      # which() gives the row numbers of this group and skips samples with an
+      # empty input.test_group cell (NA), which would otherwise stop the step
+      # here. Those samples count in OVERALL only, as in the metrics per group
+      # of block 5.
+      gi <- which(score_cal$group == g)
+      if (length(gi) < 2) next
       cal_rows[[length(cal_rows) + 1]] <- data.frame(
-        group = g, n = sum(gi),
+        group = g, n = length(gi),
         bacc_raw = round(bacc_of(score_cal$response[gi], score_cal$label[gi]), 4),
         bacc_calibrated = round(bacc_of(score_cal$response_calibrated[gi], score_cal$label[gi]), 4)
       )

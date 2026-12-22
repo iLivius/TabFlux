@@ -6,7 +6,8 @@
 # force-pushes it to the gh-pages branch (created on the first run); GitHub
 # Pages serves that branch, so the live site changes within about a minute.
 # This follows the recipe in the mkdocs-material documentation
-# (squidfunk.github.io/mkdocs-material/publishing-your-site/).
+# (squidfunk.github.io/mkdocs-material/publishing-your-site/), plus one
+# setting from GitHub's own Pages workflows: one deploy at a time.
 # A failed run publishes nothing: the site stays as it was last published.
 # One-time setup on GitHub, possible once the first run has created gh-pages:
 #   Settings -> Pages -> Source -> Deploy from a branch -> gh-pages.
@@ -27,6 +28,15 @@ on:
 # lets the repository's default workflow permissions stay read-only.
 permissions:
   contents: write
+
+# One deploy at a time. gh-deploy --force replaces gh-pages outright, so two
+# docs pushes close together could finish in the wrong order and leave the
+# older site live. With this, a run that starts while another deploys waits
+# for it, and a waiting run is cancelled when a newer push arrives (only the
+# newest site matters).
+concurrency:
+  group: docs-deploy
+  cancel-in-progress: false # a deploy that has already started is left to finish
 
 jobs:
   deploy:

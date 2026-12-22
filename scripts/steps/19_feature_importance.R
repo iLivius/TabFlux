@@ -10,10 +10,11 @@
 #   shuffled; no direction; SHAP for mlp and tabpfn) or "none" (skip).
 #
 # Takes in
-#   - step 02: methods
-#   - step 03: target, importance_method, seed, save_dir, metrics_dir,
-#     learner_fallback, num_threads, future_globals_max_gb, shap_max_rows,
-#     shap_sample_size_default, tabpfn_shap_max_rows, tabpfn_shap_sample_size
+#   - step 02: methods, tabflux_config (importance.levels, for the skip note)
+#   - step 03: target, importance_method, tax_level_slug, seed, save_dir,
+#     metrics_dir, learner_fallback, num_threads, future_globals_max_gb,
+#     shap_max_rows, shap_sample_size_default, tabpfn_shap_max_rows,
+#     tabpfn_shap_sample_size
 #   - step 05: feature_name_map, meta_df
 #   - step 06: dataset_attr, positive_class (step 03's, or the minority class)
 #   - step 08: tab, tab_counts, library_sizes, norm_feat_cols
@@ -23,16 +24,20 @@
 #   - step 14: best_model_id, learners_best
 #   - files: <method>_shap_values.rds, every stand_in.csv in the run folder
 # What it does
+#   0. Removes the importance tables and figures an earlier run left.
 #   1. Picks the model and the samples to explain; a model whose fit failed
 #      is skipped with a warning (the majority-class stand-in answers for it).
-#   2. perm: iml's FeatureImp, 100 shuffles per taxon, in parallel R processes.
+#   2. perm: iml's FeatureImp, 100 shuffles per taxon, in parallel R processes;
+#      one report line on how coarse the scores are (steps of 1/N, ties).
 #   3. shap: saved values read back, or computed sample by sample; global
 #      ranking, per-sample table, strength and direction per taxon and class.
 #   4. Lists every answer of the majority-class stand-in in the run.
-# Produces (no later step uses them; see docs/workflow/importance.md)
+# Produces (no later step uses them; a rerun removes and rewrites them; see
+#   docs/workflow/importance.md)
 #   - shap: metrics/shap_values.csv, shap_importance.csv,
-#     shap_class_contributions.csv; figures/importance_shap.png,
-#     importance_by_class.png; <method>_shap_values.rds (read back by a rerun).
+#     shap_class_contributions.csv; figures/importance_shap.png (the 30
+#     strongest taxa, as importance_perm.png), importance_by_class.png;
+#     <method>_shap_values.rds (read back by a rerun).
 #   - perm: metrics/permutation_importance.csv, figures/importance_perm.png.
 #   - Every figure also as .svg when svglite is installed.
 #   - Row "importance" of stand_in.csv in the run folder, only if the fit
@@ -48,13 +53,56 @@
 # =============================================================================
 
 # ---- Step code ----
+# A rerun into the same run folder (same day, or output.run_date set) with
+# another importance.method, or with "none", must not leave the earlier
+# run's importance files next to this run's: they would pass for this run's
+# explanation of its best model. Remove the tables and figures this step can
+# write first (save_report_figure(), R/tabflux_figure_helpers.R, writes each
+# figure as .png and .svg); the code below writes again those this run
+# produces. Kept: <method>_shap_values.rds, the saved SHAP values a rerun
+# reads back instead of computing them again (block 3), from which the SHAP
+# tables are rewritten. unlink() passes over files that do not exist. Done
+# before the "none" check, so a skipped run leaves none of them either.
+old_importance_files <- c(
+  file.path(metrics_dir, c(
+    "permutation_importance.csv",
+    "shap_values.csv",
+    "shap_importance.csv",
+    "shap_class_contributions.csv"
+  )),
+  file.path(save_dir, "figures", c(
+    "importance_perm.png", "importance_perm.svg",
+    "importance_shap.png", "importance_shap.svg",
+    "importance_by_class.png", "importance_by_class.svg"
+  ))
+)
+unlink(old_importance_files)
+
 # importance.method "none" (set in the config, or by
 # scripts/run_multi_tax_levels.R for a level missing from a non-empty
 # importance.levels; an empty list keeps importance at every level) skips
 # everything down to the list of stand-in answers at the end. Checked first,
 # before any model is loaded or refit.
 if (importance_method == "none") {
-  report_note("importance.method = 'none': skipping feature importance.")
+  # The note says why. scripts/run_multi_tax_levels.R runs every level that a
+  # non-empty importance.levels leaves out with importance.method "none"; the
+  # level's config keeps the list (tabflux_config, step 02), so the note can
+  # name it. This step cannot tell whether the wrapper or the config set
+  # "none", so the advice is worded to be true in both cases.
+  # tax_level_slug (step 03: "genus", "sgb", "asv", ...) is the name the
+  # wrapper matches importance.levels against.
+  importance_levels <- tolower(unlist(tabflux_config$importance$levels, use.names = FALSE))
+  level_left_out <- length(importance_levels) > 0 && !(tax_level_slug %in% importance_levels)
+  if (level_left_out) {
+    report_note(sprintf(paste0(
+      "importance.method = 'none' for this level: skipping feature importance. ",
+      "importance.levels (%s) does not list '%s', and scripts/run_multi_tax_levels.R runs ",
+      "every level it leaves out with importance.method 'none'. To compute it, add '%s' to ",
+      "importance.levels or set importance.levels: [], with importance.method shap or perm."),
+      paste(importance_levels, collapse = ", "), tax_level_slug, tax_level_slug))
+  } else {
+    report_note("importance.method = 'none': skipping feature importance.")
+  }
 } else {
 
 # The model to explain: the best of step 14 (highest balanced accuracy over
@@ -82,6 +130,12 @@ if (importance_method == "perm" && method %in% c("mlp", "tabpfn")) {
 # R/tabflux_figure_helpers.R). The CSV files keep the model column names;
 # feature_name_map.csv in the run folder links the two.
 figure_labels <- stats::setNames(feature_name_map$feature_label, feature_name_map$feature_model)
+
+# Bars drawn at most in the importance bar charts (importance_shap,
+# importance_perm). The figures have a fixed size (10 x 6.5 in, 10 x 7 in in
+# the report): 30 taxon names fit at text size 10, more overprint. The CSVs
+# in metrics/ keep every taxon.
+n_bars_max <- 30L
 
 # A guard only: step 05 stops the run when `target` is not a column of the
 # sample metadata (meta_df, step 05), so in a normal run this is TRUE. If it
@@ -130,12 +184,13 @@ if (target %in% colnames(meta_df)) {
   # noise, proportionally slower. Used by SHAP only.
   shap_sample_size <- shap_sample_size_default   # feature combinations per Shapley value
   # Which training samples SHAP explains: all, or shap_max_rows drawn at
-  # random. The cost grows with samples x taxa x classes (TabPFN: about 10 s
-  # per sample, with its own cap below), so a few hundred samples could
-  # dominate the run. set.seed(seed) makes the draw the same on every run; it
-  # does not name the generator kind (R's random-number algorithm), as the
-  # refit, perm and SHAP seeds do, so it uses the kind in effect. It also
-  # runs for perm, which ignores it.
+  # random. The cost grows with samples x taxa x draws: iml predicts
+  # 2 x draws x taxa made-up rows per sample, all classes at once (TabPFN:
+  # one slow call per sample, with its own cap below), so a few hundred
+  # samples could dominate the run. set.seed(seed) makes the draw the same on
+  # every run; it does not name the generator kind (R's random-number
+  # algorithm), as the refit, perm and SHAP seeds do, so it uses the kind in
+  # effect. It also runs for perm, which ignores it.
   shap_row_ids <- seq_len(nrow(temp_tab))
   if (length(shap_row_ids) > shap_max_rows) {
     set.seed(seed)
@@ -155,12 +210,14 @@ if (target %in% colnames(meta_df)) {
   
   # TabPFN with SHAP. Every TabPFN prediction starts a fresh R process (the
   # learner runs encapsulated: prepare_method_learner(),
-  # R/tabflux_training_helpers.R), about 10 s per call whatever the number
-  # of rows. With the cached predictions (below), each explained sample
-  # costs one call, so SHAP takes about tabpfn_shap_max_rows x 10-12 s;
-  # taxa, classes and tabpfn_shap_sample_size barely change that. SHAP
-  # explains a deep copy (learners_best stays untouched) with memory-saving
-  # settings, which take effect when the copy is refit on task_train.
+  # R/tabflux_training_helpers.R). With the cached predictions (below), each
+  # explained sample costs one call, so SHAP takes about tabpfn_shap_max_rows
+  # calls. On the GPU workstation (TabFlux 1.7.0) a call took about 14 s in
+  # the amplicon demo and about 19 s in the cFMD case study (step 19's time
+  # divided by its calls). On a CPU a call is slower, and its time also grows
+  # with tabpfn_shap_sample_size and the number of taxa. SHAP explains a deep
+  # copy (learners_best stays untouched) with memory-saving settings, which
+  # take effect when the copy is refit on task_train.
   # benchmark_model keeps the model found above, for the fit check below.
   benchmark_model <- imodel
   if (importance_method_used == "shap" && identical(method, "tabpfn")) {
@@ -227,7 +284,9 @@ if (target %in% colnames(meta_df)) {
   # for every explained sample iml asks again for the predictions on temp_tab
   # and on the sample itself, both used only for its printout; one stored
   # prediction of temp_tab answers both. The values do not change; for TabPFN
-  # this saves two of the three ~10 s calls per sample.
+  # this saves two of the three slow calls per sample. It hands iml the
+  # probabilities as a matrix, so class labels that are not R names (with a
+  # space, a hyphen or a leading digit) keep their real name in iml's results.
   predict_probabilities <- build_predict_probabilities(feature_cols, task_template, levels(temp_targ), task_roles,
                                                        stand_in_log_messages)
   predict_with_cache <- cache_reference_predictions(predict_probabilities, temp_tab)
@@ -267,12 +326,12 @@ if (target %in% colnames(meta_df)) {
   # stay plain: I() would also switch off parallelly's check against far
   # more workers than cores.
   # Memory grows with the number of workers: each attaches every package
-  # loaded here (about 0.4 GB in the container image) and holds a copy of
-  # the model and the training table; a SHAP worker also needs what one
-  # sample takes (iml's table of 2 x shap_sample_size x taxa rows, and the
-  # model's copies of it). Each worker computes on one thread: step 14 sets
-  # the models to one thread, and with_importance_workers() starts every
-  # worker with OMP_NUM_THREADS=1 for data.table (used by mlr3 and iml).
+  # loaded here and holds a copy of the model and the training table; a SHAP
+  # worker also needs what one sample takes (iml's table of
+  # 2 x shap_sample_size x taxa rows, and the model's copies of it). Each
+  # worker computes on one thread: step 14 sets the models to one thread, and
+  # with_importance_workers() starts every worker with OMP_NUM_THREADS=1 for
+  # data.table (used by mlr3 and iml).
   # This R session keeps its threads.
   # with_importance_workers() (R/tabflux_prediction_helpers.R) starts the
   # workers right before the work and stops them right after, also after an
@@ -332,19 +391,39 @@ if (target %in% colnames(meta_df)) {
     # against a taxon listed twice in iml's results.
     feat_imp_results <- feat_imp$results %>%
       dplyr::distinct(feature, .keep_all = TRUE)
+    # One fixed order for the CSV and the figure: highest importance first,
+    # equal scores by importance.95, then by name
+    # (order_permutation_importance(), R/tabflux_figure_helpers.R). Without
+    # it the two listed tied taxa in different orders.
+    feat_imp_results <- order_permutation_importance(feat_imp_results)
 
-    # Plot data: iml's results plus a readable label per taxon (figure_labels,
-    # top of this step). A copy, so permutation_importance.csv keeps iml's
-    # columns only, with the model column names in 'feature'. The title takes
-    # the learner's display name from methods (step 02).
-    perm_plot_data <- feat_imp_results
-    perm_plot_data$label <- label_features(perm_plot_data$feature, figure_labels)
-    feat_imp_plot <- ggplot(perm_plot_data, aes(x = reorder(label, importance), y = importance)) +
+    # The scores move in steps of 1 / number of training samples, so many
+    # taxa can share a score. Say so in the report every time, with the
+    # number of samples (temp_tab, the training samples the scores were
+    # measured on), the step size and how many taxa share a score
+    # (describe_permutation_scores(), R/tabflux_figure_helpers.R).
+    n_train_samples <- nrow(temp_tab)
+    cat(describe_permutation_scores(feat_imp_results$importance, n_train_samples), "\n", sep = "")
+
+    # Plot data: the first n_bars_max rows of the ranking (top of this
+    # step), plus a readable label per taxon (figure_labels, top of this
+    # step), set up so the bars read top-down in the CSV's order
+    # (importance_bar_data(), R/tabflux_figure_helpers.R). A copy, so
+    # permutation_importance.csv keeps iml's columns only, every taxon, with
+    # the model column names in 'feature'. The subtitle says when bars were
+    # left out and where the full ranking is. The title takes the learner's
+    # display name from methods (step 02).
+    perm_plot_data <- importance_bar_data(feat_imp_results, n_bars_max, figure_labels)
+    perm_subtitle <- importance_figure_subtitle(nrow(feat_imp_results), n_bars_max,
+                                                "permutation_importance.csv",
+                                                note = "equal scores in no meaningful order")
+    feat_imp_plot <- ggplot(perm_plot_data, aes(x = label, y = importance)) +
       geom_bar(stat = "identity", fill = "mediumseagreen") +
       geom_errorbar(aes(ymin = importance.05, ymax = importance.95), width = 0.4) +
       coord_flip() +
       labs(
         title = paste("Permutation importance of", methods[[method]], "model"),
+        subtitle = perm_subtitle,
         x = "Feature",
         y = "Importance (increase in classification error)"
       ) +
@@ -388,14 +467,19 @@ if (target %in% colnames(meta_df)) {
     #  * The values are saved in the run folder (<method>_shap_values.rds),
     #    with what they depend on (shap_inputs below) and the model's
     #    probabilities. A rerun that finds all of it unchanged reads them
-    #    back (saved_shap_matches()); for TabPFN that saves about 10 s per
-    #    sample. Any difference, and they are computed anew.
+    #    back (saved_shap_matches()); for TabPFN that saves one slow
+    #    prediction call per sample. Any difference, and they are computed
+    #    anew.
     # collect_stand_in_rows() keeps any stand-in answers to the stored
     # prediction, for the check below; it draws no random number.
     reference_run <- collect_stand_in_rows(stored_reference_prediction(predict_with_cache, imodel))
     reference_prob <- reference_run$value
     shap_inputs <- list(
-      shap_code_version = 1L,   # raise it when the computation below changes, so older saved values are not reused
+      # Raise it when the computation below changes, so older saved values are
+      # not reused. 2: class labels that are not R names ("root rot") keep
+      # their real name; values saved by version 1 carry iml's renamed
+      # labels ("root.rot") and are computed again (same numbers).
+      shap_code_version = 2L,
       method            = method,
       iml_version       = as.character(utils::packageVersion("iml")),
       background        = as.matrix(temp_tab),               # the training rows iml takes the swapped-in values from
@@ -537,17 +621,23 @@ if (target %in% colnames(meta_df)) {
       dplyr::summarise(mean_abs_phi = mean(abs(phi)), .groups = "drop") %>%
       dplyr::arrange(dplyr::desc(mean_abs_phi))
 
-    # Plot data: the ranking plus a readable label per taxon (figure_labels,
-    # top of this step). A copy, so shap_importance.csv keeps its two
-    # columns, with the model column names in 'feature'. The title takes the
-    # learner's display name from methods (step 02).
-    shap_plot_data <- shap_agg
+    # Plot data: the first n_bars_max taxa of the ranking (shap_agg is
+    # already strongest first; n_bars_max at the top of this step) plus a
+    # readable label per taxon (figure_labels, top of this step). A copy, so
+    # shap_importance.csv keeps its two columns and every taxon, with the
+    # model column names in 'feature'. The subtitle says when bars were left
+    # out and where the full ranking is (importance_figure_subtitle(),
+    # R/tabflux_figure_helpers.R; NULL, no subtitle, when all fit). The
+    # title takes the learner's display name from methods (step 02).
+    shap_plot_data <- head(shap_agg, n_bars_max)
     shap_plot_data$label <- label_features(shap_plot_data$feature, figure_labels)
+    shap_subtitle <- importance_figure_subtitle(nrow(shap_agg), n_bars_max, "shap_importance.csv")
     feat_imp_plot <- ggplot(shap_plot_data, aes(x = reorder(label, mean_abs_phi), y = mean_abs_phi)) +
       geom_bar(stat = "identity", fill = "royalblue3") +
       coord_flip() +
       labs(
         title = paste("Mean |Shapley values| of", methods[[method]], "model"),
+        subtitle = shap_subtitle,
         x = "Feature",
         y = "Mean |Shapley value|"
       ) +
@@ -594,14 +684,16 @@ if (target %in% colnames(meta_df)) {
     #   direction_rho – Spearman correlation (a correlation on ranks) between
     #                   the taxon's value the model saw (value_model) and its
     #                   phi, across the explained samples; NA when either does
-    #                   not vary;
+    #                   not vary, or when the taxon has no reads in any
+    #                   explained sample (raw_count, above);
     #   direction     – its sign in words: "more of it: higher P(class)",
     #                   "more of it: lower P(class)" or "no variation".
     # Why not the signed mean as the direction: SHAP values are measured
     # against the average prediction, so over the explained samples a taxon's
     # pushes up and down largely cancel. The signed mean is not a direction
-    # and hides strong taxa: on the cFMD category run, S. thermophilus on dairy
-    # has a mean |phi| of about 0.11 but a signed mean within 0.01 of zero.
+    # and hides strong taxa: in the cFMD case study (TabFlux 1.7.0,
+    # metrics/shap_class_contributions.csv), S. thermophilus on dairy has a
+    # mean |phi| of about 0.057 but a signed mean within 0.001 of zero.
     shap_class_table <- shap_class_summary(shap_export)
 
     # The figure: the strongest taxa of each class by mean |phi|, coloured by

@@ -17,13 +17,14 @@
 #   - grouping_active, pta_active (step 05): is a group / pta column set
 #   - feature_level (step 05): the level's name, for the printout
 #   - normalization, pseudocount, relative_to, group_col, tax_level_key,
-#     save_dir = the run folder (step 03)
+#     input_source, save_dir = the run folder (step 03)
 #   - find_empty_samples(), normalize_abundance(), report_note() (step 02)
 # What it does
 #   1. Stops if a sample has no reads in the taxa columns.
 #   2. Keeps the raw counts aside (tab_counts).
 #   3. Normalizes each sample (preprocessing.normalization), overwriting tab.
-#   4. Prints the method and the reads per sample, per group when set.
+#   4. Prints the method and the reads per sample, per group when set (not
+#      for cFMD percentages).
 #   5. Saves the settings and the full taxa list in the run folder.
 # Produces
 #   - tab, normalized (same rows, same order) -> step 09 builds the mlr3 task
@@ -36,6 +37,7 @@
 #   - normalization.json, reference_features.csv in the run folder: for
 #     preparing new data outside TabFlux; no step reads them back
 #   - In the report: the method and the reads per sample, per group when set
+#     (cFMD: totals as percentages, no per-group table)
 # Run by hand: run steps 01 to 07 first in the same R session; normally the
 #   step runner runs all 19 (docs/getting-started/interactive.md). Run it once
 #   only: it overwrites tab, so a second run would take the normalized values
@@ -51,18 +53,19 @@ norm_meta_cols <- c("Sample", "target", if (grouping_active) "group", if (pta_ac
 norm_feat_cols <- setdiff(names(tab), norm_meta_cols)
 
 # Guard: a sample without a single read in the taxa columns has no community
-# profile to normalize. Step 06 drops such samples before its feature cap, so
-# this fires if the steps ran out of order (start again from step 03), or if
-# preprocessing.feat_to_keep < 1 removed every taxon a sample had reads in
-# (set feat_to_keep to 1 in the config and run again from step 01, not from
-# step 03 as the message says: step 02 reads the config). The message gives
-# row positions in tab ("1", "5"; tab has no row names), not sample IDs: look
-# them up in tab$Sample.
-empty_samples <- find_empty_samples(tab[, norm_feat_cols, drop = FALSE])
-if (length(empty_samples)) {
+# profile to normalize. Step 06 drops such samples, and stops the run when its
+# feature cap (preprocessing.feat_to_keep < 1) empties one, so this fires only
+# if the steps ran out of order, or this step ran twice; starting again from
+# step 03 then helps. find_empty_samples() gives row positions in tab ("1",
+# "5"; tab has no row names of its own); match() turns them into the sample
+# IDs of tab$Sample, which the message names.
+empty_rows <- find_empty_samples(tab[, norm_feat_cols, drop = FALSE])
+if (length(empty_rows)) {
+  empty_sample_ids <- tab$Sample[match(empty_rows, rownames(tab))]
   stop("Sample(s) with zero reads reached the normalization step: ",
-       paste(empty_samples, collapse = ", "),
-       ". Start again from step 03.")
+       paste(empty_sample_ids, collapse = ", "),
+       ". Were the steps run out of order? Start again from step 03.",
+       call. = FALSE)
 }
 
 # Raw counts kept aside for step 19: shap_values.csv shows each taxon's raw
@@ -115,23 +118,54 @@ library_sizes <- normalized$library_sizes
 # shallowest training sample (below_training_min_depth).
 level_read_totals <- rowSums(as.matrix(tab_counts[, norm_feat_cols, drop = FALSE]))
 
-# Print the spread of reads per sample (spread = max / min): the depth
-# differences the normalization removes. These are reads at the modelled
-# level; after aggregation to a rank (step 05 dropped the reads not named
-# there, see its "share of reads kept" lines) they can be far below the
-# sequencing depth, so the label names the level. cFMD input holds MetaPhlAn
-# percentages, not reads: at SGB level every sample totals about 100 (1x
-# spread). When the all_reads totals are in use (abundance_totals set
-# above), a second line shows them.
+# Print the method and the spread of reads per sample (spread = max / min):
+# the depth differences the normalization removes. Each line says only what
+# applies to the method and the input:
+#   - the pseudocount only for the two log methods (tss_log, tss_clr), the
+#     only ones that add it;
+#   - "none" changes no value, so it says that preprocessing.pseudocount and
+#     relative_to do not reach the model; relative_to then sets only the
+#     proportion column of shap_values.csv (step 19);
+#   - "(the totals the relative abundances use)" only when the row sums are
+#     the divisor (a method other than "none", relative_to: level); with
+#     relative_to: all_reads a second line shows the totals divided by.
+# The totals are at the modelled level; after aggregation to a rank (step 05
+# dropped the reads not named there, see its "share of reads kept" lines)
+# they can be far below the sequencing depth, so the label names the level.
+# cFMD input (input_source, step 03) holds MetaPhlAn percentages, not reads:
+# every sample totals about 100, so the line says so, and the per-group table
+# (all 100) is left out.
+uses_pseudocount <- normalization %in% c("tss_log", "tss_clr")
+divides_by_total <- normalization != "none"
+if (uses_pseudocount) {
+  cat(sprintf("\nNormalization: %s (pseudocount %g)\n", normalization, pseudocount))
+} else if (divides_by_total) {
+  cat(sprintf("\nNormalization: %s (no log taken, preprocessing.pseudocount is not used)\n",
+              normalization))
+} else {
+  cat(paste0("\nNormalization: none (the model sees the input values unchanged; ",
+             "preprocessing.pseudocount and relative_to do not change them; relative_to ",
+             "sets only the proportion column of shap_values.csv)\n"))
+}
+input_is_percent <- identical(input_source, "cfmd")
+if (input_is_percent) {
+  depth_what <- "Total per sample (cFMD profiles are percentages, not reads)"
+} else {
+  depth_what <- "Reads per sample"
+}
+depth_role <- ""
+if (divides_by_total && is.null(abundance_totals)) {
+  depth_role <- " (the totals the relative abundances use)"
+}
 cat(sprintf(
-  "\nNormalization: %s (pseudocount %g)\nReads per sample at the '%s' level (the totals the relative abundances use): min %s | median %s | max %s (%.0fx spread)\n",
-  normalization, pseudocount, feature_level,
+  "%s at the '%s' level%s: min %s | median %s | max %s (%.0fx spread)\n",
+  depth_what, feature_level, depth_role,
   format(min(level_read_totals), big.mark = ","),
   format(round(stats::median(level_read_totals)), big.mark = ","),
   format(max(level_read_totals), big.mark = ","),
   max(level_read_totals) / max(min(level_read_totals), 1)
 ))
-if (!is.null(abundance_totals)) {
+if (divides_by_total && !is.null(abundance_totals)) {
   cat(sprintf(
     "Relative abundances divide by ALL reads of each sample (relative_to: all_reads): min %s | median %s | max %s\n",
     format(min(library_sizes), big.mark = ","),
@@ -139,7 +173,7 @@ if (!is.null(abundance_totals)) {
     format(max(library_sizes), big.mark = ",")
   ))
 }
-if (grouping_active) {
+if (grouping_active && !input_is_percent) {
   # Median reads per group (dataset.group, e.g. study): large differences
   # here are the batch signal a model on raw counts could learn.
   depth_by_group <- tapply(level_read_totals, tab$group, stats::median)

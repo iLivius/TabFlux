@@ -5,10 +5,10 @@
 #   Turns the config into plain R variables that the later steps read: which
 #   samples and taxa are kept, how counts are corrected for sequencing depth,
 #   how learners are tuned and how performance is estimated. Only step 04
-#   reads the config itself (title, author). A typo in a setting with named
-#   choices stops the run here, not hours into tuning. Also sets the seed and
-#   creates the run folder, so runs do not overwrite each other and a rerun
-#   reuses what was saved.
+#   reads the config itself (title, author). A typo, a value out of range or
+#   a missing input file stops the run here, not hours into tuning. Also sets
+#   the seed and creates the run folder, so runs do not overwrite each other
+#   and a rerun reuses what was saved.
 #
 # Takes in
 #   - step 01: WORKDIR
@@ -19,22 +19,27 @@
 #   2. helpers: level spellings, run-folder name, `%||%`, valid taxon names
 #   3. tuning, preprocessing and importance settings, with checks
 #   4. dataset settings (one taxonomic level; group and pta must differ)
-#   5. input paths (input.source "cfmd" builds the training files), checked;
-#      output folder, created and tested for write access
-#   6. evaluation design, checked; plot, SMOTE and SHAP settings
-#   7. creates the run folder save_dir and its metrics/ subfolder
+#   5. input paths (input.source "cfmd" builds the training files), checked
+#      and tested to exist; output folder, created and tested for write access
+#   6. evaluation design and plot settings, checked; SMOTE and SHAP settings
+#   7. creates the run folder save_dir (stops if not writable) and metrics/;
+#      stops a rerun into a folder whose saved results came from other input
+#      or settings
 # Produces (each block below names the steps that read its variables)
 #   - one R variable per setting (seed, num_threads, smote, eval_*, ...)
-#     -> steps 04-19; functions format_tax_level_label() and
+#     -> steps 04-19; format_tax_level_label() -> steps 04 and 05;
 #     sanitize_feature_names() -> step 05; `%||%` -> step 18
 #   - save_dir (run folder), metrics_dir -> steps 05, 08, 11, 13-15, 17-19
 #     write there; the step runner saves report output in save_dir/report_parts/
+#   - save_dir/input_record.csv: the input files' checksums and data settings,
+#     compared by this step on a rerun
 #   - R session settings: mlr3/bbotk log level, future.globals.maxSize,
 #     progress bars; cFMD input only: downloads and input files in the cache
 #   - In the report: "Created new directory: <run folder name>" or "Using
-#     existing directory: <run folder name>"; with cFMD input the cFMD notes and
-#     "Input source: cFMD ..."; with importance.method "perm" and mlp or tabpfn
-#     picked, a note that step 19 may explain that learner with SHAP
+#     existing directory: <run folder name>"; with cFMD input the cFMD notes,
+#     warnings and "Input source: cFMD ..."; with importance.method "perm"
+#     and mlp or tabpfn picked, a note that step 19 may explain that learner
+#     with SHAP
 # Random numbers
 #   set.seed(seed); nothing else here draws (cfmd_prepare_inputs() included).
 #   Steps 06 and 07 draw from this stream; steps 09, 11, 13-15, 18 and 19 base
@@ -55,7 +60,22 @@
 
 # Log level of mlr3 and bbotk (its tuning engine): "off" (default), "warn",
 # "info", "debug". Set for the whole R session, so it holds in later steps.
-log_threshold <- as.character(tabflux_config$execution$log_threshold[[1]])
+# Checked here: lgr's own error for an unknown level names no setting (and
+# lists "off" as allowed). YAML reads a bare off (also no, false) as the
+# logical FALSE, not as the text "off"; the user meant "off", so FALSE
+# becomes "off". tolower(): lgr knows only lowercase names, so "Off" or
+# "WARN" are accepted too.
+log_threshold_cfg <- tabflux_config$execution$log_threshold[[1]]
+if (isFALSE(log_threshold_cfg)) {
+  log_threshold_cfg <- "off"
+}
+log_threshold <- tolower(as.character(log_threshold_cfg))
+allowed_log_thresholds <- c("off", "fatal", "error", "warn", "info", "debug", "trace", "all")
+if (length(log_threshold) != 1 || !(log_threshold %in% allowed_log_thresholds)) {
+  stop("execution.log_threshold must be one of: ", paste(allowed_log_thresholds, collapse = ", "),
+       " (got '", paste(log_threshold_cfg, collapse = ", "), "'). ",
+       "Write it in quotes, e.g. log_threshold: \"warn\".", call. = FALSE)
+}
 lgr::get_logger("mlr3")$set_threshold(log_threshold)
 lgr::get_logger("bbotk")$set_threshold(log_threshold)
 
@@ -80,12 +100,19 @@ set.seed(seed)
 # availableCores() and refuses more than three times as many.
 # as.integer() keeps the bare number (availableCores() names it after the
 # limit that set it, e.g. "cgroups2.cpu.max" for docker run --cpus).
-# Not checked here, unlike the settings with named choices below.
+# "auto" is matched in any letter case ("Auto"). Any other value must be a
+# whole number of 1 or more, checked here by read_whole_number_setting()
+# (R/tabflux_config_helpers.R): 0, -1 or a word such as "all" (common ways
+# to say "all cores" elsewhere) would otherwise pass and stop the run in step
+# 11 or 13 with a ranger or R error that does not name this setting.
 num_threads_cfg <- tabflux_config$execution$num_threads[[1]]
-if (is.character(num_threads_cfg) && identical(num_threads_cfg, "auto")) {
+if (is.character(num_threads_cfg) && identical(tolower(num_threads_cfg), "auto")) {
   num_threads <- as.integer(parallelly::availableCores())
 } else {
-  num_threads <- as.integer(num_threads_cfg)
+  num_threads <- read_whole_number_setting(
+    num_threads_cfg, "execution.num_threads", minimum = 1,
+    hint = " For all the cores this run may use, write auto."
+  )
 }
 
 # num_jobs: parallel R worker processes inside one tuning, i.e. how many
@@ -95,12 +122,17 @@ if (is.character(num_threads_cfg) && identical(num_threads_cfg, "auto")) {
 # is resolved in step 09 once the groups are known: one worker per group when
 # dataset.group is set, else one per inner fold (evaluation.inner_folds), at
 # most num_threads. A number pins it. Read by steps 09 and 13.
-# Not checked here, like num_threads.
+# A number is checked like num_threads: a typo ("atuo") would otherwise stop
+# step 13 with "missing value where TRUE/FALSE needed", and 0 or -1 would
+# quietly run the tuning on one worker.
 num_jobs_cfg <- tabflux_config$execution$num_jobs[[1]]
 num_jobs <- if (is.character(num_jobs_cfg) && tolower(num_jobs_cfg) %in% c("auto", "kfold")) {
   "auto"
 } else {
-  as.integer(num_jobs_cfg)
+  read_whole_number_setting(
+    num_jobs_cfg, "execution.num_jobs", minimum = 1,
+    hint = " Or write auto (one worker per group or inner fold)."
+  )
 }
 
 # Size limit (GB, default 2) for the data future copies to each worker process,
@@ -108,7 +140,21 @@ num_jobs <- if (is.character(num_jobs_cfg) && tolower(num_jobs_cfg) %in% c("auto
 # when future refuses to send a worker its data (an error naming that option).
 # Step 19 reads future_globals_max_gb too: before it starts SHAP workers, it
 # checks that they can receive their data.
-future_globals_max_gb <- as.numeric(tabflux_config$execution$future_globals_max_gb[[1]])
+# Checked here, at the start of the run. A unit ("8GB"), other text, 0 or a
+# negative number would otherwise fail only when the first workers start
+# (tuning in step 13 with num_jobs above 1, or step 19 after all the
+# training), with a future message that does not name this setting.
+# suppressWarnings(): the stop below names the key; R's "NAs introduced by
+# coercion" does not. is.na(), not is.finite(), so that .inf (YAML for
+# infinity) still removes the limit. 0.001 GB is far below anything a real
+# run sends, but keeps 0 ("no limit" in some tools) from passing.
+future_globals_max_gb_cfg <- tabflux_config$execution$future_globals_max_gb[[1]]
+future_globals_max_gb <- suppressWarnings(as.numeric(future_globals_max_gb_cfg))
+if (length(future_globals_max_gb) != 1 || is.na(future_globals_max_gb) || future_globals_max_gb < 0.001) {
+  stop("execution.future_globals_max_gb must be a plain number of GB, 0.001 or more, without a unit, ",
+       "e.g. 8 (.inf removes the limit); got '", paste(future_globals_max_gb_cfg, collapse = ", "), "'.",
+       call. = FALSE)
+}
 options(future.globals.maxSize = future_globals_max_gb * 1024^3)
 
 # Progress bars: mlr3 (resample(), benchmark()) and bbotk report progress
@@ -196,8 +242,9 @@ canonical_tax_level_value <- function(x = "") {
 }
 
 # Display label of a level: "ASV" (also for ""), "SGB", or the rank name.
-# Step 05 keeps it as feature_level, for messages, the feature-name prefix and
-# the tax_level column of the metric tables (step 17).
+# Step 04 shows it in the report title; step 05 keeps it as feature_level, for
+# messages, the feature-name prefix and the tax_level column of the metric
+# tables (step 17).
 format_tax_level_label <- function(x = "") {
   tax_level_key <- canonical_tax_level_value(x)
   if (identical(tax_level_key, "sgb")) {
@@ -365,8 +412,25 @@ if (!tuning_selection %in% c("one_se", "max_bacc")) {
 # and 19); steps 08 and 18 (normalization, pseudocount, relative_to;
 # normalization also 12); step 14 (calibration).
 min_samples_per_class <- as.integer(tabflux_config$preprocessing$min_samples_per_class[[1]])  # drop classes with fewer samples than this
-samples_to_keep  <- as.numeric(tabflux_config$preprocessing$samples_to_keep[[1]])   # random subsample fraction per class (1.0 = keep all)
-feat_to_keep     <- as.numeric(tabflux_config$preprocessing$feat_to_keep[[1]])      # top-abundance feature fraction to retain (1.0 = keep all)
+samples_to_keep  <- suppressWarnings(as.numeric(tabflux_config$preprocessing$samples_to_keep[[1]]))   # random subsample fraction per class (1.0 = keep all)
+feat_to_keep     <- suppressWarnings(as.numeric(tabflux_config$preprocessing$feat_to_keep[[1]]))      # top-abundance feature fraction to retain (1.0 = keep all)
+# Both are fractions, above 0 and at most 1. Checked here, because a percent
+# written by habit fails quietly or late: step 06 keeps every sample for
+# samples_to_keep 50 (a full-length run instead of the quick test, with no
+# message), and stops only there on feat_to_keep 50 (its stopifnot() stays
+# as a second guard). suppressWarnings() above: a text such as "50%" gives NA,
+# and the stop below names the key, which R's coercion warning does not. The
+# message shows the value as written in the config.
+if (is.na(samples_to_keep) || samples_to_keep <= 0 || samples_to_keep > 1) {
+  stop("preprocessing.samples_to_keep must be a fraction above 0 and at most 1 ",
+       "(1 = all samples, 0.3 = 30 %); got '", tabflux_config$preprocessing$samples_to_keep[[1]], "'.",
+       call. = FALSE)
+}
+if (is.na(feat_to_keep) || feat_to_keep <= 0 || feat_to_keep > 1) {
+  stop("preprocessing.feat_to_keep must be a fraction above 0 and at most 1 ",
+       "(1 = all taxa, 0.5 = the most abundant half); got '", tabflux_config$preprocessing$feat_to_keep[[1]], "'.",
+       call. = FALSE)
+}
 
 # smote: class balancing of the training rows, decided in step 10. "" (default)
 # = automatic, "none" = off, "balance" = copy rows until every class is as
@@ -379,11 +443,19 @@ feat_to_keep     <- as.numeric(tabflux_config$preprocessing$feat_to_keep[[1]])  
 # imbalance, "" leaves balancing off and a named method stops the run whenever
 # balancing would apply. "blsmote" stops the run whenever it would balance,
 # also with prior_correction off (step 10 says why).
-smote            <- as.character(tabflux_config$preprocessing$smote[[1]])
+# YAML reads a bare no (also off, false) as the logical FALSE, not as text:
+# the user meant "none", so FALSE becomes "none" (it would otherwise be
+# reported below as 'FALSE').
+smote_cfg        <- tabflux_config$preprocessing$smote[[1]]
+if (isFALSE(smote_cfg)) {
+  smote_cfg <- "none"
+}
+smote            <- as.character(smote_cfg)
 # Checked here: step 10 builds no balancing for an unknown value, so a typo
 # (smote: true, say) could leave the classes unbalanced without an error.
 if (!smote %in% c("", "none", "smote", "blsmote", "adasyn", "balance")) {
-  stop("preprocessing.smote must be one of: '' (auto), none, smote, blsmote, adasyn, balance (got '", smote, "').")
+  stop("preprocessing.smote must be one of: '' (auto), none, smote, blsmote, adasyn, balance (got '", smote, "'). ",
+       "Write the method name in quotes, e.g. smote: \"smote\", or smote: \"\" for automatic.", call. = FALSE)
 }
 
 # filtering: the feature filter step 10 puts in front of every learner:
@@ -395,22 +467,27 @@ if (!smote %in% c("", "none", "smote", "blsmote", "adasyn", "balance")) {
 # selecting = TRUE step 10 uses "minimal" whatever is set here, so that the
 # filters do not drop taxa the feature selection kept.
 filtering        <- tabflux_config$preprocessing$filtering[[1]]
-# Checked here, so that a typo stops the run at its start.
+# Checked here, so that a typo stops the run at its start. A quoted "true" or
+# "false" arrives here already as TRUE/FALSE (load_tabflux_config(),
+# R/tabflux_config_helpers.R).
 if (!(isTRUE(filtering) || isFALSE(filtering) ||
       (is.character(filtering) && filtering %in% c("minimal", "varcor", "infogain")))) {
-  stop("preprocessing.filtering must be TRUE, FALSE, or one of: minimal, varcor, infogain (got '", filtering, "').")
+  stop("preprocessing.filtering must be true, false, or one of: minimal, varcor, infogain (got '",
+       filtering, "').", call. = FALSE)
 }
 
 # On/off switches (selecting, fast_tuning and learner_fallback below;
-# evaluation.nested under Evaluation design) are read with isTRUE(): anything
-# but true, a typo or 1 included, means off, with no error.
-# evaluation.prior_correction is the reverse: anything but false means on.
+# evaluation.nested and evaluation.prior_correction under Evaluation design)
+# are already TRUE or FALSE here: load_tabflux_config() turned a quoted
+# "true"/"false" into TRUE/FALSE and stopped the run on anything else (a
+# typo, 1), naming the key. isTRUE() / !isFALSE() below then read them as
+# written.
 
 # selecting (default TRUE): model-based ("wrapper") feature selection in step
 # 11, and inside every outer fold when evaluation.nested is TRUE: an
 # information-gain prefilter, then recursive feature elimination (a random
 # forest refit on ever smaller taxon sets); on very few samples an ensemble of
-# four learners on 50 subsamples instead.
+# four learners on 50 subsamples instead (three on more than two classes).
 selecting        <- isTRUE(tabflux_config$preprocessing$selecting[[1]])
 
 # fast_tuning (default TRUE): cheaper tuning schedules (get_tuner_for_method()
@@ -474,6 +551,7 @@ if (!calibration %in% c("platt", "none")) {
 # ── Importance settings ────────────────────────────────────────────────────────
 # importance.method: how step 19 explains the best model: "shap" (default),
 # "perm" (permutation importance) or "none" (step 19 only prints a skip note).
+# Step 14 reads it too, to name the analysis in its best-model line.
 # Checked here: with an unknown value step 19 would load the model and build
 # the explainer, then skip the plots silently.
 importance_method <- as.character(tabflux_config$importance$method[[1]])
@@ -486,7 +564,7 @@ if (!importance_method %in% c("shap", "perm", "none")) {
 # (known after step 14), step 19 explains it with SHAP instead, with a warning;
 # this note says so at the start of the run. `methods` (step 02) holds the
 # learners of methods.pick. A level that importance.levels leaves out runs
-# with "none" (set by the wrapper) and gets no note. report_note()
+# with "none" (set by the wrapper) and gets its note in step 19. report_note()
 # (R/tabflux_config_helpers.R, sourced by step 02) prints a note into the
 # report; it also writes the run-folder notes at the end of this step.
 learners_without_perm <- intersect(c("mlp", "tabpfn"), names(methods))
@@ -498,7 +576,7 @@ if (importance_method == "perm" && length(learners_without_perm) > 0) {
 }
 
 # ── Dataset settings ───────────────────────────────────────────────────────────
-# ds, ver and tax_levels (with target) make the report title (step 04);
+# ds, ver and tax_level (with target) make the report title (step 04);
 # target, group_col, pta, positive_class and the tax_level spellings are read
 # from step 05 onward.
 ds     <- as.character(tabflux_config$dataset$id[[1]])       # dataset identifier used in output folder names
@@ -559,7 +637,12 @@ test_group       <- as.character(tabflux_config$input$test_group[[1]])  # metada
 # where a relative path would otherwise be looked for. "" stays "", and so
 # does a full path (is_absolute_path(), step 02). Used for the input paths,
 # the cFMD cache folder and output.dir.
+# A leading ~ means the home folder, as everywhere else in R: path.expand()
+# writes it out first. Without that, "~/runs" would count as relative and
+# become a folder literally named ~ inside the project folder. The wrapper
+# expands output.dir the same way, so both agree on the run folder.
 resolve_input_path <- function(path) {
+  path <- path.expand(path)
   if (nzchar(path) && !is_absolute_path(path)) file.path(WORKDIR, path) else path
 }
 
@@ -568,14 +651,17 @@ resolve_input_path <- function(path) {
 # training files are built from a release of the curated Food Metagenomic Data
 # (SegataLab/cFMD on GitHub) by cfmd_prepare_inputs() (R/tabflux_cfmd_helpers.R,
 # settings under input.cfmd): profiles are downloaded into
-# input.cfmd.cache_dir, reused while their GitHub file hash is unchanged, and
+# input.cfmd.cache_dir, reused while the cached copy's own hash equals
+# GitHub's (checked on every run; a damaged copy is downloaded again), and
 # written in the three-file layout, which step 05 reads like any other input.
-# input_source is read later only by build_feature_matrix() (step 05; step 18
-# for the external test set), for its note on feature IDs and figure labels.
+# input_source is read later by build_feature_matrix() (step 05; step 18 for
+# the external test set), for its note on feature IDs and figure labels, and
+# by step 08, which labels cFMD totals as percentages instead of reads.
 # input.test_* is not touched. GITHUB_TOKEN, if set, is sent with the one
 # request that lists the release's files (GitHub allows 60 API requests per
-# hour without a token); without a connection, a release already in the cache
-# is used.
+# hour without a token); without a connection, only the datasets already in
+# the cache can be used: a requested dataset that is not cached stops the run,
+# and datasets [] (all) means the cached ones, with a warning in the report.
 input_source <- tolower(as.character(tabflux_config$input$source[[1]]))
 if (!input_source %in% c("files", "cfmd")) {
   stop("input.source must be 'files' or 'cfmd' (got '", input_source, "').")
@@ -583,13 +669,38 @@ if (!input_source %in% c("files", "cfmd")) {
 if (input_source == "cfmd") {
   cfmd_cfg <- tabflux_config$input$cfmd
   cfmd_datasets <- unlist(cfmd_cfg$datasets, use.names = FALSE)
+
+  # The two sample filters of the cFMD module, checked before anything is
+  # downloaded. completeness_threshold is a percent (default 99): a sample
+  # whose profile sums to less is dropped. "95%" would give NA and stop
+  # cfmd_prepare_inputs() with an R error naming no setting; a fraction
+  # (0.99) would quietly drop almost nothing, hence the warning.
+  # min_samples_per_dataset (default 10): smaller datasets are dropped; 0
+  # keeps every dataset. The types passed on are fixed (completeness a
+  # decimal number, min_samples an integer): the name of the cached subset
+  # folder is computed from these values, and another type would rename it.
+  cfmd_completeness <- suppressWarnings(as.numeric(cfmd_cfg$completeness_threshold[[1]]))
+  if (length(cfmd_completeness) != 1 || !is.finite(cfmd_completeness) ||
+      cfmd_completeness < 0 || cfmd_completeness > 100) {
+    stop("input.cfmd.completeness_threshold must be a number from 0 to 100, in percent, ",
+         "without the % sign (default 99); got '", paste(cfmd_cfg$completeness_threshold, collapse = ", "), "'.",
+         call. = FALSE)
+  }
+  if (cfmd_completeness > 0 && cfmd_completeness <= 1) {
+    report_warning("input.cfmd.completeness_threshold is a percent (99 = 99 %): ", cfmd_completeness,
+                   " keeps almost every sample. Write 99, not 0.99, for 99 %.")
+  }
+  cfmd_min_samples <- read_whole_number_setting(
+    cfmd_cfg$min_samples_per_dataset[[1]], "input.cfmd.min_samples_per_dataset", minimum = 0
+  )
+
   cfmd_files <- cfmd_prepare_inputs(
     repo = as.character(cfmd_cfg$repo[[1]]),
     ref = as.character(cfmd_cfg$ref[[1]]),
     data_path = as.character(cfmd_cfg$data_path[[1]]),
     datasets = if (length(cfmd_datasets)) as.character(cfmd_datasets) else NULL,
-    completeness_threshold = as.numeric(cfmd_cfg$completeness_threshold[[1]]),
-    min_samples_per_dataset = as.integer(cfmd_cfg$min_samples_per_dataset[[1]]),
+    completeness_threshold = cfmd_completeness,
+    min_samples_per_dataset = cfmd_min_samples,
     cache_dir = resolve_input_path(as.character(cfmd_cfg$cache_dir[[1]]))
   )
   counts_path <- cfmd_files$counts_path
@@ -624,7 +735,8 @@ if (three_file_input && nzchar(asv_path)) {
 # The external test set is optional, but half-configured is an error, caught
 # here at the start, not hours later in step 18. To aggregate to a rank, the
 # test set also needs its taxonomy (test_taxa_path). external_test_configured
-# tells step 18 whether there is a test set (if not, it skips with a note).
+# tells step 18 whether there is a test set (if not, it skips with a note),
+# and step 14 whether its best-model line mentions the external test set.
 external_test_configured <- nzchar(test_counts_path)
 if (external_test_configured && !nzchar(test_meta_path)) {
   stop("input.test_counts_path is set but input.test_meta_path is not. ",
@@ -634,6 +746,57 @@ if (external_test_configured && !nzchar(test_taxa_path) &&
     nzchar(tax_level_key) && !(tax_level_key %in% c("asv", "sgb"))) {
   stop("The external test set must be aggregated to the '", tax_level_key,
        "' level, which needs its taxonomy: set input.test_taxa_path.")
+}
+# An external test set cannot be used with SGB features (MetaPhlAn / cFMD
+# profiles that are not aggregated to a rank): step 18 matches unaggregated
+# taxa between the two datasets only by their ASV sequence, so it always
+# stops there, after all the training. cFMD input left at tax_level "" or
+# "ASV" has SGB names as features too, so it is caught here as well. The
+# answer is certain from the config alone, so the run stops now, before any
+# training (with cFMD input, after the release was fetched above).
+sgb_features <- identical(tax_level_key, "sgb") ||
+  (identical(input_source, "cfmd") && tax_level_key %in% c("", "asv"))
+if (external_test_configured && sgb_features) {
+  # The level as the message shows it. For cFMD input at "" or "ASV" the level
+  # name alone does not say why the features count as SGBs, so add the reason.
+  sgb_level_shown <- paste0("'", tax_level, "'")
+  if (!identical(tax_level_key, "sgb")) {
+    sgb_level_shown <- paste0(sgb_level_shown, ": cFMD profiles not aggregated to a rank have SGB features")
+  }
+  stop("An external test set is not supported for SGB features (dataset.tax_level ", sgb_level_shown, "): ",
+       "leave input.test_counts_path empty, or set dataset.tax_level to a rank such as species ",
+       "(with input.test_taxa_path).", call. = FALSE)
+}
+
+# Check that the input files exist. The training files are first read in
+# step 05; the external test files only in step 18, after feature selection,
+# tuning and the outer folds. A typo in one of these paths, or a file in a
+# folder not mounted into the container, would stop the run only then, with a
+# data.table error that names no setting. Only the files this run will read
+# are checked: the training layout chosen above, plus the external set when
+# input.test_counts_path is set (a stale path in an unused key does no harm).
+# With input.source "cfmd" the training files were written above, so they
+# pass. file_test("-f") is TRUE only for an existing file, not for a folder.
+files_to_read <- c(input.meta_path = meta_path)
+if (three_file_input) {
+  files_to_read <- c(files_to_read, input.counts_path = counts_path, input.taxa_path = taxa_path)
+} else {
+  files_to_read <- c(files_to_read, input.asv_path = asv_path)
+}
+if (external_test_configured) {
+  files_to_read <- c(files_to_read, input.test_counts_path = test_counts_path,
+                     input.test_meta_path = test_meta_path)
+  if (nzchar(test_taxa_path)) {
+    files_to_read <- c(files_to_read, input.test_taxa_path = test_taxa_path)
+  }
+}
+for (config_key in names(files_to_read)) {
+  input_file_path <- files_to_read[[config_key]]
+  if (!file_test("-f", input_file_path)) {
+    stop(config_key, " names a file that does not exist: '", input_file_path, "'. ",
+         "A path that does not start with / is read from the TabFlux folder (", WORKDIR, "); ",
+         "in the container, the file must be in a folder mounted with -v.", call. = FALSE)
+  }
 }
 
 # ── Output / run settings ──────────────────────────────────────────────────────
@@ -646,11 +809,17 @@ output_dir <- as.character(tabflux_config$output$dir[[1]] %||% "")
 output_dir <- if (nzchar(output_dir)) resolve_input_path(output_dir) else WORKDIR
 dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 # Stop here if results cannot be written, rather than hours later. file.access()
-# mode 2 tests write permission (0 = allowed). A common cause: a folder that
-# Docker created as root for a bind mount, used by a container that runs as you.
+# mode 2 tests write permission (0 = allowed). It cannot tell the causes
+# apart, so the message names all of them: a read-only folder (a :ro mount,
+# or the image's own /work when output.dir is empty in the container), or a
+# folder that belongs to another user (often one Docker created as root for a
+# bind mount, used by a container that runs as you).
 if (file.access(output_dir, 2) != 0) {
   stop("Cannot write to the output folder '", output_dir, "' (output.dir). ",
-       "Check that it exists and belongs to the user running TabFlux.")
+       "It is read-only (a :ro mount, or the image's /work when output.dir is empty) ",
+       "or belongs to another user. In the container set output.dir to the writable mount, ",
+       "e.g. \"/work/out\"; if that folder belongs to root, see 'Container outputs are owned by root' ",
+       "in the troubleshooting page.", call. = FALSE)
 }
 
 # ── Evaluation design ─────────────────────────────────────────────────────────
@@ -668,7 +837,7 @@ eval_outer         <- tolower(as.character(tabflux_config$evaluation$outer[[1]])
 eval_outer_folds   <- as.integer(tabflux_config$evaluation$outer_folds[[1]])
 eval_outer_repeats <- as.integer(tabflux_config$evaluation$outer_repeats[[1]])
 eval_nested        <- isTRUE(tabflux_config$evaluation$nested[[1]])
-# prior_correction (default TRUE; only false turns it off): each learner's
+# prior_correction (default TRUE; false turns it off): each learner's
 # predicted class is the one with the largest probability divided by the
 # class's training frequency (apply_prior_correction(),
 # R/tabflux_training_helpers.R), the decision rule balanced accuracy rewards.
@@ -694,9 +863,29 @@ if (eval_outer == "lodo" && !nzchar(trimws(group_col))) {
 
 # ── Visualization settings ────────────────────────────────────────────────────
 # Ordination plots (PCA, t-SNE) of steps 07 and 12; no effect on the models.
-viz_downsample_threshold <- as.integer(tabflux_config$visualization$downsample_threshold[[1]])  # max samples before PCA/t-SNE downsampling kicks in
-viz_downsample_size      <- as.integer(tabflux_config$visualization$downsample_size[[1]])       # number of samples to keep after downsampling
-viz_prevalence_threshold <- as.numeric(tabflux_config$visualization$prevalence_threshold[[1]])  # min feature prevalence (fraction of samples > 0) for ordination plots
+# suppressWarnings(): a word such as 'all' becomes NA without R's "NAs
+# introduced by coercion" warning; check_ordination_settings() below then
+# stops and shows the value as written.
+viz_downsample_threshold <- suppressWarnings(as.integer(tabflux_config$visualization$downsample_threshold[[1]]))  # max samples before PCA/t-SNE downsampling kicks in
+viz_downsample_size      <- suppressWarnings(as.integer(tabflux_config$visualization$downsample_size[[1]]))       # number of samples to keep after downsampling
+viz_prevalence_threshold <- suppressWarnings(as.numeric(tabflux_config$visualization$prevalence_threshold[[1]]))  # min feature prevalence (fraction of samples > 0) for ordination plots
+# prevalence_threshold is a fraction from 0 to below 1 (0.05 = taxa present in
+# at least 5 % of the samples). A percent (5) would leave no taxon to plot and
+# stop the whole run in step 07 with a message that names neither the key nor
+# its unit; 1 or more keeps no taxon either. Checked here instead.
+if (is.na(viz_prevalence_threshold) || viz_prevalence_threshold < 0 || viz_prevalence_threshold >= 1) {
+  stop("visualization.prevalence_threshold must be a fraction from 0 to below 1 ",
+       "(0.05 = taxa present in at least 5 % of the samples); got '",
+       tabflux_config$visualization$prevalence_threshold[[1]], "'.", call. = FALSE)
+}
+# Stop now if the two downsampling settings are missing or contradict each
+# other (downsample_size larger than downsample_threshold): otherwise step 07
+# or 12 would stop later with an R error that names no setting.
+# check_ordination_settings() is in R/tabflux_figure_helpers.R; it gets the
+# values as written too, for its message.
+check_ordination_settings(viz_downsample_threshold, viz_downsample_size,
+                          threshold_as_written = tabflux_config$visualization$downsample_threshold[[1]],
+                          size_as_written = tabflux_config$visualization$downsample_size[[1]])
 
 # ── SMOTE settings ────────────────────────────────────────────────────────────
 # Read by step 10. One class-size rule for everything: the same
@@ -709,35 +898,119 @@ smote_imbalance_threshold   <- as.numeric(tabflux_config$preprocessing$smote_imb
 # querying the model again and again with feature values swapped in from other
 # samples. shap_sample_size = how many such draws per Shapley value (more =
 # steadier numbers, proportionally slower); shap_max_rows = training samples
-# explained, any learner. TabPFN has its own pair: each of its prediction calls
-# takes about 10 s, so each explained sample costs about that whatever the
-# draws, and tabpfn_shap_max_rows is what bounds the step. Read by step 19.
-shap_max_rows            <- as.integer(tabflux_config$importance$shap_max_rows[[1]])        # training rows explained, any learner
-shap_sample_size_default <- as.integer(tabflux_config$importance$shap_sample_size[[1]])     # draws per Shapley value, see above (all models except TabPFN)
-tabpfn_shap_sample_size  <- as.integer(tabflux_config$importance$tabpfn_shap_sample_size[[1]])  # draws per Shapley value for TabPFN
-tabpfn_shap_max_rows     <- as.integer(tabflux_config$importance$tabpfn_shap_max_rows[[1]])     # training rows explained for TabPFN
+# explained, any learner. TabPFN has its own pair: each explained sample costs
+# one TabPFN prediction call, in a fresh R process, so tabpfn_shap_max_rows is
+# what bounds the step. On the GPU workstation (TabFlux 1.7.0) a call took
+# about 14 s in the amplicon demo and about 19 s in the cFMD case study (step
+# 19's time divided by its calls). Read by step 19.
+# All four must be whole numbers of 1 or more, checked here by
+# read_whole_number_setting() (R/tabflux_config_helpers.R). 0, a negative
+# number or a word such as "all" would otherwise stop step 19, after all the
+# training, with an R or dplyr error that does not name the setting (and a
+# rerun would repeat it). Checked whatever importance.method says, so that a
+# multi-level run stops at its first level, before any training, even when
+# only a later level computes importance. There is no "no limit" value: a
+# number at least as large as the number of samples explains them all.
+shap_rows_hint <- paste0(" There is no 'no limit' value: a number at least as large as the ",
+                         "number of training samples explains them all.")
+# Training rows explained, any learner.
+shap_max_rows <- read_whole_number_setting(
+  tabflux_config$importance$shap_max_rows[[1]], "importance.shap_max_rows", hint = shap_rows_hint
+)
+# Draws per Shapley value, see above (all models except TabPFN).
+shap_sample_size_default <- read_whole_number_setting(
+  tabflux_config$importance$shap_sample_size[[1]], "importance.shap_sample_size"
+)
+# Draws per Shapley value for TabPFN.
+tabpfn_shap_sample_size <- read_whole_number_setting(
+  tabflux_config$importance$tabpfn_shap_sample_size[[1]], "importance.tabpfn_shap_sample_size"
+)
+# Training rows explained for TabPFN.
+tabpfn_shap_max_rows <- read_whole_number_setting(
+  tabflux_config$importance$tabpfn_shap_max_rows[[1]], "importance.tabpfn_shap_max_rows", hint = shap_rows_hint
+)
 
 # ── Output folder for this run ─────────────────────────────────────────────────
 # save_dir holds what a later reader or an external prediction needs:
 # feature_name_map.csv (step 05), normalization.json and reference_features.csv
 # (step 08), <method>_tuned_learner.rds and _tuned_instance.rds (step 13),
 # calibration.json (step 14, binary target with calibration "platt"),
-# metrics/ with the exported tables, and report_parts/ (each step's report
-# output, saved by the step runner). The wrapper sets one run_date for all
-# levels of a run.
+# metrics/ with the exported tables, report_parts/ (each step's report
+# output, saved by the step runner) and input_record.csv (this step, below).
+# The wrapper sets one run_date for all levels of a run.
 if (run_date == "" || is.na(run_date)) {
   run_date <- as.character(Sys.Date())
 }
 # One folder per date, dataset, version, target and level: runs do not
 # overwrite each other, and a rerun into the same folder reuses the tuning
-# saved there.
-save_dir <- file.path(output_dir, build_tax_level_save_dir(
+# saved there. The path goes into run_folder first; it becomes save_dir only
+# after the two checks below have passed (see there why).
+run_folder <- file.path(output_dir, build_tax_level_save_dir(
   run_date = run_date,
   ds = ds,
   ver = ver,
   tax_level = tax_level,
   target = target
 ))
+# A run folder left by an earlier run may belong to another user (usually
+# root: a docker run without --user), so this run cannot write into it.
+# Checked before save_dir is set, on purpose: the step runner starts saving
+# the steps' report output into save_dir as soon as that variable exists,
+# even when this step stops, and those saves would fail with R's bare
+# "cannot open the connection" in place of this message.
+if (dir.exists(run_folder) && file.access(run_folder, 2) != 0) {
+  stop("Cannot write to the run folder '", run_folder, "'. An earlier run left it ",
+       "owned by another user, usually root (a docker run without --user). Give the output ",
+       "folder back to your user with the command under 'Container outputs are owned by root' ",
+       "in the troubleshooting page, then run again.", call. = FALSE)
+}
+
+# What the run folder is made from: the training files (by their content,
+# an md5 checksum) and the settings that change the data the models learn
+# from (input_record_table(), R/tabflux_config_helpers.R). Settings left out
+# on purpose: methods.*, importance.*, output.*, visualization.*, runtime and
+# thread settings, preprocessing.calibration, fast_tuning and
+# learner_fallback, and input.test_* (adding a learner, redoing feature
+# importance, scoring a new external test set with the saved models must
+# keep working in the same folder); evaluation.* other than test_split (its
+# changes have their own stops in steps 09, 13 and 14); dataset.positive_class
+# (checked in steps 13 and 14 on the class order the saved results were made
+# with). evaluation.test_split is recorded: it changes which samples the
+# models train on, so a change of it is stopped here, before steps 05 to 12.
+input_record_now <- input_record_table(
+  input_files = c(
+    "input.counts_path" = counts_path,
+    "input.taxa_path" = taxa_path,
+    "input.asv_path" = asv_path,
+    "input.meta_path" = meta_path
+  ),
+  settings = list(
+    "dataset.group" = group_col,
+    "preprocessing.min_samples_per_class" = min_samples_per_class,
+    "preprocessing.samples_to_keep" = samples_to_keep,
+    "preprocessing.feat_to_keep" = feat_to_keep,
+    "preprocessing.normalization" = normalization,
+    "preprocessing.pseudocount" = pseudocount,
+    "preprocessing.relative_to" = relative_to,
+    "preprocessing.filtering" = filtering,
+    "preprocessing.selecting" = selecting,
+    "preprocessing.smote" = smote,
+    "preprocessing.smote_imbalance_threshold" = smote_imbalance_threshold,
+    "evaluation.test_split" = eval_test_split,
+    "execution.seed" = seed
+  )
+)
+# A rerun into an existing folder that holds saved tunings or fold
+# predictions: stop here when they were made from other input files or
+# settings (check_input_record(), R/tabflux_config_helpers.R). Without this
+# check, steps 05 to 12 would overwrite the folder's files and a later check
+# would stop only in step 13 or 14, leaving the folder a mix of two runs.
+# The check runs before save_dir exists: the step runner removes the
+# folder's earlier report_parts/ as soon as save_dir names a folder, even
+# after a stop in this step. write_record says whether to save this run's
+# record once the folder exists (below).
+write_record <- check_input_record(run_folder, input_record_now)
+save_dir <- run_folder
 metrics_dir <- file.path(save_dir, "metrics")
 
 # The step runner holds every step's report output until save_dir exists,
@@ -754,6 +1027,11 @@ if (!dir.exists(save_dir)) {
 } else {
   report_note("Using existing directory: ", basename(save_dir))
 }
+# Save this run's record as input_record.csv in the run folder, for the
+# check of the next rerun (above). Not written into a folder that holds saved
+# results but no record: those results were made before TabFlux kept the
+# record, and a record written now would vouch for them unchecked.
+if (write_record) write_input_record(save_dir, input_record_now)
 # Create metrics/ here: steps before step 17 (Save Metrics) already write into
 # it (11: selected features; 14: fold and LODO metrics, predictions; 15: test
 # predictions).

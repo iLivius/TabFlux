@@ -5,27 +5,40 @@
 #   comes from one YAML config file. A user's config is usually partial, and
 #   YAML can write one setting in more than one shape, so the file is read
 #   here, the same way for the steps and the wrapper: a built-in default for
-#   every key, the user's values merged over them, outdated settings
-#   translated with a note, and a stop when the file is missing. Most values
-#   are checked in step 03 (scripts/steps/03_set_parameters.R), where they
-#   become plain R variables; methods.pick and runtime.tabpfn in step 02.
+#   every key, the user's values merged over them (a section written as a
+#   single value stops the run), outdated settings translated with a note,
+#   unknown key names warned about, and a stop when the file is missing (or
+#   when an on/off switch or dataset.id / dataset.version has a wrong form).
+#   Most values are checked in step 03 (scripts/steps/03_set_parameters.R),
+#   where they become plain R variables; methods.pick and runtime.tabpfn in
+#   step 02.
 #   Three small tools shared by the steps and the other helper files live
 #   here too: report_note() and report_warning() put TabFlux's own notes and
 #   warnings into the report, and write_complete_file() saves a file that a
-#   rerun reads back so that it is never found cut short.
+#   rerun reads back so that it is never found cut short. Last, the record
+#   step 03 keeps of what a run folder was made from (input_record.csv).
 # Used by: step 02 (scripts/steps/02_methods_and_libraries.R) sources it into
 #   the R session and reads the config with it (tabflux_config, read by steps
-#   02 to 04); the wrapper (scripts/run_multi_tax_levels.R) reads the config
-#   with it before writing one copy per taxonomic level; the step runner
+#   02 to 04, and by step 19 for importance.levels in its skip note); the
+#   wrapper (scripts/run_multi_tax_levels.R) reads the config with it before
+#   writing one copy per taxonomic level; the step runner
 #   (scripts/tabflux_run_level.R) loads its own copy for write_complete_file();
 #   most other R/ helper files use the three tools, and the tests source it.
 # Main functions:
 #   load_tabflux_config()      - config file -> tabflux_config (nested list)
 #   tabflux_default_config()   - the default value of every key
+#   tabflux_unknown_keys()     - user keys the defaults lack (misspelt, misplaced)
 #   tabflux_first_non_empty()  - first non-empty of several candidate values
+#   tabflux_detect_conda_root(), tabflux_choose_tabpfn_python(),
+#   tabflux_normalize_tabpfn_model_version() - TabPFN's Python and model
+#                                version, for step 02
 #   tabflux_resolve_hf_token() - Hugging Face token for TabPFN v2.x weights
+#   read_config_switch(), check_run_labels(), read_whole_number_setting()
+#                              - checks of single values (loader and step 03)
 #   report_note(), report_warning() - notes and warnings shown in the report
 #   write_complete_file()      - save under a temporary name, check, rename
+#   check_input_record()       - stop a rerun into a run folder made from other
+#                                input files or settings (step 03)
 # =============================================================================
 
 # The built-in default of every config key, in the sections and nesting of
@@ -270,8 +283,9 @@ tabflux_default_config <- function() {
       run_date = "",
       dir = "",
       # Title and author at the top of the HTML report (step 04). "" = the
-      # title "Predicting <target> from <tax_level>-level profiles", with
-      # "<dataset.id> · run <dataset.version>" as subtitle, and no author line.
+      # title "Predicting <target> from <level>-level profiles" (ASV, SGB or
+      # the rank name), with "<dataset.id> · run <dataset.version>" as
+      # subtitle, and no author line. No backslash in either (step 04 stops).
       report_title = "",
       report_author = ""
     ),
@@ -286,8 +300,10 @@ tabflux_default_config <- function() {
       # get feature importance; empty = all. E.g. ["genus"] computes it at
       # genus only and avoids paying the slow TabPFN SHAP at every level.
       levels = list(),
-      # SHAP cost grows with rows x features x classes x sample_size, so the
-      # row cap keeps the step bounded on a large training set:
+      # SHAP cost grows with rows x features x sample_size (per explained row
+      # the model predicts 2 x sample_size x features made-up rows, all
+      # classes at once), so the row cap keeps the step bounded on a large
+      # training set:
       #   shap_sample_size - permutation draws per Shapley value
       #   shap_max_rows    - training rows explained, any learner
       #   tabpfn_*         - smaller values for TabPFN, which runs the whole
@@ -360,16 +376,31 @@ tabflux_default_config <- function() {
 # Merge the user's config over the defaults.
 # Input:  defaults  - the full list from tabflux_default_config();
 #         overrides - the user's config as yaml::read_yaml() returned it
-#                     (usually partial).
+#                     (usually partial);
+#         path      - where in the config these keys sit, as a dotted prefix
+#                     ("" at the top, "input." inside input, ...). Only used
+#                     to name the key in the stop message below; the function
+#                     fills it in itself when it goes into a section.
 # Output: one complete list shaped like the defaults: a key the user set
 #         replaces the default, every other key keeps it, and a key the
 #         defaults lack (e.g. an outdated one) is copied in as it is.
 #         Used only by load_tabflux_config().
-# Sections merge key by key (the function calls itself on each nested list),
-# so `execution: {seed: 7}` keeps term_min, num_jobs and the rest of that
-# section. A value that is not a section (a text, a number, a vector of
-# texts) replaces the default as a whole.
-tabflux_merge_config <- function(defaults, overrides) {
+# The shape of each default decides how the user's value is taken:
+#   - A section (a default that is a non-empty list of named keys: methods,
+#     importance, evaluation, input.cfmd, ...) merges key by key (the
+#     function calls itself on it), so `execution: {seed: 7}` keeps term_min,
+#     num_jobs and the rest of that section. The user's value must then be a
+#     block of keys too; a single value or a plain list there
+#     (`importance: none`, `methods: [ranger, glmnet]`) stops the run with a
+#     message naming the key. Without that stop the whole section would be
+#     replaced and a later line would fail with R's bare "$ operator is
+#     invalid for atomic vectors", which names neither key nor fix.
+#   - Anything else (a text, a number, a plain list such as
+#     input.cfmd.datasets or importance.levels) replaces the default as a
+#     whole. A list entry left blank (`- ` alone, or `- # comment`) reads as
+#     NULL inside the list; step 03 and the wrapper unlist() these lists,
+#     which drops it, so the other entries still count.
+tabflux_merge_config <- function(defaults, overrides, path = "") {
   # No user values (an empty YAML file reads as NULL): the defaults as they are.
   if (is.null(overrides)) {
     return(defaults)
@@ -385,10 +416,34 @@ tabflux_merge_config <- function(defaults, overrides) {
       # key keeps the default.
       next
     }
-    # Both sides are sections: merge them key by key. Otherwise the user's
-    # value replaces the default (or is added, for a key the defaults lack).
-    if (is.list(default_value) && is.list(override_value)) {
-      defaults[[nm]] <- tabflux_merge_config(default_value, override_value)
+
+    # Is the default a section, and is the user's value a block of keys?
+    # yaml::read_yaml() gives a block ("key: value" lines, or {key: value})
+    # as a list with names, and a sequence ([a, b], or "- " lines) as a plain
+    # vector or a list without names. An empty [] or {} counts as a block
+    # with no keys: every key of the section keeps its default.
+    default_is_section <- is.list(default_value) && length(default_value) > 0 &&
+      !is.null(names(default_value))
+    user_is_block <- is.list(override_value) &&
+      (length(override_value) == 0 || !is.null(names(override_value)))
+
+    # A section given as a single value or a plain list: stop now, naming the
+    # key, the layout it needs (built from the section's own first key) and
+    # what the file holds instead.
+    if (default_is_section && !user_is_block) {
+      first_key <- names(default_value)[1]
+      given_value <- paste(unlist(override_value), collapse = ", ")
+      stop("'", path, nm, "' in the config must be a block of settings: '", nm,
+           ":' on its own line, then its keys indented below it, e.g.\n  ",
+           nm, ":\n    ", first_key, ": ...\n",
+           "It holds '", given_value, "' instead.", call. = FALSE)
+    }
+
+    # A section: merge it key by key. Otherwise the user's value replaces the
+    # default (or is added, for a key the defaults lack).
+    if (default_is_section) {
+      section_path <- paste0(path, nm, ".")
+      defaults[[nm]] <- tabflux_merge_config(default_value, override_value, section_path)
     } else {
       defaults[[nm]] <- override_value
     }
@@ -397,15 +452,186 @@ tabflux_merge_config <- function(defaults, overrides) {
   defaults
 }
 
+# Every key of a config as a dotted path ("dataset", "dataset.tax_level",
+# "runtime.tabpfn.version", ...): sections and the keys inside them. Goes into
+# a key only when it is a non-empty list of named keys (a section), so a plain
+# list such as importance.levels is one key, not walked into.
+# Input:  config - a nested list, here tabflux_default_config();
+#         prefix - the dotted path of the section being listed ("" at the top).
+# Output: a character vector of paths; tabflux_unknown_keys_message() picks a
+#         suggestion for a misspelt key from it.
+tabflux_config_key_paths <- function(config, prefix = "") {
+  key_paths <- character()
+  for (nm in names(config)) {
+    this_path <- paste0(prefix, nm)
+    key_paths <- c(key_paths, this_path)
+    value <- config[[nm]]
+    is_section <- is.list(value) && length(value) > 0 && !is.null(names(value))
+    if (is_section) {
+      key_paths <- c(key_paths, tabflux_config_key_paths(value, paste0(this_path, ".")))
+    }
+  }
+  key_paths
+}
+
+# The keys of the user's config that TabFlux does not know at the place where
+# they are written, as dotted paths ("dataset.tax_levels",
+# "preprocessing.normalisation"). tabflux_merge_config() copies such a key in
+# and no step ever reads it, so the setting the user meant keeps its default
+# without a word; load_tabflux_config() warns about them.
+# A key counts as unknown when its name is not among the default keys of the
+# same section. The search goes into a key only when both the default and the
+# user's value are blocks of named keys; a plain list (tax_level: [genus,
+# family], importance.levels, input.cfmd.datasets) is a value and is never
+# walked into.
+# Input:  user     - the user's config as yaml::read_yaml() returned it;
+#         defaults - tabflux_default_config(), or the matching section of it;
+#         prefix   - dotted path of the section ("" at the top).
+# Output: a character vector of dotted paths, empty when every key is known.
+tabflux_unknown_keys <- function(user, defaults, prefix = "") {
+  # An empty file (NULL) or a value with no key names: nothing to check.
+  if (is.null(user) || is.null(names(user))) {
+    return(character())
+  }
+
+  unknown_keys <- character()
+  for (nm in names(user)) {
+    this_path <- paste0(prefix, nm)
+    if (!(nm %in% names(defaults))) {
+      unknown_keys <- c(unknown_keys, this_path)
+      next
+    }
+    default_value <- defaults[[nm]]
+    user_value <- user[[nm]]
+    default_is_block <- is.list(default_value) && !is.null(names(default_value))
+    user_is_block <- is.list(user_value) && !is.null(names(user_value))
+    if (default_is_block && user_is_block) {
+      unknown_keys <- c(unknown_keys,
+                        tabflux_unknown_keys(user_value, default_value, paste0(this_path, ".")))
+    }
+  }
+  unknown_keys
+}
+
+# The warning text for unknown config keys: each key with a hint at the key
+# the user probably meant, so the fix is clear without opening the manual.
+# The hint, tried in this order:
+#   1. The name is a whole known path written on one line ("dataset.tax_level:"
+#      at the top of the file, copied from the manual's dotted form): say to
+#      write it as a block instead, naming every part of the path
+#      ("input:", then "cfmd:", then "datasets:").
+#   2. A key of the same section a letter or two away ("normalisation" for
+#      preprocessing.normalization, "dataset" for input.cfmd.datasets), by
+#      edit distance (the number of letters to add, drop or change, from
+#      utils::adist()), up to max_letters_apart_in_section. Tried first, as a
+#      near-miss in the right section is the most common slip.
+#   3. The last part of the name is a known key (not a section) of another
+#      section ("preprocessing.nested", where nested belongs under
+#      evaluation): name that key. Section names such as dataset or input are
+#      left out, so "input.cfmd.dataset" is never sent to the dataset block.
+#   4. The closest known key anywhere, if it is only a few letters away (up to
+#      max_letters_apart), by the same edit distance on the whole path.
+# A key that matches none of these is listed with no hint. A hint is a guess
+# from the spelling only, so the message asks "did you mean ...?".
+# Input:  unknown_keys - dotted paths from tabflux_unknown_keys();
+#         defaults     - tabflux_default_config().
+# Output: one text, used by load_tabflux_config() in report_warning().
+tabflux_unknown_keys_message <- function(unknown_keys, defaults) {
+  max_letters_apart_in_section <- 2
+  max_letters_apart <- 3
+  known_keys <- tabflux_config_key_paths(defaults)
+  known_last_parts <- sub("^.*[.]", "", known_keys)
+
+  # The section each known key sits in ("input.cfmd" for
+  # "input.cfmd.datasets", "" for a top-level name), and the known keys that
+  # are themselves sections (the ones some other key sits in). Rule 2 uses
+  # the first to find the keys of the same section; rule 3 uses the second to
+  # compare only with keys that hold a value.
+  known_sections <- ifelse(grepl(".", known_keys, fixed = TRUE),
+                           sub("[.][^.]*$", "", known_keys), "")
+  section_keys <- unique(known_sections[nzchar(known_sections)])
+  is_value_key <- !(known_keys %in% section_keys)
+
+  described_keys <- character()
+  for (unknown_key in unknown_keys) {
+    hint <- ""
+    unknown_last_part <- sub("^.*[.]", "", unknown_key)
+    unknown_section <- ""
+    if (grepl(".", unknown_key, fixed = TRUE)) {
+      unknown_section <- sub("[.][^.]*$", "", unknown_key)
+    }
+
+    # For rule 2: the keys of the same section and how many letters each
+    # last part is from the unknown one.
+    in_same_section <- known_sections == unknown_section
+    same_section_keys <- known_keys[in_same_section]
+    same_section_letters_apart <- as.vector(utils::adist(unknown_last_part,
+                                                         known_last_parts[in_same_section]))
+    # For rule 3: value keys of any section with the same last part.
+    same_last_part <- known_keys[is_value_key & known_last_parts == unknown_last_part]
+
+    if (unknown_key %in% known_keys) {
+      # Case 1: "section.key" written as one name. Split it back into its parts
+      # and name every part, outermost first, so a three-part key such as
+      # input.cfmd.datasets is told to go under input: as well as cfmd:.
+      # Naming only the last two parts would leave a stray cfmd: block at the
+      # top, still ignored. Each further part goes one indent deeper.
+      key_parts <- strsplit(unknown_key, ".", fixed = TRUE)[[1]]
+      hint <- paste0("write it as a block: '", key_parts[1], ":' on one line")
+      for (part_number in seq_along(key_parts)[-1]) {
+        indented_below <- "it"
+        if (part_number > 2) {
+          indented_below <- "that"
+        }
+        hint <- paste0(hint, ", then '", key_parts[part_number], ":' indented below ",
+                       indented_below)
+      }
+    } else if (length(same_section_keys) > 0 &&
+               min(same_section_letters_apart) <= max_letters_apart_in_section) {
+      # Case 2: a near-miss of a key in the same section.
+      closest_in_section <- which.min(same_section_letters_apart)
+      hint <- paste0("did you mean ", same_section_keys[closest_in_section], "?")
+    } else if (length(same_last_part) > 0) {
+      # Case 3: the same key name, known in another section.
+      hint <- paste0("did you mean ", same_last_part[1], "?")
+    } else {
+      # Case 4: the closest known key, if it is only a few letters away.
+      letters_apart <- as.vector(utils::adist(unknown_key, known_keys))
+      closest <- which.min(letters_apart)
+      if (letters_apart[closest] <= max_letters_apart) {
+        hint <- paste0("did you mean ", known_keys[closest], "?")
+      }
+    }
+
+    if (nzchar(hint)) {
+      described_keys <- c(described_keys, paste0(unknown_key, " (", hint, ")"))
+    } else {
+      described_keys <- c(described_keys, unknown_key)
+    }
+  }
+
+  paste0("Config keys not recognised and ignored (the settings they were meant for keep their defaults): ",
+         paste(described_keys, collapse = ", "),
+         ". Check the spelling and the section in docs/reference/configuration.md.")
+}
+
 # Turn methods.pick into a plain character vector of learner names.
 # yaml::read_yaml() gives one name as a text (`pick: tabpfn`), several as a
 # character vector (`pick: [ranger, tabpfn]` or a bulleted list), and an R
 # list when the list is empty (`[]`) or has an entry that is blank or not a
 # text. Step 02 matches the names against its list of learners and needs a
 # flat character vector. Blank (NULL) and NA entries are dropped.
+# Two more fixes, because both would otherwise go wrong without a clear stop:
+#   - `pick: ranger, glmnet` written without brackets reaches R as ONE text,
+#     "ranger, glmnet"; it is split at the commas (no learner name holds a
+#     comma), so it means what the user wrote;
+#   - a learner named twice would be trained and scored twice, and every fold
+#     table would repeat its rows (wrong number of folds, wrong fold spread).
+#     Each name is kept once, with a note that names the repeated learner.
 # Input:  methods$pick of the merged config.
-# Output: a character vector, possibly empty; load_tabflux_config() writes it
-#         back into the config, and step 02 reads it as pick_method.
+# Output: a character vector of unique learner names, possibly empty (step 02
+#         stops on an empty list); load_tabflux_config() writes it back into
+#         the config, and step 02 reads it as pick_method.
 tabflux_normalize_pick_method <- function(x) {
   if (is.null(x)) {
     return(character())
@@ -416,7 +642,21 @@ tabflux_normalize_pick_method <- function(x) {
   }
 
   x <- as.character(x)
-  x[!is.na(x)]
+  x <- x[!is.na(x)]
+
+  # Split a comma-separated line into its names and drop the blanks a stray
+  # comma leaves behind ("ranger," gives "ranger" and "").
+  split_names <- unlist(strsplit(x, ",", fixed = TRUE), use.names = FALSE)
+  split_names <- trimws(split_names)
+  split_names <- split_names[nzchar(split_names)]
+
+  # Keep each learner once; say which ones were listed more than once.
+  repeated_names <- unique(split_names[duplicated(split_names)])
+  if (length(repeated_names) > 0) {
+    report_note("methods.pick lists ", paste(repeated_names, collapse = ", "),
+                " more than once; each method runs once.")
+  }
+  unique(split_names)
 }
 
 # Return the first candidate that is not NULL, NA or blank, as one text (only
@@ -438,6 +678,115 @@ tabflux_first_non_empty <- function(..., default = "") {
     }
   }
   default
+}
+
+# ── TabPFN's Python: where it is and which weights it loads ──────────────────
+# The three functions below serve step 02's resolve_tabpfn_runtime() and the
+# lines just after it. They live here, not in the step, so that the tests
+# can check them without starting Python.
+
+# Find the Conda installation root (the folder that holds envs/), so that the
+# TabPFN environment can be found by its name. Step 02 calls this only when
+# neither runtime.tabpfn.conda_root nor TABPFN_CONDA_ROOT gives the root.
+# Where the conda program is looked for, in this order:
+#   1. CONDA_EXE, which `conda activate` sets in the shell;
+#   2. the `conda` found on the PATH;
+#   3. reticulate's own guess (reticulate::conda_binary()).
+# reticulate comes last on purpose: it prefers micromamba, mamba and its own
+# Miniconda over conda, and two folders above ~/.local/bin/micromamba is
+# ~/.local, which holds no environments. That would hide a TabPFN environment
+# that exists in the real Conda installation.
+# The root is two folders above the program (<root>/bin/conda or
+# <root>/condabin/conda); normalizePath() first follows a link, such as
+# /usr/local/bin/conda, to the real file. A root counts only if it has an
+# envs/ folder. The first root whose envs/ holds env_name wins; if none holds
+# it, the first root with any envs/ folder (step 02's "Python not found" stop
+# then shows a readable path).
+# Input:  env_name - the TabPFN environment's name (runtime.tabpfn.env_name,
+#         else TABPFN_ENV_NAME, else the default); "" = no preference.
+# Output: the root folder, or "" when no candidate has an envs/ folder.
+tabflux_detect_conda_root <- function(env_name = "") {
+  conda_programs <- c(Sys.getenv("CONDA_EXE"), unname(Sys.which("conda")))
+  if (requireNamespace("reticulate", quietly = TRUE)) {
+    reticulate_conda <- tryCatch(reticulate::conda_binary(), error = function(e) "")
+    conda_programs <- c(conda_programs, reticulate_conda)
+  }
+  conda_programs <- conda_programs[nzchar(conda_programs)]
+
+  # The root above each program, in the order above.
+  candidate_roots <- character()
+  for (conda_program in conda_programs) {
+    real_program <- normalizePath(conda_program, mustWork = FALSE)
+    candidate_roots <- c(candidate_roots, dirname(dirname(real_program)))
+  }
+
+  # Only roots with an envs/ folder are Conda installations we can use.
+  roots_with_envs <- candidate_roots[dir.exists(file.path(candidate_roots, "envs"))]
+  if (length(roots_with_envs) == 0) {
+    return("")
+  }
+
+  # Prefer the root that actually holds the TabPFN environment.
+  if (nzchar(env_name)) {
+    roots_with_env <- roots_with_envs[dir.exists(file.path(roots_with_envs, "envs", env_name))]
+    if (length(roots_with_env) > 0) {
+      return(roots_with_env[1])
+    }
+  }
+  roots_with_envs[1]
+}
+
+# Choose TabPFN's Python program and record where the choice came from, so
+# that step 02's messages can name the setting that decided it (and give
+# advice that works for that setting).
+# Order, first non-blank wins (the config is the project's own record, the
+# variable a machine-wide fallback):
+#   1. runtime.tabpfn.python (config)        -> "runtime.tabpfn.python"
+#   2. the TABPFN_PYTHON environment variable -> "TABPFN_PYTHON" (the
+#      container image sets it to its own Python)
+#   3. <environment folder>/bin/python       -> "env_name" (the folder comes
+#      from runtime.tabpfn.env_name / TABPFN_ENV_NAME and the Conda root)
+# "Blank" is judged as tabflux_first_non_empty() judges it, so a value of only
+# spaces cannot pick a different route from the one that sets the path.
+# Input:  config_python - runtime.tabpfn.python; env_python -
+#         Sys.getenv("TABPFN_PYTHON"); env_prefix - the environment's folder.
+# Output: list(python = path of the program, python_source = one of the three
+#         names above). Used by step 02's resolve_tabpfn_runtime().
+tabflux_choose_tabpfn_python <- function(config_python, env_python, env_prefix) {
+  python_from_config <- tabflux_first_non_empty(config_python)
+  python_from_env <- tabflux_first_non_empty(env_python)
+
+  if (nzchar(python_from_config)) {
+    return(list(python = python_from_config, python_source = "runtime.tabpfn.python"))
+  }
+  if (nzchar(python_from_env)) {
+    return(list(python = python_from_env, python_source = "TABPFN_PYTHON"))
+  }
+  list(python = file.path(env_prefix, "bin", "python"), python_source = "env_name")
+}
+
+# Write a TabPFN model version the way the tabpfn package accepts it: a
+# lowercase 'v' followed by the number ("v3.5", "v2.5", "v3.5-fast").
+# YAML reads an unquoted `model_version: 3.5` as the number 3.5, and a user
+# may write "V3.5" or " v3.5"; Python's tabpfn rejects all of these at import
+# with an error that names neither the setting nor the fix. Spaces are
+# trimmed, the text lowercased, and a missing 'v' added with a message.
+# A version that does not exist (e.g. 3.6 -> "v3.6") is left to the import
+# check in step 02, which then names the setting.
+# Input:  the chosen version as text (step 02: runtime.tabpfn.model_version,
+#         else TABPFN_MODEL_VERSION, else "v3.5").
+# Output: the corrected version; step 02 exports it as TABPFN_MODEL_VERSION
+#         and its Hugging Face token check reads it.
+tabflux_normalize_tabpfn_model_version <- function(version) {
+  raw_version <- as.character(version)
+  clean_version <- tolower(trimws(raw_version))
+  if (grepl("^[0-9]", clean_version)) {
+    clean_version <- paste0("v", clean_version)
+    message("TabPFN model version '", raw_version,
+            "' (runtime.tabpfn.model_version or TABPFN_MODEL_VERSION) has no 'v'; using '",
+            clean_version, "'. Write it in quotes with the 'v', e.g. \"v3.5\".")
+  }
+  clean_version
 }
 
 # Read a .Renviron file into the R session; do nothing when the path is empty
@@ -485,8 +834,10 @@ tabflux_read_renviron_if_exists <- function(path) {
 # Input:  tabpfn_cfg - tabflux_config$runtime$tabpfn; project_dir - WORKDIR.
 # Output: the token, or "" when none was found. Every variable of the two
 #         .Renviron files stays set in the R session.
-# Called once by step 02, only when TabPFN is picked. When it returns "",
-# step 02 stops for v2.x weights and prints a message for 3.x weights.
+# Called once by step 02, only when TabPFN is picked, and first in its TabPFN
+# set-up: the TABPFN_* lines of the two files are then read before step 02
+# chooses the Python and the model version, so they rank behind the config as
+# documented. When it returns "", step 02 stops for v2.x weights.
 tabflux_resolve_hf_token <- function(tabpfn_cfg = list(), project_dir = getwd()) {
   project_renviron <- file.path(project_dir, ".Renviron")
   tabflux_read_renviron_if_exists("~/.Renviron")
@@ -513,14 +864,17 @@ tabflux_resolve_hf_token <- function(tabpfn_cfg = list(), project_dir = getwd())
 }
 
 # Read a config file into tabflux_config: the defaults, the user's values
-# merged over them, methods.pick tidied, and outdated settings translated
-# (see below).
+# merged over them, methods.pick tidied, unknown key names warned about, and
+# outdated settings translated (see below); dataset.id / dataset.version are
+# checked and the on/off switches turned into TRUE/FALSE (stops on a wrong
+# form, naming the key).
 # Input:  path of the config file. Step 02 takes it from TABFLUX_CONFIG
 #         (unset = config.yaml in the project folder); the wrapper takes it
 #         from its first command-line argument and hands each child run a
 #         one-level copy through TABFLUX_CONFIG.
-# Output: the complete nested list tabflux_config; steps 02 to 04 read it,
-#         and step 03 turns most of it into plain variables.
+# Output: the complete nested list tabflux_config; steps 02 to 04 read it
+#         (step 19 too, for importance.levels in its skip note), and step 03
+#         turns most of it into plain variables.
 # A missing file stops the run: running on the built-in defaults instead
 # (TabPFN alone, no input files) would fail later, with an error far from the
 # real mistake, a config path that did not resolve.
@@ -540,7 +894,37 @@ load_tabflux_config <- function(path = "config.yaml") {
   user_config <- yaml::read_yaml(path)
   config <- tabflux_merge_config(config, user_config)
 
+  # dataset.id and dataset.version name the run folder, the combined
+  # cross-level folder and (version) the report file. Checked here, right
+  # after the merge, so the wrapper, the step runner and a run by hand all stop
+  # before any computing. check_run_labels() (below) needs both the file as
+  # read (user_config: was the value written as text?) and the merged config
+  # (config: the label actually used, default included).
+  check_run_labels(user_config, config)
+
   config$methods$pick <- tabflux_normalize_pick_method(config$methods$pick)
+
+  # Key names the defaults do not have: a misspelt key ("tax_levels",
+  # "normalisation") or a key in the wrong section ("preprocessing.nested")
+  # is copied in by the merge but never read, so the setting the user meant
+  # silently keeps its default (an ASV-level run instead of genus, tss_log
+  # instead of CLR). Warn, listing each such key with the key it most likely
+  # stands for; the run goes on, as a config with an extra key always has.
+  # The outdated keys translated below are known and left out of the list.
+  # Input: the user's file as read (user_config), not the merged config, so
+  # only what the user wrote is checked. The wrapper reads the config first,
+  # so the warning shows before any level runs; each level's report shows it
+  # again, as step 02 reads the level's copy of the config.
+  # This check comes before the outdated-key blocks so the warning is raised
+  # even when one of those blocks stops on an odd config (e.g. a lone
+  # "execution.seed: 7" written at the top with no execution: block).
+  outdated_keys <- c("dataset.lodo", "split", "evaluation.holdout_ratio",
+                     "execution.kfold", "execution.repeats", "smote")
+  unknown_keys <- tabflux_unknown_keys(user_config, tabflux_default_config())
+  unknown_keys <- setdiff(unknown_keys, outdated_keys)
+  if (length(unknown_keys) > 0) {
+    report_warning(tabflux_unknown_keys_message(unknown_keys, tabflux_default_config()))
+  }
 
   # Outdated settings: configs written for older TabFlux versions still run.
   # Each block below translates one outdated setting to its current form; the
@@ -627,7 +1011,143 @@ load_tabflux_config <- function(path = "config.yaml") {
     report_note("The top-level 'smote' block is no longer read (v1.4.0): use preprocessing.smote_imbalance_threshold and preprocessing.min_samples_per_class.")
   }
 
+  # On/off switches. YAML reads a quoted "true" or "false" as text, not as
+  # TRUE/FALSE. Step 03 tests the switches with isTRUE() (and
+  # prior_correction with !isFALSE()), which treat any text as "not TRUE" /
+  # "not FALSE": a quoted "true" would quietly switch nested evaluation or
+  # feature selection off, and a quoted "false" would leave prior_correction
+  # on. read_config_switch() (below) turns the text "true"/"false" (any case)
+  # into TRUE/FALSE and stops on anything else, naming the key. Done here, at
+  # the end of the function, which every path goes through (the legacy
+  # translations above only ever set a real FALSE): the wrapper, the copy of
+  # the config it writes for each level, and every step then see the same
+  # TRUE/FALSE value.
+  config$preprocessing$selecting <- read_config_switch(
+    config$preprocessing$selecting, "preprocessing.selecting")
+  config$preprocessing$fast_tuning <- read_config_switch(
+    config$preprocessing$fast_tuning, "preprocessing.fast_tuning")
+  config$preprocessing$learner_fallback <- read_config_switch(
+    config$preprocessing$learner_fallback, "preprocessing.learner_fallback")
+  config$evaluation$nested <- read_config_switch(
+    config$evaluation$nested, "evaluation.nested")
+  config$evaluation$prior_correction <- read_config_switch(
+    config$evaluation$prior_correction, "evaluation.prior_correction")
+
+  # preprocessing.filtering takes true/false or a mode name ("minimal",
+  # "varcor", "infogain"), so it cannot go through read_config_switch(): only
+  # a quoted "true"/"false" is turned into TRUE/FALSE here. Step 03 checks the
+  # value against the allowed list and stops on anything else.
+  filtering_value <- config$preprocessing$filtering
+  if (is.character(filtering_value) && length(filtering_value) == 1) {
+    filtering_word <- tolower(trimws(filtering_value))
+    if (filtering_word %in% c("true", "false")) {
+      config$preprocessing$filtering <- filtering_word == "true"
+    }
+  }
+
   config
+}
+
+
+# ── Checks of single config values ────────────────────────────────────────────
+# Small readers for config values whose wrong form would otherwise slip
+# through and fail much later, with an R or package error that does not name
+# the setting. Each one stops with a message that names the config key and
+# what to write instead. Used by load_tabflux_config() above and by step 03
+# (scripts/steps/03_set_parameters.R); tested in tests/test_config_helpers.R.
+
+# Read one on/off setting as TRUE or FALSE.
+# Input:  value - the setting as yaml::read_yaml() gave it: TRUE/FALSE when
+#                 written bare (true, false, yes, no, on, off), text when
+#                 written in quotes ("true");
+#         key   - its name in the config, for the message
+#                 (e.g. "evaluation.nested").
+# Output: TRUE or FALSE. The text "true" / "false" (any case, spaces around
+#         ignored) counts as the switch it names; anything else (a typo, 1,
+#         "yes" in quotes, a list) stops the run and names the key.
+# The length check comes first: `&&` stops with R's own error when one side
+# has more than one value, and that error would not name the setting.
+read_config_switch <- function(value, key) {
+  if (is.character(value) && length(value) == 1) {
+    switch_word <- tolower(trimws(value))
+    if (switch_word %in% c("true", "false")) {
+      value <- switch_word == "true"
+    }
+  }
+  if (!(isTRUE(value) || isFALSE(value))) {
+    stop(key, " must be true or false (got '", paste(unlist(value), collapse = ", "), "').",
+         call. = FALSE)
+  }
+  value
+}
+
+# Stop early on a dataset.id or dataset.version that would give a wrong run
+# folder or report name.
+# Input:  user_config - the config file as yaml::read_yaml() read it (shows
+#                       whether a value was written as text);
+#         config      - the merged config (the label used, a default
+#                       included).
+# Output: TRUE, invisibly; otherwise a stop that names the key.
+# Two checks, for each of the two keys:
+#   1. The value must be text. YAML turns an unquoted number into a number
+#      and yes/no into TRUE/FALSE: 1.10 becomes 1.1, 1.0 becomes 1, 010
+#      becomes 8. Two different labels can then name the same run folder, and
+#      a rerun meant to start fresh would quietly reuse an earlier run's
+#      folder (its saved tuning) and overwrite its report. The message gives
+#      the label the earlier run used, so that run can still be continued.
+#   2. Only letters, digits, '.', '_' and '-'. A slash makes an extra folder
+#      level; spaces and brackets break the report render after all steps.
+# A key left out or left blank keeps the default ("TabFlux", "v1.0.0"), which
+# passes both checks.
+check_run_labels <- function(user_config, config) {
+  for (key in c("id", "version")) {
+    config_key <- paste0("dataset.", key)
+
+    # 1. Written as text? (NULL = not in the file: the default is used.)
+    typed_value <- user_config$dataset[[key]]
+    if (!is.null(typed_value) && !is.character(typed_value)) {
+      read_as <- paste(unlist(typed_value), collapse = ", ")
+      stop(config_key, " was read as ", read_as, ", not as text: YAML turns unquoted numbers ",
+           "and yes/no into numbers or true/false (1.10 becomes 1.1, 1.0 becomes 1). ",
+           "Put the label in quotes. To continue an earlier run made ",
+           "with this setting, write ", key, ": \"", read_as, "\".", call. = FALSE)
+    }
+
+    # 2. Only characters that are safe in a folder and file name.
+    label <- as.character(config$dataset[[key]][[1]])
+    if (!grepl("^[A-Za-z0-9._-]*$", label)) {
+      stop(config_key, " '", label, "' may contain only letters, digits, '.', '_' and '-' ",
+           "(no spaces, brackets or slashes): it names the run folder and the report file. ",
+           "Use e.g. 'run-2'.", call. = FALSE)
+    }
+  }
+  invisible(TRUE)
+}
+
+# Read a setting that must be a whole number (a count of cores, workers,
+# samples or draws).
+# Input:  value   - the setting as read from the config (a number, or text if
+#                   quoted or mistyped, e.g. "all" or "8GB");
+#         key     - its name in the config, for the message
+#                   (e.g. "execution.num_threads");
+#         minimum - the smallest allowed value (1 for most counts);
+#         hint    - optional extra sentence for the message, e.g. what to
+#                   write instead of a "no limit" value. It is pasted
+#                   straight after the main sentence, so start it with a
+#                   space (" Or write auto.").
+# Output: the value as an integer. A decimal is cut to its whole part (2.7
+#         gives 2), as as.integer() does. A word, an empty or missing value,
+#         or a number below `minimum` stops the run, naming the key and the
+#         value as written.
+# suppressWarnings(): as.integer("all") gives NA plus R's warning "NAs
+# introduced by coercion", which names no setting; the stop below does.
+read_whole_number_setting <- function(value, key, minimum = 1, hint = "") {
+  number <- suppressWarnings(as.integer(value))
+  if (length(number) != 1 || is.na(number) || number < minimum) {
+    stop(key, " must be a whole number of ", minimum, " or more (got '",
+         paste(unlist(value), collapse = ", "), "').", hint, call. = FALSE)
+  }
+  number
 }
 
 # `x %||% y`: x, or y when x is NULL or has no elements (an empty text ""
@@ -827,4 +1347,170 @@ written_file_problem <- function(path, object, file) {
     ),
     error = function(e) conditionMessage(e)
   )
+}
+
+
+# ── Reruns: what a run folder was made from ──────────────────────────────────
+# A run folder is named after output.run_date, dataset.id, dataset.version,
+# dataset.target and the level only (step 03). A rerun with the same five
+# values lands in the same folder and reuses the tunings and fold
+# predictions saved there. That is what makes a stopped run resume, but it
+# is wrong when the data have changed since: the saved models and scores
+# would be reported as this run's. Three checks stop such a rerun, each as
+# early as it can:
+#   - step 03, before the run folder is touched: the input files and the
+#     settings that shape the data (check_input_record(), below);
+#   - step 09, before feature selection and tuning: the inner folds the
+#     saved tunings were scored on (check_saved_tunings_early(),
+#     R/tabflux_training_helpers.R, with check_saved_inner_folds());
+#   - steps 13 and 14, before a saved tuning or saved fold predictions are
+#     reused: the data they were made on and the class order
+#     (task_data_fingerprint() and the checks that use it,
+#     R/tabflux_evaluation_helpers.R).
+# All of them end with the same advice (new_run_folder_advice(), below).
+
+# The advice that ends every stop on a run folder made from other data: what
+# to change to start a new run folder, or what to delete to compute again in
+# this one. dataset.version goes in quotes because YAML reads an unquoted
+# 1.10 as the number 1.1, which would name the folder of version 1.1.
+# Output: one string. Used by check_input_record() (below),
+#   check_saved_inner_folds(), check_saved_tuning_data() and
+#   check_saved_fold_data() (R/tabflux_evaluation_helpers.R).
+new_run_folder_advice <- function() {
+  paste(
+    "Use a new run folder: change dataset.version (in quotes, e.g. \"2\") and run again.",
+    "To compute everything again in this run folder instead, delete the",
+    "<method>_tuned_instance.rds and <method>_tuned_learner.rds files of every method and",
+    "the outer_fold_*/ folders in it, or the whole run folder."
+  )
+}
+
+# The record of what a run folder is made from: one row per input file and
+# per setting that changes the data the models learn from.
+# Why: step 03 writes it into the run folder (input_record.csv) and compares
+#   it on a rerun, before steps 05 to 12 overwrite the folder's files
+#   (feature_name_map.csv, normalization.json, reference_features.csv,
+#   metrics/selected_features.csv) next to models made from other data.
+# Input:  input_files - named text vector: config key -> full path of the
+#                       training file (step 03's counts_path, taxa_path,
+#                       asv_path, meta_path); "" = not set, left out;
+#         settings    - named list: config key -> the value step 03 read
+#                       (a single number, text or TRUE/FALSE).
+# Output: data.frame(key, value), all text. A file's value is the md5
+#   checksum of its content ("md5 <32 characters>"): a fingerprint that
+#   changes when any byte of the file changes. The content is compared, not
+#   the path, so the same file reached through another folder (the container's
+#   /work, or a copy) passes, and an edited file of the same name does not.
+#   tools::md5sum() is part of R itself.
+input_record_table <- function(input_files, settings) {
+  files_set <- input_files[nzchar(input_files)]
+  file_checksums <- unname(tools::md5sum(files_set))
+  file_rows <- data.frame(
+    key = names(files_set),
+    value = paste("md5", file_checksums),
+    stringsAsFactors = FALSE
+  )
+  # Each setting as text; one with several values (none of those recorded
+  # today has) would be joined with ";".
+  setting_values <- vapply(settings, function(x) paste(as.character(x), collapse = ";"), character(1))
+  setting_rows <- data.frame(
+    key = names(settings),
+    value = unname(setting_values),
+    stringsAsFactors = FALSE
+  )
+  rbind(file_rows, setting_rows)
+}
+
+# Does a run folder hold results that a rerun would reuse: a saved tuning or
+# model (<method>_tuned_instance.rds, <method>_tuned_learner.rds) or an
+# outer fold's folder (outer_fold_01/, ...)?
+# Input: run_dir - the run folder. Output: TRUE or FALSE.
+# Used by check_input_record() (below): a folder without them has nothing a
+#   rerun could take for its own, so it may be overwritten freely.
+run_folder_has_saved_results <- function(run_dir) {
+  saved_models <- list.files(run_dir, pattern = "_tuned_(instance|learner)[.]rds$")
+  fold_folders <- list.files(run_dir, pattern = "^outer_fold_[0-9]+$")
+  length(saved_models) > 0 || length(fold_folders) > 0
+}
+
+# Step 03's check of an existing run folder against the record of this run
+# (input_record_table(), above), before the folder is named save_dir: the
+# step runner removes the folder's earlier report_parts/ as soon as save_dir
+# names it, so a stop here leaves the folder exactly as it was.
+# Input:  run_dir    - the run folder this run would use (may not exist yet);
+#         record_now - input_record_table() of this run.
+# Output: TRUE when step 03 should write record_now into the folder
+#   (write_input_record(), below), FALSE when it should leave the folder's
+#   record alone. Stops when the folder holds saved results made from other
+#   input files or settings, naming every difference.
+#   The cases:
+#     - no folder yet, or a folder without saved results (e.g. a first run
+#       that stopped in step 05 on a data error, then fixed): TRUE, the
+#       record is (re)written and nothing is compared;
+#     - saved results but no readable record (a folder made before TabFlux
+#       kept this record): FALSE, nothing to compare with; the checks of
+#       steps 09, 13 and 14 still run;
+#     - saved results and a record: compared; the same -> TRUE, different ->
+#       stop.
+check_input_record <- function(run_dir, record_now) {
+  if (!dir.exists(run_dir)) return(TRUE)
+  if (!run_folder_has_saved_results(run_dir)) return(TRUE)
+
+  record_file <- file.path(run_dir, "input_record.csv")
+  if (!file.exists(record_file)) return(FALSE)
+  record_saved <- tryCatch(utils::read.csv(record_file, colClasses = "character"),
+                           error = function(e) NULL)
+  if (is.null(record_saved) || !all(c("key", "value") %in% names(record_saved))) return(FALSE)
+
+  # Compare key by key, over the keys of both records: a file set now but
+  # not then (or the other way round) is a difference too. An empty value
+  # read back from the CSV can come back as NA; both count as "".
+  all_keys <- union(record_saved$key, record_now$key)
+  differences <- character(0)
+  for (key in all_keys) {
+    saved_value <- record_saved$value[match(key, record_saved$key)]
+    value_now <- record_now$value[match(key, record_now$key)]
+    if (is.na(saved_value)) saved_value <- ""
+    if (is.na(value_now)) value_now <- ""
+    if (!identical(saved_value, value_now)) {
+      differences <- c(differences, input_record_difference_text(key, saved_value, value_now))
+    }
+  }
+  if (length(differences) == 0) return(TRUE)
+
+  stop(sprintf(
+    "The run folder %s holds tunings or fold predictions made from other input files or other settings than this run uses (%s). Nothing in the folder was changed. %s",
+    basename(run_dir), paste(differences, collapse = "; "), new_run_folder_advice()
+  ), call. = FALSE)
+}
+
+# One difference between the saved record and this run's, in words, for the
+# stop of check_input_record() (above). A file is described by the start of
+# its checksum (8 characters tell two files apart well enough to read); a
+# setting by its two values.
+# Input: key, saved_value, value_now (text; "" = not set).
+# Output: one string, e.g. "input.meta_path: other file content (md5 saved
+#   1a2b3c4d, now 5e6f7a8b)" or "preprocessing.normalization: saved tss_log,
+#   now tss_clr".
+input_record_difference_text <- function(key, saved_value, value_now) {
+  shown_saved <- if (nzchar(saved_value)) saved_value else "(not set)"
+  shown_now <- if (nzchar(value_now)) value_now else "(not set)"
+  is_file <- startsWith(saved_value, "md5 ") || startsWith(value_now, "md5 ")
+  if (is_file) {
+    shown_saved <- sub("^md5 (.{8}).*$", "\\1", shown_saved)
+    shown_now <- sub("^md5 (.{8}).*$", "\\1", shown_now)
+    return(sprintf("%s: other file content (md5 saved %s, now %s)", key, shown_saved, shown_now))
+  }
+  sprintf("%s: saved %s, now %s", key, shown_saved, shown_now)
+}
+
+# Save the record into the run folder as input_record.csv (columns key and
+# value), under a temporary name first (write_complete_file(), above), so a
+# run stopped during the save leaves no record cut short.
+# Input: run_dir - the run folder (exists); record - input_record_table().
+# Output: the file's path, invisibly. Called by step 03 when
+#   check_input_record() returned TRUE.
+write_input_record <- function(run_dir, record) {
+  write_complete_file(utils::write.csv, record, file.path(run_dir, "input_record.csv"),
+                      row.names = FALSE)
 }

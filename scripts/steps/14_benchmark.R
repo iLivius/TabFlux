@@ -11,7 +11,8 @@
 # Takes in
 #   - step 02: methods
 #   - step 03: seed, save_dir, metrics_dir, eval_*, num_threads, term_min,
-#     tuning_selection, learner_fallback, selecting, calibration, group_col
+#     tuning_selection, learner_fallback, selecting, calibration, group_col,
+#     importance_method, external_test_configured (best-model line only)
 #   - step 06: tab, bmr_measures, train_measures, dataset_attr, positive_class,
 #     fairness_active
 #   - step 09: task_train, task_train_base, outer_resampling, inner_resampling,
@@ -23,10 +24,17 @@
 # What it does
 #   1. Rebuilds learners_best: step 13's final models, refit on task_train.
 #   2. Runs the outer folds on task_train_base (run_outer_evaluation()).
-#   3. Scores them per method, per fold and, with a group column, per group.
+#   3. Scores them per method: fold means (warning or note when folds with one
+#      class, one sample or missing classes make them mislead), the pooled
+#      out-of-fold predictions (with dataset.pta, a note on the fairness
+#      gaps), per fold and, with a group column, per group (an earlier run's
+#      per-group table and figure are removed first).
 #   4. Picks the best model: highest balanced accuracy, then lowest log-loss.
-#   5. Pools the out-of-fold predictions: per-class recall; binary target: ROC
-#      curves and, with preprocessing.calibration "platt", Platt calibration.
+#   5. From the pooled out-of-fold predictions: per-class recall (a note when
+#      its pooled balanced accuracy differs from the benchmark's, unless the
+#      note on folds lacking classes in 3 has explained it already); binary
+#      target: ROC curves and, with preprocessing.calibration "platt", Platt
+#      calibration.
 # Produces
 #   - learners_best (one final model per method) -> steps 15, 18, 19
 #   - bench_df (mean scores per method) -> steps 15 to 18; bench_spread (mean
@@ -35,12 +43,19 @@
 #   - run folder: outer_fold_NN/, stand_in.csv, calibration.json, figures/
 #   - metrics/*.csv: fold_metrics, lodo_metrics -> the wrapper; lodo_metrics,
 #     oof_predictions, benchmark_metrics_spread -> make_cfmd_comparison.R;
-#     predictions, per_class_recall_oof, timings, stand_in_log -> the user
-#   - In the report: fold and benchmark tables, figures, stand-in warnings
+#     predictions, oof_metrics, per_class_recall_oof, timings, stand_in_log,
+#     final_features (taxa each final model saw) -> the user
+#   - In the report: fold and benchmark tables, figures, stand-in warnings,
+#     notes on untested samples (subsampling) and skipped Platt calibration,
+#     and for glmnet a note counting its convergence warnings (final model,
+#     outer-fold refits)
 # Random numbers
 #   Final refits from seed + 200 and outer fold i from seed + 1000 x i, each
 #   learner deriving its own seed from these; nested feature selection at
-#   seed + 1000 (generator kind fixed too); predicting sets no seed.
+#   seed + 1000 (generator kind fixed too), and again at seed + 1007 right
+#   after its information-gain prefilter (above 10 training samples);
+#   predicting sets no seed. The jitter of the prediction overview uses the
+#   run seed and leaves R's random state as it was.
 # Run by hand: run steps 01 to 13 first in the same R session; normally the
 #   step runner runs all 19 (docs/getting-started/interactive.md). Use
 #   source(<file>, print.eval = TRUE): a plain source() skips some plots.
@@ -234,7 +249,13 @@ for (method in names(methods)) {
   # copied into metrics/stand_in_log.csv below and again by steps 15, 18 and
   # 19): every prediction of this model is then the stand-in's, and step 19
   # computes no feature importance for it.
-  learner$train(task_train)
+  # glmnet's convergence warnings of this fit are counted and printed as one
+  # line instead of the raw warning (count_glmnet_convergence_warnings() and
+  # report_glmnet_convergence(), R/tabflux_training_helpers.R); every other
+  # warning shows as before. The learner is trained in place, so the
+  # returned value is not needed.
+  final_fit <- count_glmnet_convergence_warnings(learner$train(task_train))
+  report_glmnet_convergence(method, "final model", final_fit$count)
   learners_best[[method]] <- learner
   if (report_final_model_stand_in(learner, method, save_dir)) {
     cat("  --> FIT FAILED: the majority-class stand-in answers for", method, "\n")
@@ -248,6 +269,16 @@ for (method in names(methods)) {
 # the benchmark results below can be read knowing what each model saw. A model
 # whose fit failed (the stand-in answers for it) has no such numbers: its
 # pipeline kept nothing, or what an earlier fit kept, so it is left out.
+# The report shows at most the first max_names_shown taxa per model (without
+# feature selection a model can see several hundred, one per line), and says
+# how many more there are. The full lists go to metrics/final_features.csv
+# (one row per method and taxon, model-safe names): with
+# preprocessing.selecting off and a varcor / infogain filter, each learner
+# tunes its own filter, and this list is the only record of which taxa each
+# final model saw. selected_features.csv exists only with selection on, and
+# reference_features.csv (step 08) is the list before the filters.
+max_names_shown <- 50
+final_feature_rows <- list()
 for (method in names(learners_best)) {
   if (fit_failed(learners_best[[method]])) {
     cat(sprintf("\n--- [%s] ---\nThe fit failed: the majority-class stand-in answers for this model.\n", method))
@@ -258,13 +289,30 @@ for (method in names(learners_best)) {
     cat(sprintf("\n--- [%s] ---\n", method))
     if (!is.na(summary$n_features)) {
       cat(sprintf("Final features (%d):\n", summary$n_features))
-      print(summary$features)
+      print(utils::head(summary$features, max_names_shown))
+      n_not_shown <- summary$n_features - max_names_shown
+      if (n_not_shown > 0) {
+        cat(sprintf("... and %d more; every model's full list is in metrics/final_features.csv\n", n_not_shown))
+      }
+      final_feature_rows[[method]] <- data.frame(method = method, feature = summary$features)
       cat("Class distribution:\n")
       print(summary$class_distribution)
     } else {
       cat("No Task output; see filter summary above.\n")
     }
   }
+}
+# One table for all models (stacked), written only when at least one model
+# had a list. When none has (every fit failed, or preprocessing.filtering
+# false and no class balancing), a final_features.csv left by an earlier
+# run into the same folder is deleted, so it cannot be mistaken for this
+# run's list.
+final_features_file <- file.path(metrics_dir, "final_features.csv")
+if (length(final_feature_rows) > 0) {
+  final_features <- do.call(rbind, final_feature_rows)
+  readr::write_csv(final_features, final_features_file)
+} else if (file.exists(final_features_file)) {
+  unlink(final_features_file)
 }
 
 # ── The outer evaluation loop ─────────────────────────────────────────────────
@@ -299,9 +347,11 @@ for (method in names(learners_best)) {
 # Seeds: fold i starts with set.seed(seed + 1000 x i); each learner re-seeds
 # from that ("tune" before tuning unless saved tuning is reused, "refit"
 # before refitting); nested feature selection resets to seed + 1000, the same
-# in every fold and in step 11. Predicting sets no seed: ranger takes one
-# random number per prediction and mlr3 breaks ties between equal class
-# probabilities at random; the probabilities do not depend on these draws.
+# in every fold and in step 11, and again to seed + 1007 right after its
+# information-gain prefilter (above 10 training samples). Predicting sets no
+# seed: ranger takes one random number per prediction and mlr3 breaks ties
+# between equal class probabilities at random; the probabilities do not
+# depend on these draws.
 # outer_results has the columns of as.data.table(<BenchmarkResult>), so the
 # scoring helpers below read it as they would an mlr3 benchmark.
 start_time <- Sys.time()
@@ -419,9 +469,10 @@ ggplot(bmr_scores, aes(x = method, y = .data[[measure[[1]]]])) +
 # bench_df: the full metric set (bmr_measures) averaged over the folds, one
 # row per method (aggregate_benchmark_scores(), R/tabflux_scoring_helpers.R).
 # Fairness gaps (best minus worst dataset.pta subgroup) are added when
-# fairness_active. pta = protected attribute, a metadata column such as site
-# whose subgroups the fairness gaps compare; pta_lookup (step 09) maps each
-# task row id to its subgroup.
+# fairness_active, computed once per method on its pooled out-of-fold
+# predictions, not averaged over folds. pta = protected attribute, a metadata
+# column such as site whose subgroups the fairness gaps compare; pta_lookup
+# (step 09) maps each task row id to its subgroup.
 # Used below (metric bars, best-model choice) and by steps 15 (its column
 # names), 16, 17 (-> metrics/benchmark_metrics.csv) and 18.
 bench_df <- aggregate_benchmark_scores(
@@ -444,7 +495,61 @@ bench_df %<>%
   rename_with(~ label_measure_name(.x)) %>%
   mutate(across(where(is.numeric), ~ round(., 4)))
 
-print(bench_df %>% select(-learner_id))
+# Printed as a plain data.frame, not as a tibble: a tibble is cut to the
+# console width and hides the last columns (AUC, PR AUC, the fairness gaps)
+# and shortens method names; a data.frame wraps every column onto further
+# lines. bench_df itself stays a tibble for the code below.
+cat("\nBenchmark metrics, mean over the outer folds:\n")
+print(as.data.frame(bench_df %>% select(-learner_id)), row.names = FALSE)
+
+# ── Out-of-fold prediction set, every method ──────────────────────────────────
+# The outer folds pooled (pool_outer_predictions()): every training sample an
+# outer fold tested (under subsampling not all: see the note on untested
+# samples further down) predicted by a model that never saw it, for every
+# method, summarised like the internal and external test sets
+# (summarise_prediction_set(), R/tabflux_prediction_helpers.R). No bootstrap — the fold spread below
+# already carries the uncertainty. The summary's per-group table (by_group) is
+# not saved: under LODO each fold holds out one group, so it would repeat
+# lodo_metrics.csv.
+# Why next to the fold means above: the fold means stay the headline and pick
+# the best model (comparable with earlier TabFlux versions), but a fold whose
+# test part holds one class or one sample, or lacks some classes, gives
+# per-fold scores that do not add up to the model's performance (see the
+# warning or note after the per-fold table below). The pooled metrics score
+# all predictions together and have no such problem. Their balanced accuracy
+# is the same number as the last row of the per-class recall table below.
+# Output: printed under the fold means; metrics/oof_metrics.csv (one row per
+# method: n predictions, the metrics under the benchmark table's names, and
+# the fairness gaps when fairness_active, the same as in bench_df);
+# metrics/oof_predictions.csv (sample name, group, truth, response,
+# probabilities, right/wrong), one row per method x out-of-fold prediction:
+# under repeated_cv or subsampling a sample has one row per fold that tested
+# it. Read by scripts/make_cfmd_comparison.R.
+oof_preds <- list()
+for (m in names(methods)) {
+  if (m %in% outer_results$learner_id) oof_preds[[m]] <- pool_outer_predictions(outer_results, m)
+}
+oof_summary <- summarise_prediction_set(
+  oof_preds, measures = bmr_measures, sample_lookup = sample_lookup, group_lookup = group_lookup,
+  n_boot = 0, task = task_train, positive_class = positive_class,
+  fairness_active = fairness_active, pta_lookup = pta_lookup
+)
+cat("\nPooled out-of-fold metrics (all outer folds' test predictions scored together):\n")
+print(oof_summary$metrics %>% select(-learner_id), row.names = FALSE)
+readr::write_csv(oof_summary$metrics, file.path(metrics_dir, "oof_metrics.csv"))
+readr::write_csv(oof_summary$samples, file.path(metrics_dir, "oof_predictions.csv"))
+
+# With dataset.pta on a binary target: say how the fairness gaps above were
+# computed, and which PTA groups had too few samples of a class to count
+# (fairness_group_stats() and fairness_gap_note(),
+# R/tabflux_scoring_helpers.R). Every method predicts the same samples, so
+# the group sizes are taken from the first method's pooled predictions.
+if (fairness_active && length(oof_preds) > 0) {
+  first_pooled <- oof_preds[[1]]
+  pooled_group_stats <- fairness_group_stats(first_pooled, task_train, positive_class, pta_lookup)
+  pooled_repeated <- anyDuplicated(first_pooled$row_ids) > 0
+  report_note(fairness_gap_note(pooled_group_stats, positive_class, repeated = pooled_repeated))
+}
 
 # ── Per-fold benchmark metrics ─────────────────────────────────────────────────
 # bench_df above is the average over folds; these fold-level scores show how
@@ -458,7 +563,7 @@ fold_scores <- collect_benchmark_scores(
   measures = bmr_measures,
   task = task_train,
   positive_class = positive_class,
-  fairness_active = FALSE,   # PTA gaps are not meaningful within a single fold
+  fairness_active = FALSE,   # no fairness gaps per fold: bench_df has them, from the pooled predictions
   pta_lookup = NULL,
   group_lookup = group_lookup # NULL without a group column -> no heldout_group column
 )
@@ -537,6 +642,22 @@ cat("\nSpread across outer folds (SD) of balanced accuracy and AUC:\n")
 print(bench_spread %>% filter(metric %in% c("balanced accuracy", "auc", "logloss")) %>%
         mutate(across(c(mean, sd), ~ round(., 3))))
 
+# Folds that make the fold means mislead (fold_mean_problems(),
+# R/tabflux_prediction_helpers.R), from fold_metrics (each fold's test-part
+# class counts) and bench_spread (n_folds per metric):
+#   warning - folds that test a single sample (outer loo without
+#             dataset.group) or a single class (groups holding one class),
+#             or metrics that have no value in some folds;
+#   note    - a multi-class target whose folds test only some of the classes.
+# Both point to the pooled out-of-fold metrics printed above
+# (metrics/oof_metrics.csv); the note lists each method's pooled balanced
+# accuracy. When the note is given, the per-class recall section below
+# leaves out its own note on the same gap. The fold means and the best-model
+# pick stay as they are.
+fold_problems <- fold_mean_problems(fold_metrics, bench_spread, oof_summary$metrics)
+if (!is.null(fold_problems$warning)) report_warning(fold_problems$warning, call. = FALSE)
+if (!is.null(fold_problems$note)) report_note(fold_problems$note)
+
 # ── Metrics per held-out group ─────────────────────────────────────────────────
 # Runs whenever there is a group column (dataset.group), not only under LODO.
 # Under leave-one-dataset-out a fold holds out exactly one study, so the
@@ -559,6 +680,18 @@ print(bench_spread %>% filter(metric %in% c("balanced accuracy", "auc", "logloss
 #                    the held-out group. Mildly optimistic. Either way, the
 #                    external test set (step 18) is the evaluation no part of
 #                    the pipeline ever saw.
+#
+# A run without dataset.group writes neither the table nor the figure. A
+# rerun into the same run folder after dataset.group was removed (possible
+# once the saved tunings and outer_fold_*/ folders were deleted) would
+# otherwise leave the earlier grouped run's per-group table next to this
+# run's results, and the wrapper and make_cfmd_comparison.R would read it as
+# this run's. Remove both first; the block below writes them again when
+# there is a group column. unlink() passes over files that do not exist.
+unlink(c(
+  file.path(metrics_dir, "lodo_metrics.csv"),
+  file.path(save_dir, "figures", c("per_group_balanced_accuracy.png", "per_group_balanced_accuracy.svg"))
+))
 if ("group" %in% names(tab)) {
   lodo_metrics <- fold_metrics %>%
     rename(heldout_dataset = heldout_group) %>%
@@ -577,6 +710,11 @@ if ("group" %in% names(tab)) {
                 else sprintf("Balanced accuracy per outer fold (%s grouped by '%s')", eval_outer, group_col)
   heading    <- if (is_lodo) sprintf("Performance per held-out '%s' (each held out once):", group_col)
                 else sprintf("Outer-fold performance per held-out group of '%s':", group_col)
+  # What the dashed line in the figure below averages: its bars. Under lodo
+  # there is one bar per group; under every other design one bar per outer
+  # fold, so the mean is "across folds" there. group_unit itself stays as it
+  # is for the subtitle's "used all training groups".
+  mean_unit  <- if (is_lodo) group_unit else "folds"
 
   # Print a narrow table that fits the page. The full table (every metric) is
   # in lodo_metrics.csv; printed as a tibble it would be cut to its first
@@ -602,7 +740,8 @@ if ("group" %in% names(tab)) {
   readr::write_csv(lodo_metrics, file.path(metrics_dir, "lodo_metrics.csv"))
 
   # One panel per method: balanced accuracy per held-out group, with the
-  # across-group mean as a dashed reference line. The spread across groups is
+  # mean of the bars (across groups under lodo, across folds otherwise) as a
+  # dashed reference line. The spread across groups is
   # the honest picture of transferability that a single averaged number hides.
   # Shown in the report and saved as figures/per_group_balanced_accuracy
   # (.png, and .svg when svglite is installed; show_and_save_figure()).
@@ -612,7 +751,9 @@ if ("group" %in% names(tab)) {
   #   shorten_heldout_label() – a grouped fold is labelled with every group in
   #     it, joined by ";", which runs to a couple of hundred characters and
   #     leaves no canvas for the bars; it becomes "fold i (k groups)" and the
-  #     full membership stays in lodo_metrics.csv.
+  #     full membership stays in lodo_metrics.csv. A group held out alone in
+  #     several folds (grouped repeated_cv or subsampling) becomes
+  #     "<group> (fold i)", so each fold keeps its own bar.
   #   lodo_chance_level()     – balanced accuracy averages the per-class
   #     recalls, so guessing scores 1 / number of classes: 0.5 only when the
   #     target is binary, and much lower on a multi-class one. Read off the
@@ -625,9 +766,38 @@ if ("group" %in% names(tab)) {
     group_by(method) %>%
     summarise(mean_bacc = mean(`balanced accuracy`, na.rm = TRUE), .groups = "drop")
 
+  # The figure is drawn 10 inches wide, in the report and in figures/. With
+  # many bars per panel (e.g. one group per plant or patient) the "n=" labels
+  # above the bars run into one band and the group names overprint each
+  # other. Above max_labelled_bars bars, the n= labels are left out (n_test
+  # stays in the table above and in lodo_metrics.csv; a caption says so) and
+  # group names that would overlap are skipped. The shipped examples have
+  # far fewer bars and keep their labels.
+  max_labelled_bars <- 25
+  n_bars <- dplyr::n_distinct(lodo_plot_df$heldout_dataset)
+  many_bars <- n_bars > max_labelled_bars
+  many_bars_caption <- NULL
+  if (many_bars) {
+    many_bars_caption <- sprintf("%d bars: n= labels left out, overlapping names skipped (n per bar: metrics/lodo_metrics.csv).", n_bars)
+  }
+
+  # The subtitle has two lines (sep = "\n"): on one line, at this text size,
+  # the second sentence would run past the figure's edge and be cut off. The
+  # second line (fold_design_sentence(), R/tabflux_summary_helpers.R) names
+  # feature selection only when preprocessing.selecting is on.
+  lodo_subtitle <- paste(
+    sprintf("Dashed red = mean across %s; dotted grey = chance (%.2f).", mean_unit, chance),
+    fold_design_sentence(eval_nested, selecting, group_unit),
+    sep = "\n"
+  )
+
   lodo_plot <- ggplot(lodo_plot_df, aes(x = heldout_dataset, y = `balanced accuracy`)) +
-    geom_col(fill = "steelblue4", width = 0.7) +
-    geom_text(aes(label = sprintf("n=%d", n_test)), vjust = -0.4, size = 3) +
+    geom_col(fill = "steelblue4", width = 0.7)
+  if (!many_bars) {
+    lodo_plot <- lodo_plot +
+      geom_text(aes(label = sprintf("n=%d", n_test)), vjust = -0.4, size = 3)
+  }
+  lodo_plot <- lodo_plot +
     geom_hline(data = lodo_means, aes(yintercept = mean_bacc),
                linetype = "dashed", color = "tomato3") +
     geom_hline(yintercept = chance, linetype = "dotted", color = "grey40") +
@@ -635,31 +805,40 @@ if ("group" %in% names(tab)) {
     scale_y_continuous(limits = c(0, 1), expand = expansion(mult = c(0, 0.08))) +
     labs(
       title = fold_title,
-      subtitle = paste(
-        sprintf("Dashed red = mean across %s; dotted grey = chance (%.2f).", group_unit, chance),
-        if (eval_nested) "Nested: feature selection and tuning repeated inside every fold."
-        else sprintf("Internal estimates: feature selection and tuning used all %s.", group_unit)
-      ),
+      subtitle = lodo_subtitle,
+      caption = many_bars_caption,
       x = fold_axis, y = "Balanced accuracy"
     ) +
     theme_bw(base_size = 14) +
     theme(axis.text.x = element_text(angle = 45, hjust = 1),
           plot.title = element_text(face = "bold"))
+  if (many_bars) {
+    # check.overlap = TRUE: ggplot2 draws an axis label only where it does
+    # not overlap one already drawn.
+    lodo_plot <- lodo_plot +
+      scale_x_discrete(guide = guide_axis(check.overlap = TRUE))
+  }
   show_and_save_figure(lodo_plot, "per_group_balanced_accuracy", save_dir)
 }
 
-# Side-by-side bars per method for accuracy, balanced accuracy and logloss
-# (from bench_df above), with custom colors. Shown in the report only.
+# Side-by-side bars per method for accuracy and balanced accuracy (from
+# bench_df above), with custom colors, on a fixed 0-1 axis so the methods
+# compare at a glance. Shown in the report only. Log-loss is left out: it
+# has no upper limit and lower is better, so on the same axis as two
+# "higher is better" scores between 0 and 1 its bar reads as a good score or
+# squashes the others. Its value is in the benchmark table and the fold
+# spread table printed above.
 bench_long <- bench_df %>%
-  select(method, accuracy, `balanced accuracy`, logloss) %>%
-  pivot_longer(cols = c(accuracy, `balanced accuracy`, logloss), names_to = "measure", values_to = "value")
+  select(method, accuracy, `balanced accuracy`) %>%
+  pivot_longer(cols = c(accuracy, `balanced accuracy`), names_to = "measure", values_to = "value")
 
 # Define the color palette
-metric_colors <- c("accuracy" = "skyblue3", "balanced accuracy" = "dodgerblue3", "logloss" = "tomato3")
+metric_colors <- c("accuracy" = "skyblue3", "balanced accuracy" = "dodgerblue3")
 
 ggplot(bench_long, aes(x = method, y = value, fill = measure)) +
   geom_bar(stat = "identity", position = position_dodge()) +
   scale_fill_manual(values = metric_colors) +
+  scale_y_continuous(limits = c(0, 1)) +
   geom_text(aes(label = round(value, 2)), 
             position = position_dodge(width = 0.9), 
             vjust = 1.5, 
@@ -696,9 +875,29 @@ best_method <- best_row$method
 
 # Say the outcome plainly in the report, so nobody has to reconstruct the
 # winner from the table: this is the model the overview below and step 19 use.
+# The sentence names only what this run does with the model:
+#   - feature importance follows importance.method (importance_method, step
+#     03): "shap" -> SHAP; "perm" -> permutation importance, except for mlp
+#     and tabpfn, which get SHAP instead (step 19 decides the same way);
+#     "none" -> nothing. A level that importance.levels leaves out arrives
+#     here as "none" (the multi-level wrapper sets it).
+#   - the external-test clause appears only when input.test_counts_path is
+#     set (external_test_configured, step 03).
+best_model_uses <- "the prediction overview"
+if (importance_method == "shap") {
+  best_model_uses <- paste(best_model_uses, "and the SHAP analysis")
+} else if (importance_method == "perm" && best_model_id %in% c("mlp", "tabpfn")) {
+  best_model_uses <- paste(best_model_uses, "and the SHAP analysis (permutation importance cannot run for it)")
+} else if (importance_method == "perm") {
+  best_model_uses <- paste(best_model_uses, "and the permutation importance")
+}
+external_test_clause <- ""
+if (external_test_configured) {
+  external_test_clause <- "; the external test set is scored with every tuned model"
+}
 cat(sprintf(
-  "\n>>> Best model by balanced accuracy: %s (%.3f). This model is used for the prediction overview and the SHAP analysis; the external test set is scored with every tuned model.\n",
-  best_method, best_row$`balanced accuracy`
+  "\n>>> Best model by balanced accuracy: %s (%.3f). This model is used for %s%s.\n",
+  best_method, best_row$`balanced accuracy`, best_model_uses, external_test_clause
 ))
 
 # Take the best model's fold-wise predictions and average the predicted
@@ -706,6 +905,8 @@ cat(sprintf(
 # it was in a test fold. Under cv, loo or LODO a sample is tested exactly once,
 # so that average is its single out-of-fold prediction; averaging matters only
 # under repeated_cv and subsampling, which can test a sample more than once.
+# Subsampling can also test a sample never: such a sample has no prediction
+# here at all (a note below says how many).
 pred_dt <- outer_results
 best_preds <- pred_dt[str_detect(learner_id, best_model_id)]
 
@@ -723,10 +924,21 @@ prob_cols <- grep("^prob\\.", names(all_preds), value = TRUE)
 # largest mean probability). With it, each sample keeps the label its fold
 # decided under that rule, the one oof_predictions.csv and the per-class table
 # (per_class_recall_oof.csv) use, so this overview agrees with them. Exception:
-# a sample tested in several folds (repeated_cv, subsampling) gets its most
-# frequent fold label here, while those two files count the label of every
-# fold that tested it (one row per fold in oof_predictions.csv).
+# a sample tested in several folds (repeated_cv, subsampling) gets the label
+# most of its folds gave it (fold_response), while those two files count the
+# label of every fold that tested it (one row per fold in
+# oof_predictions.csv), so under these designs the overview and the pooled
+# per-class table can differ. A tie between fold labels is decided by the
+# averaged probabilities, with the rule the folds used (majority_fold_label(),
+# R/tabflux_prediction_helpers.R): class_weight is each class's share of the
+# training samples under the class-prior correction, else 1 for every class.
 # prob_positive is kept either way for the Platt calibration below.
+class_names <- sub("^prob\\.", "", prob_cols)
+if (eval_prior_correction) {
+  class_weight <- class_prior_threshold(task_train$truth(), class_names)
+} else {
+  class_weight <- stats::setNames(rep(1, length(class_names)), class_names)
+}
 # Binary: average P(positive class) across folds.
 if (length(prob_cols) == 2) {
   positive_col <- paste0("prob.", positive_class)
@@ -735,7 +947,11 @@ if (length(prob_cols) == 2) {
     summarise(
       prob_positive = mean(.data[[positive_col]]),
       truth = first(truth),
-      fold_response = names(which.max(table(as.character(response)))),
+      fold_response = majority_fold_label(
+        fold_labels = as.character(response),
+        mean_prob = stats::setNames(colMeans(across(all_of(prob_cols))), class_names),
+        class_weight = class_weight
+      ),
       .groups = "drop"
     ) %>%
     mutate(
@@ -753,7 +969,11 @@ if (length(prob_cols) == 2) {
     group_by(row_ids) %>%
     summarise(
       mean_response = sub("prob\\.", "", names(which.max(colMeans(across(all_of(prob_cols)))))),
-      fold_response = names(which.max(table(as.character(response)))),
+      fold_response = majority_fold_label(
+        fold_labels = as.character(response),
+        mean_prob = stats::setNames(colMeans(across(all_of(prob_cols))), class_names),
+        class_weight = class_weight
+      ),
       truth = first(truth),
       .groups = "drop"
     ) %>%
@@ -764,49 +984,79 @@ if (length(prob_cols) == 2) {
     )
 }
 
-# The best model's prediction of each training sample, made in the fold that
-# held the sample out, so the model that made it never saw that sample
-# ("out-of-fold"). The sample name is restored from sample_lookup (the task
-# only knows integer row ids) -> metrics/predictions.csv, for the user: which
-# samples or studies does the best model get wrong?
+# Training samples no outer fold tested (evaluation.outer subsampling only:
+# its test parts are drawn at random; untested_outer_samples(),
+# R/tabflux_evaluation_helpers.R). They have no out-of-fold prediction, so
+# every per-sample output below covers only the tested samples. Step 09
+# already said so before training; this note repeats it next to the outputs
+# it concerns. With a group column it names the groups none of whose samples
+# were tested. Nothing is printed under cv, repeated_cv, loo or lodo, which
+# test every sample.
+untested <- untested_outer_samples(task_train$row_ids, avg_preds$row_ids, group_lookup)
+if (length(untested$row_ids) > 0) {
+  untested_groups_text <- ""
+  if (length(untested$groups) > 0) {
+    untested_groups_text <- sprintf(" (groups never tested: %s)", paste(untested$groups, collapse = ", "))
+  }
+  # The per-sample outputs the note names: only those this run really makes.
+  # The ROC and calibration figures are drawn only for a binary target
+  # (dataset_attr, step 06); the Platt calibration also needs
+  # preprocessing.calibration "platt" (calibration, step 03).
+  per_sample_outputs_text <- "predictions.csv, oof_predictions.csv, the per-class tables and the prediction-overview figure"
+  if (dataset_attr == "binary") {
+    per_sample_outputs_text <- "predictions.csv, oof_predictions.csv, the per-class tables, the ROC, calibration and prediction-overview figures"
+  }
+  if (dataset_attr == "binary" && calibration == "platt") {
+    per_sample_outputs_text <- paste(per_sample_outputs_text, "and the Platt calibration")
+  }
+  report_note(sprintf(
+    "%d of %d training samples%s were in no outer test part, so %s cover only the %d tested samples. The benchmark scores are still valid. To cover every sample, set evaluation.outer to cv or repeated_cv.",
+    length(untested$row_ids), task_train$nrow, untested_groups_text, per_sample_outputs_text, nrow(avg_preds)
+  ))
+}
+
+# The best model's prediction of each training sample that an outer fold
+# tested (all of them except under subsampling, see the note above), made in
+# the fold that held the sample out, so the model that made it never saw that
+# sample ("out-of-fold"). The sample name is restored from sample_lookup (the
+# task only knows integer row ids) -> metrics/predictions.csv, for the user:
+# which samples or studies does the best model get wrong?
 readr::write_csv(
   dplyr::left_join(avg_preds, sample_lookup, by = c("row_ids" = "row_id")),
   file.path(metrics_dir, "predictions.csv")
 )
 
-# ── Out-of-fold prediction set, every method ──────────────────────────────────
-# The outer folds pooled (pool_outer_predictions()): every training sample
-# predicted by a model that never saw it, for every method, summarised like the
-# internal and external test sets (summarise_prediction_set(),
-# R/tabflux_prediction_helpers.R). No bootstrap — the fold spread above already
-# carries the uncertainty. The summary's per-group table (by_group) is not
-# saved: under LODO each fold holds out one group, so it would repeat
-# lodo_metrics.csv.
-# Output: metrics/oof_predictions.csv (sample name, group, truth, response,
-# probabilities, right/wrong), one row per method x out-of-fold prediction:
-# under repeated_cv or subsampling a sample has one row per fold that tested
-# it. Read by scripts/make_cfmd_comparison.R.
-oof_preds <- list()
-for (m in names(methods)) {
-  if (m %in% outer_results$learner_id) oof_preds[[m]] <- pool_outer_predictions(outer_results, m)
-}
-oof_summary <- summarise_prediction_set(
-  oof_preds, measures = bmr_measures, sample_lookup = sample_lookup, group_lookup = group_lookup,
-  n_boot = 0, task = task_train, positive_class = positive_class,
-  fairness_active = fairness_active, pta_lookup = pta_lookup
-)
-readr::write_csv(oof_summary$samples, file.path(metrics_dir, "oof_predictions.csv"))
-
-# Per-class recall: which classes each method actually gets, and what it calls
-# them instead. Balanced accuracy is the mean of this column, so this table is
-# the benchmark number taken apart - worth reading whenever the classes are
+# ── Per-class recall of the pooled out-of-fold predictions ────────────────────
+# From the out-of-fold summary computed after the benchmark table above
+# (oof_summary). Per-class recall: which classes each method actually gets,
+# and what it calls them instead - worth reading whenever the classes are
 # unequal, where a method can score well on plain accuracy by answering with
-# the majority class and never predicting the rarest one at all.
+# the majority class and never predicting the rarest one at all. The mean of
+# each method's column is its balanced accuracy on the POOLED predictions:
+# the pooled table above, not the fold mean of the benchmark table. The two
+# differ when folds differ in size or class make-up (a fold scores only the
+# classes in its test part). The last row keeps the label that
+# per_class_recall_table() gives it, "mean (pooled balanced accuracy)", the
+# same label as in the test-set tables of steps 15 and 18.
+# When the two values differ by more than 0.01 for the best model,
+# pooled_balanced_accuracy_note() (R/tabflux_prediction_helpers.R) gives both
+# numbers and the reason in a note under the table. That note is skipped
+# when fold_mean_problems() has already given its note above (multi-class
+# folds that test only some of the classes): that note already explains
+# the gap and lists every method's pooled balanced accuracy, so the reader
+# gets one explanation, not two.
 # Printed and written to metrics/per_class_recall_oof.csv.
 if (!is.null(oof_summary$by_class)) {
+  by_class_oof <- oof_summary$by_class
   cat("\nPer-class recall, pooled out-of-fold predictions:\n")
-  print(oof_summary$by_class, row.names = FALSE)
-  readr::write_csv(oof_summary$by_class, file.path(metrics_dir, "per_class_recall_oof.csv"))
+  print(by_class_oof, row.names = FALSE)
+  readr::write_csv(by_class_oof, file.path(metrics_dir, "per_class_recall_oof.csv"))
+  fold_note_given <- !is.null(fold_problems$note)
+  if (!fold_note_given) {
+    pooled_note <- pooled_balanced_accuracy_note(oof_summary$metrics, best_model_id, best_method,
+                                                 best_row$`balanced accuracy`)
+    if (!is.null(pooled_note)) report_note(pooled_note)
+  }
 }
 
 # Right / wrong per true class for every method, from the pooled out-of-fold
@@ -818,7 +1068,11 @@ show_and_save_figure(
 
 # ROC curves (binary tasks): one grey line per outer fold, the pooled folds
 # in colour, one panel per method. The fan of grey lines is the fold-to-fold
-# spread of the ranking quality; under LODO each line is one group. Shown in
+# spread of the ranking quality; under LODO each line is one group. A fold
+# whose test part holds one class has no curve and no line
+# (roc_curves_by_fold()); the subtitle says how many folds have one. Each
+# panel's title gives the method's AUC on the pooled out-of-fold predictions
+# (oof_summary$metrics, above), the number behind the blue curve. Shown in
 # the report only, not saved to figures/.
 if (dataset_attr == "binary") {
   roc_df <- bind_rows(lapply(names(oof_preds), function(m) {
@@ -826,6 +1080,18 @@ if (dataset_attr == "binary") {
     d$method <- recode_method_labels(m)
     d
   }))
+  # Folds with a curve, counted for the first method: every method runs the
+  # same outer folds, so the count is the same for all.
+  first_method <- names(oof_preds)[1]
+  first_label <- recode_method_labels(first_method)
+  n_outer_folds <- length(unique(outer_results$iteration[outer_results$learner_id == first_method]))
+  fold_rows_first <- roc_df$method == first_label & roc_df$fold != "pooled"
+  n_folds_with_curve <- length(unique(roc_df$fold[fold_rows_first]))
+  # Panel titles: "<method> (pooled AUC 0.xxx)", looked up by the display
+  # name that both roc_df and oof_summary$metrics carry in `method`.
+  pooled_auc <- setNames(oof_summary$metrics$auc, oof_summary$metrics$method)
+  panel_titles <- setNames(sprintf("%s (pooled AUC %.3f)", names(pooled_auc), pooled_auc),
+                           names(pooled_auc))
   print(
     ggplot() +
       geom_path(data = roc_df %>% filter(fold != "pooled"), aes(fpr, tpr, group = fold),
@@ -833,9 +1099,11 @@ if (dataset_attr == "binary") {
       geom_path(data = roc_df %>% filter(fold == "pooled"), aes(fpr, tpr),
                 colour = "dodgerblue4", linewidth = 1.1) +
       geom_abline(slope = 1, intercept = 0, linetype = "dotted", colour = "grey40") +
-      facet_wrap(~method) +
+      facet_wrap(~method, labeller = as_labeller(panel_titles)) +
       coord_equal() +
       labs(title = "ROC per outer fold (grey) and pooled (blue)",
+           subtitle = sprintf("%d of %d outer folds hold both classes and have a curve",
+                              n_folds_with_curve, n_outer_folds),
            x = "False positive rate", y = "True positive rate") +
       theme_bw(base_size = 14) +
       theme(plot.title = element_text(face = "bold"))
@@ -878,6 +1146,12 @@ if (calibration == "platt" && dataset_attr == "binary") {
     "\nPlatt calibration (%s, %d out-of-fold samples): intercept %.3f, slope %.3f; decision cut %.3f, raw-scale threshold %.3f.\n",
     best_method, nrow(avg_preds), platt_cal$intercept, platt_cal$slope, platt_cal$cut, platt_cal$raw_threshold
   ))
+} else if (calibration == "platt") {
+  # Platt scaling corrects one probability, that of the positive class, so it
+  # needs a two-class target. "platt" is the default (and the config.yaml
+  # template's value), so on a multi-class target say that it was skipped
+  # and how to silence the note, instead of skipping it without a word.
+  report_note("preprocessing.calibration is 'platt', but Platt calibration is skipped because the target is not binary (no calibration.json is written). Set preprocessing.calibration to 'none' to remove this note.")
 }
 
 # Calibration curve of the best model's out-of-fold probabilities: predicted
@@ -969,11 +1243,15 @@ p2 <- ggplot(pred_summary, aes(x = truth, y = prop, fill = correct, label = spri
 
 # p3: true vs predicted class, one point per sample (from avg_preds), nudged
 # randomly so overlapping samples can be seen — shows confusion patterns at
-# sample level. geom_jitter draws its random numbers, without a seed, when the
-# plot is printed: they move only the points (and the random state step 15
-# starts from).
+# sample level. The nudges have their own seed (the run seed, from step 03),
+# so the points sit in the same places in every run on the same data, also
+# when a run is resumed; ggplot2 puts R's random state back afterwards, so the
+# figure draws nothing from it. width and height go only inside
+# position_jitter(): ggplot2 stops with an error when geom_jitter() gets them
+# as well as a position.
 p3 <- ggplot(avg_preds, aes(x = truth, y = response, color = correct)) +
-  geom_jitter(alpha = 0.4, width = 0.25, height = 0.25) +
+  geom_jitter(alpha = 0.4,
+              position = position_jitter(width = 0.25, height = 0.25, seed = seed)) +
   scale_color_manual(values = c("TRUE" = "dodgerblue3", "FALSE" = "red3")) +
   theme_minimal() +
   labs(title = "True vs Predicted", x = "True Class", y = "Predicted Class", color = "Correct") +

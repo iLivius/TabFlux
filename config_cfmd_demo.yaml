@@ -10,8 +10,9 @@
 # category found in one or two datasets cannot be learned in the fold that
 # holds those out. Same code path as the full run (download, normalise, select
 # features inside every fold, tune, score per class, explain with SHAP), in
-# about 26 min on the GPU workstation described in docs/cfmd/running.md. It
-# demonstrates the machinery; four classes over 891 samples settle nothing.
+# about 7 min on the GPU workstation described in docs/cfmd/running.md
+# (TabFlux 1.7.0, cFMD download already cached). It demonstrates the
+# machinery; four classes over 891 samples settle nothing.
 #
 # Run it (TABPFN_TOKEN is exported once in the host shell, see
 # docs/getting-started/installation.md):
@@ -137,8 +138,8 @@ input:
   # External test set, scored by the final models after the internal
   # evaluation (step 18): none here; the grouped outer folds are the
   # estimate. Not usable at SGB level: step 18 matches taxa across datasets
-  # only by ASV sequence or at a rank, and stops on an SGB-level test set
-  # (late, after the tuning). test_group = the metadata column the test
+  # only by ASV sequence or at a rank, so an SGB-level test set stops the run
+  # at its start (step 03). test_group = the metadata column the test
   # metrics are broken down by.
   test_counts_path: ""
   test_taxa_path: ""
@@ -180,7 +181,7 @@ preprocessing:
   # fermented_meat 154, meat 131. The eight dropped ones have 2 to 35 samples
   # each, in one or two datasets.
   min_samples_per_class: 50
-  samples_to_keep: 1        # fraction of samples kept per class (quick tests); 1 = all
+  samples_to_keep: 1        # fraction of samples kept per class, at least min_samples_per_class (quick tests); 1 = all
   feat_to_keep: 1           # fraction of the most abundant taxa kept (quick tests); 1 = all
   # Class balancing of the training rows: "" = automatic, "none" = off,
   # "balance" (copies rows until every class matches the largest; the choice
@@ -232,7 +233,7 @@ preprocessing:
   calibration: "none"
 
 # Where the results go. report_title and report_author are left out: the
-# report gets the default title "Predicting category from sgb-level profiles"
+# report gets the default title "Predicting category from SGB-level profiles"
 # and no author line.
 output:
   # Date prefix of the run folder; "" = today (the wrapper fixes one date for
@@ -244,16 +245,20 @@ output:
   dir: "/work/out"
 
 # Feature importance of the best model (step 19): which SGBs drive its
-# predictions. SHAP is the slowest part of this run.
+# predictions. SHAP is slow when TabPFN is the best model.
 importance:
   method: "shap"            # shap | perm (permutation importance) | none (skip the step)
   # Levels that get importance in a multi-level run; [] = every level. SHAP on
-  # TabPFN costs about 10 s per explained sample (one prediction call, each in
-  # a fresh process), so name the levels you will report. Here only SGB runs.
+  # TabPFN costs one prediction call per explained sample, each in a fresh
+  # process (about 19 s per call on the GPU workstation, TabFlux 1.7.0 cFMD
+  # case study), so name the levels you will report. Here only SGB runs.
   levels: []
   shap_sample_size: 100     # draws per SHAP value (all learners but TabPFN); more = steadier, slower
   # Training rows explained, any learner; the cost grows with rows x features
-  # x classes. 100 costs the demo about 20 min of SHAP; the full run uses 300.
+  # x draws (per explained row the model predicts 2 x draws x features made-up
+  # rows, all classes at once, so more classes add no rows).
+  # With the random forest as best model, step 19 took 28 s on the GPU
+  # workstation (TabFlux 1.7.0, this demo). The full run uses 300.
   shap_max_rows: 100
   tabpfn_shap_sample_size: 25  # the same for TabPFN, which predicts all draws of a sample in one slow call
   tabpfn_shap_max_rows: 100    # rows explained when TabPFN is the best model (at most shap_max_rows)
@@ -263,7 +268,8 @@ importance:
 evaluation:
   # Internal test set reserved before feature selection, tuning and the outer
   # folds: 0 = none, the outer folds are the estimate (the usual choice below
-  # ~1000 samples; 891 here); 0.2 = reserve 20 % (whole datasets here).
+  # ~1000 samples; 891 here); 0.2 = reserve 20 % of the datasets (whole
+  # datasets here, so the share of samples depends on the datasets drawn).
   test_split: 0
   # Outer folds: cv | repeated_cv | subsampling | loo | lodo, always over whole
   # datasets here. Not "lodo": after the class filter 13 of the 18 datasets
@@ -297,8 +303,9 @@ evaluation:
 # Ordination plots only (PCA, t-SNE in steps 07 and 12); no effect on the
 # models.
 visualization:
-  # Above this many samples the plots use a random subset (891 here: all
-  # plotted).
+  # Above this many samples the plots use a random subset (891 here: below
+  # the threshold, so no sample is dropped by downsampling; samples with no
+  # reads in the kept taxa are left out, with a note).
   downsample_threshold: 10000
   downsample_size: 1000        # size of that subset
   # Taxa present in fewer than this fraction of the samples are left out of

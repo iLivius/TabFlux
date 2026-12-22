@@ -13,8 +13,10 @@
 #   - one pinned release tag (input.cfmd.ref): v1.3.0 re-profiled every sample
 #     with a newer MetaPhlAn database (vJan25), so taxon names differ between
 #     releases; never mix them;
-#   - downloads are cached by content hash: a rerun downloads nothing, and
-#     falls back on the cache when GitHub cannot be reached;
+#   - downloads are cached by content hash, and each cached file is checked
+#     against that hash on every run (a damaged copy is downloaded again);
+#     when GitHub cannot be reached, only the datasets already in the cache
+#     can be used, and the report says so;
 #   - class labels come from cFMD_metadata.tsv only;
 #   - values stay percentages, not read counts: the tss methods of step 08
 #     (default tss_log) divide each sample by its total, which here only
@@ -43,31 +45,53 @@
 #         (GITHUB_TOKEN; may be empty), all from cfmd_prepare_inputs().
 # Output: data.frame(path, sha, size), files only -> cfmd_prepare_inputs()
 #         picks the profiles and cFMD_metadata.tsv from it and hands each SHA
-#         to cfmd_download_file(), which skips a file cached with that SHA.
-# Stops when GitHub cannot be reached; cfmd_prepare_inputs() handles that.
+#         to cfmd_download_file(), which reuses a cached file whose own hash
+#         equals that SHA.
+# Stops when GitHub cannot be reached or refuses the call; the stop message
+# carries R's reason (e.g. "HTTP status was '404 Not Found'", or "Couldn't
+# resolve host name"), which cfmd_prepare_inputs() uses to choose its advice.
 cfmd_list_release_files <- function(repo, ref, token = "") {
   # GitHub's "git trees" API with recursive=1 lists the whole release in one
   # call. The ref is URL-encoded (characters such as "/" escaped).
   url <- sprintf("https://api.github.com/repos/%s/git/trees/%s?recursive=1", repo, utils::URLencode(ref, reserved = TRUE))
   # One request to that address (with_token = TRUE adds the token). Returns
   # the parsed JSON answer, whose $tree is a table of every file and folder.
+  # R's url() gives the reason for a failure only as a warning ("HTTP status
+  # was '404 Not Found'", "Couldn't resolve host name"); the error that
+  # follows says only "cannot open the connection". So every warning is kept
+  # (withCallingHandlers() sees each warning; "muffleWarning" then lets the
+  # reading go on), and on an error the stop carries the reason picked by
+  # cfmd_failure_reason() (below) instead of the bare error text.
   fetch_tree <- function(with_token) {
     headers <- c(Accept = "application/vnd.github+json")
     if (with_token) headers <- c(headers, Authorization = paste("Bearer", token))
     con <- url(url, headers = headers)
     on.exit(close(con), add = TRUE)
-    jsonlite::fromJSON(paste(suppressWarnings(readLines(con, warn = FALSE)), collapse = "\n"))
+    warnings_seen <- character(0)
+    lines <- tryCatch(
+      withCallingHandlers(readLines(con, warn = FALSE), warning = function(w) {
+        warnings_seen <<- c(warnings_seen, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }),
+      error = function(e) stop(cfmd_failure_reason(warnings_seen, conditionMessage(e)), call. = FALSE))
+    jsonlite::fromJSON(paste(lines, collapse = "\n"))
   }
   # A stale or revoked GITHUB_TOKEN must not stop a public download: try the
-  # token first (higher rate limit), fall back to an anonymous call.
+  # token first (higher rate limit), fall back to an anonymous call. Only a
+  # refusal (HTTP 401 unauthorised, 403 forbidden, 429 too many requests) can
+  # be the token's fault; after any other failure (no network, a ref that
+  # does not exist) a second, anonymous call cannot work and would only use
+  # up one of the 60 anonymous calls an hour, so the listing stops at once.
   tree <- tryCatch(fetch_tree(nzchar(token)), error = function(e) {
-    if (nzchar(token)) {
+    status <- cfmd_http_status(conditionMessage(e))
+    token_refused <- nzchar(token) && status %in% c(401L, 403L, 429L)
+    if (token_refused) {
       message("cFMD: GitHub refused the GITHUB_TOKEN (", conditionMessage(e), "); retrying anonymously.")
       tryCatch(fetch_tree(FALSE), error = function(e2) {
-        stop("Could not list the cFMD release '", ref, "' from GitHub (", conditionMessage(e2), ").")
+        stop("Could not list the cFMD release '", ref, "' from GitHub (", conditionMessage(e2), ").", call. = FALSE)
       })
     } else {
-      stop("Could not list the cFMD release '", ref, "' from GitHub (", conditionMessage(e), ").")
+      stop("Could not list the cFMD release '", ref, "' from GitHub (", conditionMessage(e), ").", call. = FALSE)
     }
   })
   # GitHub cuts a very large listing short and marks it as truncated; a
@@ -79,20 +103,119 @@ cfmd_list_release_files <- function(repo, ref, token = "") {
   files
 }
 
+# Pick the most useful reason from the warnings and the error of a failed
+# GitHub call, for the stop message.
+# Why: R's download.file() and url() name the cause in a warning ("HTTP
+#   status was '404 Not Found'", "status was 'Couldn't resolve host name'"),
+#   and their error then says only "cannot open URL" or "cannot open the
+#   connection". With the image's libcurl (8.5.0, the download library), an
+#   HTTP error whose answer has a body first warns "downloaded length 0 !=
+#   reported length N", and the status comes in a second warning.
+# Input:  warnings_seen (every warning text of the call, in order) and
+#         error_text (the error's text, "" when there was none), from
+#         fetch_tree() in cfmd_list_release_files() and from
+#         cfmd_download_file().
+# Output: one text: the first warning that holds "status was" (the HTTP
+#         status or the connection problem); otherwise all warnings and the
+#         error, joined by "; "; otherwise the error text.
+cfmd_failure_reason <- function(warnings_seen, error_text) {
+  status_warnings <- warnings_seen[grepl("status was", warnings_seen, fixed = TRUE)]
+  if (length(status_warnings)) return(status_warnings[1])
+  if (!nzchar(error_text)) error_text <- character(0)
+  all_texts <- c(warnings_seen, error_text)
+  paste(all_texts, collapse = "; ")
+}
+
+# The HTTP status number in a failure text, e.g. 404 in "... HTTP status was
+# '404 Not Found'"; NA when there is none, which means GitHub was never
+# reached (no network, "Couldn't resolve host name", a timeout).
+# Input:  a failure text (cfmd_failure_reason(), carried by the stop of
+#         cfmd_list_release_files()).
+# Output: an integer, or NA -> the token retry in cfmd_list_release_files()
+#         and cfmd_listing_advice().
+# Only the quoted form "'<3 digits> " is read: the text also holds the URL,
+# and with it the ref, which may contain digits (a commit such as
+# "4038a1f0c2"), and R prints some statuses with no name ("429 Unknown
+# Error"), so searching for "403" or for words would mislead.
+cfmd_http_status <- function(reason) {
+  hit <- regmatches(reason, regexpr("'[0-9]{3} ", reason))
+  if (!length(hit)) return(NA_integer_)
+  as.integer(substr(hit, 2, 4))
+}
+
+# What to do when the release could not be listed and nothing is cached:
+# the advice depends on why the listing failed.
+# Input:  status (cfmd_http_status() of the failure text); ref and repo
+#         (input.cfmd.ref, input.cfmd.repo); token_set (TRUE when
+#         GITHUB_TOKEN is set); cached_refs (releases that already have a
+#         filled folder in input.cfmd.cache_dir), all from
+#         cfmd_prepare_inputs().
+# Output: one or two sentences, appended to the stop in cfmd_prepare_inputs().
+#   404 / 422  GitHub answered but has no such ref (or repository): a ref
+#              typed without its "v" is the usual cause;
+#   403 / 429  GitHub refused the call: the hourly limit of anonymous calls;
+#   NA         GitHub was never reached: no network;
+#   other      GitHub answered with an error of its own (e.g. 502): retry.
+cfmd_listing_advice <- function(status, ref, repo, token_set, cached_refs = character(0)) {
+  if (status %in% c(404L, 422L)) {
+    advice <- paste0("GitHub has no tag, branch or commit '", ref, "' in ", repo,
+                     ": check input.cfmd.ref (cFMD tags start with 'v', e.g. 'v1.3.2') and input.cfmd.repo.")
+    if (length(cached_refs)) {
+      advice <- paste0(advice, " Releases already in the cFMD cache (input.cfmd.cache_dir): ",
+                       paste(cached_refs, collapse = ", "), ".")
+    }
+    return(advice)
+  }
+  if (status %in% c(403L, 429L)) {
+    # With a token set, the token was refused first (see the token retry in
+    # cfmd_list_release_files()), so checking it is the useful advice.
+    token_advice <- "set GITHUB_TOKEN"
+    if (token_set) token_advice <- "check that GITHUB_TOKEN is still valid"
+    return(paste0("GitHub refused the call: anonymous calls are limited to 60 an hour per public IP address. ",
+                  "Wait for the limit to reset, or ", token_advice, "."))
+  }
+  if (is.na(status)) {
+    return(paste0("GitHub could not be reached: check the network. On a machine without internet access, ",
+                  "copy input.cfmd.cache_dir from a machine that has run the same input.cfmd.ref."))
+  }
+  "GitHub answered with an error; try again later."
+}
+
+# Git's hash of a file's content (its "blob SHA"), computed on the local
+# copy: the SHA-1 of the text "blob <size in bytes>", a zero byte, then the
+# file's bytes. GitHub's listing gives the same hash for each file of the
+# release, so the two are equal exactly when the local copy is complete and
+# unchanged.
+# Input:  path of a cached file (cfmd_download_file()).
+# Output: 40 hexadecimal characters, compared with the listed SHA.
+# digest is already a TabFlux package (R/tabflux_data_helpers.R uses it).
+cfmd_git_blob_sha <- function(path) {
+  file_bytes <- readBin(path, what = "raw", n = file.size(path))
+  blob_header <- charToRaw(paste0("blob ", length(file_bytes)))
+  digest::digest(c(blob_header, as.raw(0), file_bytes), algo = "sha1", serialize = FALSE)
+}
+
 # Download one file of the release into the cache, unless the cached copy
-# has the same SHA in the manifest.
-# Input:  repo, ref; path and sha (one row of cfmd_list_release_files());
-#         cache_dir (here the release's folder, ref_dir in
-#         cfmd_prepare_inputs()); manifest (named vector path -> SHA of the
-#         files cached so far, kept as manifest.rds); token (accepted but
-#         not sent, see below).
+# is already complete and unchanged.
+# Input:  repo, ref; path and sha (one row of cfmd_list_release_files(), or
+#         of manifest.rds when GitHub could not be reached); cache_dir (here
+#         the release's folder, ref_dir in cfmd_prepare_inputs()); token
+#         (accepted but not sent, see below).
 # Output: the local path, <release folder>/<file name>: one flat folder, as
 #         each profile's file name carries its dataset name. Read next by
 #         cfmd_read_profile() (profiles) or cfmd_prepare_inputs() (metadata).
-cfmd_download_file <- function(repo, ref, path, sha, cache_dir, manifest, token = "") {
+cfmd_download_file <- function(repo, ref, path, sha, cache_dir, token = "") {
   local <- file.path(cache_dir, basename(path))
-  # Same content already cached: nothing to download.
-  if (file.exists(local) && identical(unname(manifest[path]), sha)) return(local)
+  # A cached copy is reused only when its own git hash equals the listed SHA.
+  # A copy cut short or changed outside TabFlux (a copy or sync of out/ that
+  # stopped, a full disk) would otherwise be read on every later run, and
+  # samples and taxa would silently go missing. Such a copy is named in a
+  # note and downloaded again; the download below replaces it.
+  if (file.exists(local)) {
+    if (identical(cfmd_git_blob_sha(local), sha)) return(local)
+    report_note("cFMD: the cached ", basename(local), " does not match release ", ref,
+                " (damaged or changed); downloading it again.")
+  }
   raw_url <- sprintf("https://raw.githubusercontent.com/%s/%s/%s", repo, ref, path)
   # Download under a temporary name (<file>.part), renamed only when
   # complete, so a stopped download never leaves a file cut short under the
@@ -101,17 +224,25 @@ cfmd_download_file <- function(repo, ref, path, sha, cache_dir, manifest, token 
   # raw.githubusercontent.com serves public files without a token, and these
   # downloads do not count against the API limit, so no token is sent here
   # (a bad one could only get the download refused).
-  # failure = "" when the download worked, otherwise the text of the first
-  # warning or error. Warnings are caught because download.file() names the
-  # cause in a warning before its error "cannot open URL": "Couldn't resolve
-  # host name", or an HTTP status such as 404. Only the first warning is
-  # kept, and in the TabFlux image (libcurl 8.5.0, the download library) an
-  # HTTP error with an error page first warns "downloaded length 0 !=
-  # reported length ...", so there the status does not reach the message.
+  # Every warning of download.file() is collected, not only the first: it
+  # names the cause in a warning before its error "cannot open URL", and
+  # with the image's libcurl the HTTP status comes in the second warning
+  # (see cfmd_failure_reason()). "muffleWarning" lets the download go on, so
+  # later warnings are seen too. failure = "" when the download worked,
+  # otherwise the error text.
+  warnings_seen <- character(0)
   failure <- tryCatch({
-    utils::download.file(raw_url, tmp, quiet = TRUE, mode = "wb")
+    withCallingHandlers(
+      utils::download.file(raw_url, tmp, quiet = TRUE, mode = "wb"),
+      warning = function(w) {
+        warnings_seen <<- c(warnings_seen, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      })
     ""
-  }, error = function(e) conditionMessage(e), warning = function(w) conditionMessage(w))
+  }, error = function(e) conditionMessage(e))
+  # Any warning still means the download failed, as an error does; the
+  # reason shown is the HTTP status when there is one.
+  if (length(warnings_seen) || nzchar(failure)) failure <- cfmd_failure_reason(warnings_seen, failure)
   if (!nzchar(failure) && !file.exists(tmp)) failure <- "no file was written"
   if (nzchar(failure)) {
     if (file.exists(tmp)) unlink(tmp)
@@ -145,21 +276,28 @@ cfmd_download_file <- function(repo, ref, path, sha, cache_dir, manifest, token 
 #     v1.3.2: it is taken by position, not by name;
 #   - up to v1.3.0 the profiles carried six metadata rows (category, type,
 #     ...); v1.3.1 removed them, except in HeilCS_2018. Rows not starting
-#     with "k__" are dropped, so they do no harm.
-# Not absorbed: v1.3.0 profiles (all but HeilCS_2018) start with a stray
-# line (empty first cell, the dataset name over each sample). fread() takes
-# it as the header, so the sample IDs are lost: only the first sample comes
-# back, in a column named after the dataset that matches no metadata row,
-# so ref v1.3.0 gives no usable sample.
+#     with "k__" are dropped, so they do no harm;
+#   - v1.3.0 profiles (all but HeilCS_2018) start with a stray line above
+#     the real header (empty first cell, the dataset name over each sample):
+#     it is skipped before reading, so the sample names come from the real
+#     header.
 cfmd_read_profile <- function(local_tsv, dataset) {
+  # The stray v1.3.0 line starts with a tab (its first cell is empty). Read
+  # as the header, it would name every sample column after the dataset, and
+  # only the first sample would come back, matching no metadata row. So that
+  # one line is skipped. isTRUE(): an empty file has no first line, so
+  # nothing is skipped and it is read as it is.
+  first_line <- readLines(local_tsv, n = 1L, warn = FALSE)
+  lines_to_skip <- 0L
+  if (isTRUE(startsWith(first_line, "\t"))) lines_to_skip <- 1L
   # Every column is read as text, since metadata rows put words into the
   # sample columns; those become numbers at the end, once only lineage rows
   # are left.
-  dt <- data.table::fread(local_tsv, sep = "\t", header = TRUE, check.names = FALSE,
+  dt <- data.table::fread(local_tsv, sep = "\t", header = TRUE, skip = lines_to_skip, check.names = FALSE,
                           showProgress = FALSE, colClasses = "character")
   if (!ncol(dt) || !nrow(dt)) return(NULL)
-  # Lineage rows start with "k__" (kingdom); any other row is a metadata row
-  # or a header line, and their number goes into a note.
+  # Lineage rows start with "k__" (kingdom); any other row is a metadata row,
+  # and their number goes into a note.
   first <- names(dt)[1]
   lineage <- as.character(dt[[first]])
   keep <- startsWith(lineage, "k__")
@@ -168,7 +306,7 @@ cfmd_read_profile <- function(local_tsv, dataset) {
     return(NULL)
   }
   dropped <- sum(!keep)
-  if (dropped) report_note("cFMD: ", dataset, ": ", dropped, " non-lineage row(s) dropped (metadata rows or stray header).")
+  if (dropped) report_note("cFMD: ", dataset, ": ", dropped, " non-lineage row(s) dropped (metadata rows).")
   # On a data.table, dt[keep] keeps rows (on a data.frame it would pick
   # columns). A sample value that is not a number becomes NA here, and 0
   # after the merge in cfmd_prepare_inputs().
@@ -243,6 +381,53 @@ cfmd_lineage_to_taxa <- function(lineages) {
 }
 
 
+# ── Checking the requested datasets ───────────────────────────────────────────
+
+# Release datasets whose names are within two letters of a requested name
+# that matched none, offered as "did you mean" suggestions.
+# Input:  name (one name from input.cfmd.datasets); available (the datasets
+#         of the release, or of the cache, that have a profile file), from
+#         cfmd_prepare_inputs().
+# Output: the close names (possibly none) -> cfmd_unknown_datasets_message().
+# utils::adist() counts the letters to insert, delete or change to turn one
+# name into the other; case is ignored, so "quigleyl_2016" finds
+# QuigleyL_2016. Whole names are compared, so a short name does not match
+# every longer name that contains it.
+cfmd_close_dataset_names <- function(name, available) {
+  letters_changed <- utils::adist(name, available, ignore.case = TRUE)[1, ]
+  available[letters_changed <= 2]
+}
+
+# The stop message for names in input.cfmd.datasets that match no dataset.
+# Input:  unknown (the names that matched none), available, ref, data_path,
+#         and listed_from_cache (TRUE when GitHub could not be reached and
+#         the list of files came from the cache), from cfmd_prepare_inputs().
+# Output: one message, each name followed by the closest release names when
+#         there are any. From the cache, a misspelt name and a dataset not
+#         downloaded yet look the same, so that message names both causes.
+cfmd_unknown_datasets_message <- function(unknown, available, ref, data_path, listed_from_cache) {
+  named <- character(length(unknown))
+  for (i in seq_along(unknown)) {
+    close_names <- cfmd_close_dataset_names(unknown[i], available)
+    named[i] <- unknown[i]
+    if (length(close_names)) {
+      named[i] <- paste0(unknown[i], " (did you mean ", paste(close_names, collapse = " or "), "?)")
+    }
+  }
+  name_list <- paste(named, collapse = ", ")
+  if (listed_from_cache) {
+    return(paste0("cFMD: input.cfmd.datasets names ", length(unknown), " dataset(s) that are not in the cFMD cache ",
+                  "(input.cfmd.cache_dir), and release '", ref, "' could not be listed from GitHub to check them: ",
+                  name_list, ". Without GitHub, a misspelt name and a dataset not downloaded yet cannot be told apart. ",
+                  "Correct the names, run again when GitHub can be reached (60 anonymous API calls an hour; ",
+                  "GITHUB_TOKEN raises the limit), or remove them from input.cfmd.datasets."))
+  }
+  paste0("cFMD: input.cfmd.datasets names ", length(unknown), " dataset(s) that have no profile file in release '",
+         ref, "': ", name_list, ". Names are case-sensitive and must match a folder under ", data_path,
+         "/ of the release. Correct or remove them in input.cfmd.datasets.")
+}
+
+
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 # Download (or reuse) one cFMD release and write TabFlux's three input files.
@@ -257,16 +442,17 @@ cfmd_lineage_to_taxa <- function(lineages) {
 #   cache_dir                "input/cfmd_cache"  downloads + written files
 #   token is not a config setting: the environment variable GITHUB_TOKEN.
 # What it does: lists the release; downloads cFMD_metadata.tsv and the
-#   selected profiles into <cache_dir>/<ref>/ (only files not yet cached);
-#   merges the profiles on the lineage; drops incomplete samples, samples
-#   without metadata, small datasets and taxa absent from all kept samples;
-#   writes the three files to <cache_dir>/<ref>/subsets/<key>/, one folder
-#   per selection.
+#   selected profiles into <cache_dir>/<ref>/ (only files not yet cached
+#   intact); merges the profiles on the lineage; drops incomplete samples,
+#   samples without metadata, small datasets and taxa absent from all kept
+#   samples; writes the three files to <cache_dir>/<ref>/subsets/<key>/, one
+#   folder per selection. Stops when a requested dataset is not available
+#   or when no sample is left after a filter, naming the setting.
 # Output: list(counts_path, taxa_path, meta_path, n_samples, n_features,
 #   n_datasets, datasets) -> step 03 uses the three paths as the training
 #   input and prints the numbers. Side effects: the downloads and
-#   manifest.rds in the cache, and notes in the report (report_note(),
-#   R/tabflux_config_helpers.R).
+#   manifest.rds in the cache, and notes and warnings in the report
+#   (report_note(), report_warning(), R/tabflux_config_helpers.R).
 cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_path = "cFMD_data",
                                 datasets = NULL, completeness_threshold = 99, min_samples_per_dataset = 10L,
                                 cache_dir = "input/cfmd_cache", token = Sys.getenv("GITHUB_TOKEN")) {
@@ -276,44 +462,109 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   ref_dir <- file.path(cache_dir, gsub("[^A-Za-z0-9._-]", "_", ref))
   dir.create(ref_dir, recursive = TRUE, showWarnings = FALSE)
   manifest_path <- file.path(ref_dir, "manifest.rds")
-  manifest <- if (file.exists(manifest_path)) readRDS(manifest_path) else character(0)
+  # manifest.rds is only an index of the cached files and their SHAs, and
+  # the GitHub listing can rebuild it. One that cannot be read (cut short or
+  # damaged outside TabFlux) is therefore ignored with a note, instead of
+  # stopping the run with R's bare "error reading from connection".
+  # manifest_unreadable lets the stop below (GitHub unreachable, nothing to
+  # fall back on) give the real reason.
+  manifest <- character(0)
+  manifest_unreadable <- FALSE
+  if (file.exists(manifest_path)) {
+    manifest_read <- tryCatch(readRDS(manifest_path), error = function(e) e)
+    if (inherits(manifest_read, "error")) {
+      manifest_unreadable <- TRUE
+      report_note("cFMD: the cache index ", basename(ref_dir), "/manifest.rds in the cFMD cache (input.cfmd.cache_dir) ",
+                  "cannot be read (", conditionMessage(manifest_read), "); it is ignored and rebuilt from the ",
+                  "GitHub listing, which needs GitHub to be reachable.")
+    } else {
+      manifest <- manifest_read
+    }
+  }
 
   # Listing the release needs one GitHub API call (60 per hour without a
   # token, counted per public IP address). A rate limit or no connection must
-  # not break a run whose files are already cached: the manifest then stands
-  # in for the listing (the same path -> SHA pairs), so nothing is downloaded.
-  # Only cached files are known then: with `datasets` empty the run uses the
-  # cached datasets only, and a requested dataset that was never downloaded
-  # is reported as having no profile file.
-  files <- tryCatch(cfmd_list_release_files(repo, ref, token), error = function(e) {
-    if (length(manifest)) {
-      message("cFMD: GitHub is unreachable (", conditionMessage(e),
-              "). Continuing from the cached release in ", ref_dir, ".")
-      data.frame(path = names(manifest), sha = unname(manifest),
-                 size = NA_integer_, stringsAsFactors = FALSE)
-    } else {
-      stop(conditionMessage(e), "\nNo cached copy of '", ref, "' exists in ", ref_dir,
-           ", so there is nothing to fall back on. Wait for the rate limit to reset ",
-           "(60 anonymous calls per hour) or set GITHUB_TOKEN.")
+  # not break a run whose files are already cached, so the manifest then
+  # stands in for the listing. The manifest lists only the files this cache
+  # has downloaded so far, NOT the whole release, so the run can then use
+  # only those. listed_from_cache records this: the checks below can then
+  # tell "not in the release" from "not downloaded yet", and the report says
+  # where the list came from. (tryCatch() returns the error itself, so the
+  # two cases are told apart with inherits().)
+  listing <- tryCatch(cfmd_list_release_files(repo, ref, token), error = function(e) e)
+  listed_from_cache <- inherits(listing, "error")
+  if (!listed_from_cache) {
+    files <- listing
+  } else {
+    listing_problem <- conditionMessage(listing)
+    if (!length(manifest)) {
+      # Nothing cached to fall back on: stop. The advice depends on why the
+      # listing failed (cfmd_listing_advice(): a ref that does not exist, the
+      # rate limit, no network). Releases already cached in other folders of
+      # the cache are named, for a ref typed differently from the cached one.
+      cache_folders <- list.dirs(cache_dir, recursive = FALSE)
+      has_manifest <- file.exists(file.path(cache_folders, "manifest.rds"))
+      cached_refs <- setdiff(basename(cache_folders[has_manifest]), basename(ref_dir))
+      advice <- cfmd_listing_advice(cfmd_http_status(listing_problem), ref, repo, nzchar(token), cached_refs)
+      no_cache_text <- paste0("No cached copy of '", ref, "' exists in ", ref_dir, ", so there is nothing to fall back on. ")
+      if (manifest_unreadable) {
+        no_cache_text <- paste0("The cache index manifest.rds of '", ref, "' could not be read (see the note above), ",
+                                "so the cached files cannot be used until GitHub rebuilds it. ")
+      }
+      stop(listing_problem, "\n", no_cache_text, advice, call. = FALSE)
     }
-  })
+    # The report (not only the log) says that the list of files came from the
+    # cache, so the counts and checks below read "in the cFMD cache".
+    report_note("cFMD: ", listing_problem, " The run uses only the files already in the cFMD cache (input.cfmd.cache_dir).")
+    # Keep only the manifest entries whose file is still in the cache: a file
+    # deleted by hand would otherwise be downloaded, which fails offline with
+    # a bare download error naming one file.
+    cached_paths <- names(manifest)
+    still_cached <- file.exists(file.path(ref_dir, basename(cached_paths)))
+    files <- data.frame(path = cached_paths[still_cached], sha = unname(manifest[still_cached]),
+                        size = NA_integer_, stringsAsFactors = FALSE)
+  }
   # Pick the profile files: <data_path>/<dataset>/ holds
   # <dataset>_taxonomic_profiles.tsv, and the folder name is the dataset
-  # name. Then check that the release has its metadata table. A requested
-  # dataset without a profile file (in v1.3.2: KawaiT_2012 and RippF_2014)
-  # is named in a note and skipped.
+  # name. Then check that the release has its metadata table.
   profile_paths <- files$path[grepl(paste0("^", data_path, "/[^/]+/[^/]+_taxonomic_profiles\\.tsv$"), files$path)]
   meta_path_remote <- "cFMD_metadata.tsv"
-  if (!meta_path_remote %in% files$path) stop("cFMD release '", ref, "' has no cFMD_metadata.tsv at the root.")
+  if (!meta_path_remote %in% files$path) {
+    if (listed_from_cache) {
+      stop("cFMD: cFMD_metadata.tsv of release '", ref, "' is not in the cFMD cache (input.cfmd.cache_dir), ",
+           "and GitHub could not be reached to download it. Run again when GitHub can be reached.", call. = FALSE)
+    }
+    stop("cFMD release '", ref, "' has no cFMD_metadata.tsv at the root.")
+  }
   dataset_of <- function(p) basename(dirname(p))
   available <- dataset_of(profile_paths)
+  # Every name in input.cfmd.datasets must match a dataset of the release
+  # that has a profile file. A name that matches none is a typo (names are
+  # case-sensitive), a dataset of another release, one of the two datasets
+  # with metadata but no profile (in v1.3.2: KawaiT_2012 and RippF_2014),
+  # or, with the list taken from the cache, a dataset not downloaded yet.
+  # Going on without it would run on fewer studies than the config asks
+  # for, so the run stops here, seconds in, naming each one with the closest
+  # release names (cfmd_unknown_datasets_message()).
+  # With datasets empty ("all") and the list taken from the cache, "all"
+  # can only mean the cached datasets: a warning in the report says so.
   if (length(datasets)) {
-    missing <- setdiff(datasets, available)
-    if (length(missing)) report_note("cFMD: requested dataset(s) without a profile file, skipped: ", paste(missing, collapse = ", "))
+    unknown_datasets <- setdiff(datasets, available)
+    if (length(unknown_datasets)) {
+      stop(cfmd_unknown_datasets_message(unknown_datasets, available, ref, data_path, listed_from_cache), call. = FALSE)
+    }
     profile_paths <- profile_paths[available %in% datasets]
+  } else if (listed_from_cache) {
+    report_warning("cFMD: the release '", ref, "' could not be listed from GitHub, so input.cfmd.datasets: [] (all) ",
+                   "was taken to mean the ", length(available), " dataset(s) in the cFMD cache. ",
+                   "Whether the release holds more could not be checked. To use every dataset of the ",
+                   "release, run again when GitHub can be reached; to use only these, name them in ",
+                   "input.cfmd.datasets.")
   }
   if (!length(profile_paths)) stop("cFMD: no profile files selected for release '", ref, "'.")
-  report_note(sprintf("cFMD %s: %d dataset profile(s) to load (%d in the release).", ref, length(profile_paths), length(available)))
+  where_counted <- "in the release"
+  if (listed_from_cache) where_counted <- "in the cFMD cache"
+  report_note(sprintf("cFMD %s: %d dataset profile(s) to load (%d %s).", ref, length(profile_paths), length(available), where_counted))
 
   # local_of(): download one file (or reuse its cached copy) and record its
   # SHA in the manifest after every file, so a stopped run resumes where it
@@ -323,7 +574,7 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   # readRDS() above never meets a manifest cut short.
   local_of <- function(path) {
     sha <- files$sha[files$path == path]
-    local <- cfmd_download_file(repo, ref, path, sha, ref_dir, manifest, token)
+    local <- cfmd_download_file(repo, ref, path, sha, ref_dir, token)
     manifest[path] <<- sha
     write_complete_file(saveRDS, manifest, manifest_path)
     local
@@ -352,11 +603,31 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   # (percent) misses part of its profile; older releases left the
   # UNCLASSIFIED share out of the file. Dividing by the sample total in
   # step 08 would then inflate the taxa present, so such samples are
-  # dropped. In v1.3.2 every sample sums to 100 and none is dropped.
+  # dropped. Recent releases sum to 100 per sample up to the rounding of
+  # the published values (a few ten-thousandths of a percent either way),
+  # so at the default of 99 none is dropped. The margin of 0.001 keeps
+  # profiles that miss the threshold only through that rounding: without
+  # it, a threshold of 100 would drop many complete profiles.
   sums <- colSums(abundance)
-  keep_sample <- sums >= completeness_threshold
-  if (any(!keep_sample)) report_note("cFMD: ", sum(!keep_sample), " sample(s) below the completeness threshold dropped.")
+  keep_sample <- sums >= completeness_threshold - 1e-3
+  # A drop changes the data the models see, so it is a warning in the
+  # report, with the number dropped per dataset (the dataset is the part of
+  # each sample column's name before "__").
+  if (any(!keep_sample)) {
+    dropped_by_dataset <- table(sub("__.*$", "", colnames(abundance)[!keep_sample]))
+    dropped_text <- paste0(names(dropped_by_dataset), " ", as.integer(dropped_by_dataset), collapse = ", ")
+    report_warning("cFMD: ", sum(!keep_sample), " of ", length(sums), " samples sum below input.cfmd.completeness_threshold = ",
+                   completeness_threshold, " % (lowest sum ", format(min(sums), digits = 7), ") and are dropped: ",
+                   dropped_text, ". Lower input.cfmd.completeness_threshold to keep them.")
+  }
   abundance <- abundance[, keep_sample, drop = FALSE]
+  # No sample left: stop here and name the setting. (Without this stop, the
+  # empty table would fail further down with R's "non-character argument".)
+  if (ncol(abundance) == 0) {
+    stop("cFMD: no sample reaches input.cfmd.completeness_threshold = ", completeness_threshold,
+         " (the highest sample sum is ", format(max(sums), digits = 8), "). ",
+         "Lower input.cfmd.completeness_threshold (percent, default 99).", call. = FALSE)
+  }
 
   # Metadata: one row per sample, keyed as "<dataset_name>__<sample_id>", the
   # column names of the profiles. Only samples present in both are kept, and
@@ -371,6 +642,14 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   if (length(no_meta)) report_note("cFMD: ", length(no_meta), " profiled sample(s) without a metadata row dropped.")
   abundance <- abundance[, common, drop = FALSE]
   meta <- meta[match(common, meta_key), , drop = FALSE]
+  # No profiled sample has a metadata row: the release's profiles and its
+  # metadata table do not match, and there would be no class to predict.
+  # Stopping here also keeps the dataset-size check below from blaming
+  # input.cfmd.min_samples_per_dataset for it.
+  if (ncol(abundance) == 0) {
+    stop("cFMD: none of the profiled samples has a row in cFMD_metadata.tsv of release '", ref,
+         "' (matched on dataset_name and sample_id). Check input.cfmd.ref.", call. = FALSE)
+  }
 
   # Drop small datasets (a held-out fold needs enough samples to be scored),
   # counted after the filters above.
@@ -381,6 +660,13 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
     keep <- !(meta$dataset_name %in% small)
     abundance <- abundance[, keep, drop = FALSE]
     meta <- meta[keep, , drop = FALSE]
+  }
+  # No dataset is big enough: nothing would be left to train on. Stop and
+  # name the largest dataset, so the user sees how far the setting is off.
+  if (ncol(abundance) == 0) {
+    stop("cFMD: no dataset has input.cfmd.min_samples_per_dataset = ", min_samples_per_dataset,
+         " samples or more (the largest, ", names(which.max(n_by_ds)), ", has ", max(n_by_ds), "). ",
+         "Lower input.cfmd.min_samples_per_dataset or add larger datasets to input.cfmd.datasets.", call. = FALSE)
   }
   # Taxa never seen in the kept samples are dropped.
   abundance <- abundance[rowSums(abundance) > 0, , drop = FALSE]

@@ -196,12 +196,18 @@ for (fast in c(TRUE, FALSE)) {
       stopifnot(isTRUE(all.equal(gl$param_set$values$subsample.frac, 1)))
     }
 
-    # Check: the learner step of the fitted pipeline is the learner asked for,
-    # not mlr3's featureless (majority-class) learner. This looks only at the
-    # learner's type; the majority-class stand-in is ruled out earlier,
-    # because with learner_fallback = FALSE a failed fit stops the test.
+    # Check: the learner step of the fitted pipeline is the learner asked for
+    # and holds a fitted model. Its type alone cannot tell: the step keeps the
+    # learner's type even when the fit failed and the majority-class stand-in
+    # answered, whether the stand-in sits behind the whole pipeline or is the
+    # learner's own fallback. In both cases $model is NULL, so that is what is
+    # checked. A wrong step id gives NULL for the whole step, checked first
+    # so that it fails on its own. (With learner_fallback = FALSE, as here, a
+    # failed fit already stops the test earlier.)
     fitted <- gl$graph_model$pipeops[[paste0("classif.", m)]]$learner_model
-    stopifnot(!inherits(fitted, "LearnerClassifFeatureless"))
+    stopifnot(!is.null(fitted),
+              !is.null(fitted$model),
+              !inherits(fitted, "LearnerClassifFeatureless"))
 
     # Predict the training rows. Check the class-prior correction: each label
     # is the class with the largest probability divided by its share of the
@@ -232,10 +238,18 @@ for (fast in c(TRUE, FALSE)) {
 # (only the refit uses all rows). That share must be drawn as rows,
 # stratified by class. By default po("subsample") draws whole studies on a
 # grouped task: a few studies, often of a single class, on which the
-# low-budget scores cannot rank the settings. Checked with the settings
-# build_training_graph() uses (use_groups = FALSE, stratify = TRUE), at 20 %
-# of the rows.
-sub <- po("subsample", use_groups = FALSE, stratify = TRUE, frac = 0.2)
+# low-budget scores cannot rank the settings. Checked on the subsample step
+# build_training_graph() builds (use_groups = FALSE, stratify = TRUE), at 20 %
+# of the rows. The step is taken from a glmnet graph with fast tuning, and its
+# two settings are checked by name: a 20 % draw of this toy table keeps all
+# three classes even without stratification, so the draw alone would not
+# notice a lost stratify = TRUE. A copy (clone) is changed, not the graph.
+subsample_graph <- build_training_graph("glmnet", lrn("classif.featureless"), po("nop"), fast_tuning = TRUE)
+stopifnot("subsample" %in% subsample_graph$ids())
+sub <- subsample_graph$pipeops$subsample$clone(deep = TRUE)
+stopifnot(isFALSE(sub$param_set$values$use_groups),
+          isTRUE(sub$param_set$values$stratify))
+sub$param_set$values$frac <- 0.2
 small <- sub$train(list(task))[[1]]
 stopifnot(length(unique(small$data(cols = small$target_names)[[1]])) == length(task$class_names))
 cat("PASS: the row-subsample budget keeps every class\n")

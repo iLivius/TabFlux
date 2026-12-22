@@ -34,7 +34,8 @@
 #     -> this step on a rerun; <method>_tuned_learner.rds -> steps 14, 15, 19;
 #     timings.csv -> step 14; stand_in.csv -> steps 14, 15, 18 and 19
 #   - In the report: per method the search space, workers, Pareto-front summary
-#     (its own tuning scores, not comparable between learners), refit and time
+#     (its own tuning scores, not comparable between learners), refit and time;
+#     for glmnet, a note counting its convergence warnings (tuning and refit)
 # Random numbers
 #   set.seed(seed + 200): the stage seed of the final models. Each learner then
 #   restarts the generator from its own seed (learner_seed(), see set.seed()).

@@ -27,9 +27,6 @@
 #   (scripts/steps/14_benchmark.R). The run must also have:
 #   - evaluation.prior_correction: true (the default); with false both rules
 #     give the same numbers (apart from ties) and nothing warns (block 5).
-#   - group names that fread reads as text: not plain numbers (the amplicon
-#     demo's fields 1-9) or dates written YYYY-MM-DD. Otherwise the script
-#     stops (block 4 or 8) or can put samples in wrong folds (block 8 warns).
 #   - at most three learners: the figure palette has three colours, and
 #     block 3 stops on a run with more.
 # Used by: nothing calls it; it is run by hand. The comparison page quotes
@@ -92,8 +89,13 @@ dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 #           (block 4), the check (block 8)
 #   spread  benchmark_metrics_spread.csv: mean and SD over the outer folds of each
 #           metric (`metric`) per learner label (`method`) -> log-loss, copied as is
-oof <- fread(oof_file)
-lodo <- fread(lodo_file)
+# The group names (`group`, `heldout_dataset`) are always read as text. fread()
+# guesses each column's type, and names that look like numbers (fields 1-9 of the
+# amplicon demo) or dates (YYYY-MM-DD) would come back as numbers or dates: block 4
+# would then stop ("non-character argument"), or look folds up by position instead
+# of by name and put samples in the wrong folds.
+oof <- fread(oof_file, colClasses = list(character = "group"))
+lodo <- fread(lodo_file, colClasses = list(character = "heldout_dataset"))
 spread <- fread(spread_file)
 
 
@@ -148,13 +150,8 @@ if (length(learner_keys) > 3) {
 # (`iteration`), the datasets it held out as "A;B;C". Every learner shares the same
 # folds, so the rows of all learners give the same map. A dataset listed under two
 # folds (e.g. outer: repeated_cv, which tests it once per repeat) stops the script:
-# each sample needs one fold.
-# Group names that are plain numbers or dates break this block: fread reads them as
-# numbers or dates, not as text. With one group per fold (lodo), strsplit() below
-# stops ("non-character argument"). With several, date names stop at the "no fold"
-# check below, and number names make dataset_to_fold[group] take the n-th entry of
-# the map, not the dataset named "n", so samples can get a wrong fold, or none (NA)
-# when n is larger than the number of datasets in the map. See the header.
+# each sample needs one fold. Group names are text (block 2), so dataset_to_fold[group]
+# looks each fold up by the dataset's name, also when the names are numbers.
 dataset_to_fold <- integer(0)
 for (row_index in seq_len(nrow(lodo))) {
   fold_number <- as.integer(lodo$iteration[row_index])
@@ -307,12 +304,10 @@ per_fold <- rbindlist(per_fold_rows)
 # lodo_metrics.csv holds the balanced accuracy the run itself computed per fold and
 # learner (rounded to 4 decimals). The default-rule values above are recomputed from
 # the saved predictions and must agree within that rounding (1e-4). A larger gap
-# means block 4 put samples in the wrong fold (number-like group names, see the
-# header), which makes the fold scores and their means wrong under both rules, or
-# `response` is not the decision the run was scored on, which mislabels the "default"
-# results. The script then warns and still writes the tables; a fold without exactly
-# one run value is skipped. A sample block 4 left without a fold (NA) makes the
-# scores NA, and the script stops here ("missing value where TRUE/FALSE needed").
+# means `response` is not the decision the run was scored on, which mislabels the
+# "default" results (block 4 maps each sample to its fold by the dataset's name, read
+# as text in block 2, so the folds themselves are right). The script then warns and
+# still writes the tables; a fold without exactly one run value is skipped.
 for (learner_key in learner_keys) {
   run_label <- key_to_run_label$method[key_to_run_label$learner_id == learner_key][1]
   for (fold_number in fold_numbers) {

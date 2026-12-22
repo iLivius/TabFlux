@@ -27,10 +27,13 @@
 #   tests/test_training_helpers.R).
 # Main functions (calling steps in brackets):
 #   pool_outer_predictions()       outer folds -> one prediction (14)
+#   majority_fold_label()          one label per sample from its folds (14)
 #   summarise_prediction_set()     every table of one prediction set (14, 15)
 #   bootstrap_prediction_metrics() 95 % interval of one test set (15, 18)
 #   per_class_recall_table()       recall per class, confusions (14, 15, 18)
+#   pooled_balanced_accuracy_note() pooled vs per-fold balanced accuracy (14)
 #   fold_metric_spread()           mean and SD per metric over the folds (14)
+#   fold_mean_problems()           folds whose fold means mislead: warning/note (14)
 #   roc_curves_by_fold(), calibration_curve_points()  curve points (14)
 #   plot_prediction_by_class(), plot_dumbbell()  the plots (14, 15, 16, 18)
 #   build_predict_probabilities()  the prediction function iml calls (19)
@@ -70,6 +73,45 @@ pool_outer_predictions <- function(outer_results, learner_id) {
   if (length(preds) == 1) return(preds[[1]])
   # mlr3's c() joins the folds' predictions into one.
   do.call(c, c(preds, list(keep_duplicates = TRUE)))
+}
+
+# One label per sample from the labels its outer folds gave it: the label of
+# predictions.csv and of the prediction overview in step 14 (with
+# evaluation.prior_correction on, the default).
+# Under cv, lodo and loo each sample is tested once, so it has one label and
+# that label is returned. Under repeated_cv and subsampling a sample can be
+# tested several times, and the label most of its folds gave wins. When two
+# or more classes share the top count (e.g. one fold said "Healthy", one
+# "Diseased"), the averaged probability decides, with the same rule each fold
+# used for its own label: the tied class with the largest mean probability
+# divided by its class weight. A plain table() + which.max() would send every
+# tie to the class whose name comes first in the alphabet, whatever the
+# probabilities said.
+# Input:  fold_labels  - the labels the sample got, one per fold that tested
+#                        it (character);
+#         mean_prob    - the sample's probability of each class, averaged over
+#                        those folds, named by class (no "prob." prefix);
+#         class_weight - one number per class, named by class: the class's
+#                        share of the training samples under the class-prior
+#                        correction (class_prior_threshold(),
+#                        R/tabflux_training_helpers.R), or 1 for every class
+#                        without it. For two classes the rule then comes down
+#                        to P(positive) >= its training share (or 0.5).
+# Output: one class name (character).
+majority_fold_label <- function(fold_labels, mean_prob, class_weight) {
+  # Count the folds per label; keep every label with the top count.
+  votes <- table(as.character(fold_labels))
+  top_classes <- names(votes)[votes == max(votes)]
+  if (length(top_classes) == 1) {
+    return(top_classes)
+  }
+  # A tie: score each tied class by its mean probability over its weight. A
+  # missing probability counts as the lowest score, so it never wins; if
+  # every score is missing, or two scores are exactly equal, which.max()
+  # takes the first of them in sorted order.
+  tie_score <- mean_prob[top_classes] / class_weight[top_classes]
+  tie_score[is.na(tie_score)] <- -Inf
+  top_classes[which.max(tie_score)]
 }
 
 
@@ -285,7 +327,7 @@ summarise_prediction_set <- function(preds, measures, sample_lookup = NULL, grou
 # ── Per-class recall ──────────────────────────────────────────────────────────
 
 # Per-class recall, one column per method, plus what each class is mistaken for.
-# Why: balanced accuracy IS the mean of the per-class recalls, so the single
+# Why: balanced accuracy is the mean of the per-class recalls, so the single
 # number hides which classes a model gets. On unbalanced data a model can score
 # well on plain accuracy by answering with the majority class and never get the
 # smallest class right; this table shows it. The confusion column says where
@@ -301,13 +343,19 @@ summarise_prediction_set <- function(preds, measures, sample_lookup = NULL, grou
 #         n_confusions     - how many wrong classes to name per row.
 # Output: data.frame(class, n, one recall column per method (display label),
 #         confused_with), the classes the reference method fails on last, then
-#         a row "mean (= balanced accuracy)"; NULL when there is nothing to
-#         count. That mean is over the POOLED predictions of the set; the
-#         benchmark table averages per-fold balanced accuracies, so the two
-#         differ when a class has more samples in some folds than in others
-#         (under LODO each held-out group has its own mix of classes). Steps
-#         14, 15 and 18 write it to metrics/per_class_recall_oof.csv,
-#         _test.csv and _external.csv.
+#         a row "mean (pooled balanced accuracy)"; NULL when there is nothing
+#         to count. That mean is the balanced accuracy of the POOLED
+#         predictions of the set. On a test set (steps 15, 18) that is the
+#         set's balanced accuracy. On the out-of-fold set (step 14) the
+#         benchmark table instead averages the per-fold balanced accuracies,
+#         and the two differ when the folds differ in size or in class
+#         make-up: each fold counts the same whatever its size, and a fold
+#         scores only the classes present in its test part, each with the same
+#         weight however few samples it has there (common with grouped folds
+#         on multi-class targets). They agree only when every class has the
+#         same number of samples in every fold's test part. Steps 14, 15 and
+#         18 write it to metrics/per_class_recall_oof.csv, _test.csv and
+#         _external.csv.
 per_class_recall_table <- function(samples, reference_method = NULL, n_confusions = 2L) {
   # Nothing to count without rows or without the three columns.
   needed <- c("method", "truth", "response")
@@ -365,15 +413,57 @@ per_class_recall_table <- function(samples, reference_method = NULL, n_confusion
   rownames(out) <- NULL
 
   # Last row: each method's mean recall over the classes, i.e. its balanced
-  # accuracy on this set; n is the total number of samples.
+  # accuracy on the pooled predictions of this set (not the benchmark's mean
+  # over folds, see Output above); n is the total number of samples.
   mean_row <- out[1, , drop = FALSE]
-  mean_row$class <- "mean (= balanced accuracy)"
+  mean_row$class <- "mean (pooled balanced accuracy)"
   mean_row$n <- sum(out$n)
   for (m in methods) mean_row[[recode_method_labels(m)]] <- round(mean(recall[, m], na.rm = TRUE), 3)
   mean_row$confused_with <- paste("confusions shown for", recode_method_labels(reference_method))
   out <- rbind(out, mean_row)
   rownames(out) <- NULL
   out
+}
+
+
+# A note for step 14 when the best model's pooled balanced accuracy (the mean
+# row of the per-class recall table) differs from its benchmark value (the
+# mean of the per-fold values, which picks the best model).
+# Why: the report then shows two numbers called balanced accuracy, side by
+# side, and without a word a reader cannot tell which to quote or why they
+# differ (reasons: per_class_recall_table() above).
+# Input:  pooled_metrics  - summarise_prediction_set()$metrics of the pooled
+#                           out-of-fold predictions (step 14's oof_summary):
+#                           one row per method, columns learner_id and
+#                           "balanced accuracy"; NULL is allowed;
+#         best_learner_id - the best model's key (best_model_id, step 14);
+#         best_label      - its display name (best_method);
+#         fold_mean       - its balanced accuracy in the benchmark table
+#                           (best_row, step 14);
+#         tolerance       - differences up to this size get no note.
+# Output: the text of the note, or NULL when the two values agree within the
+#         tolerance or one of them is missing. Step 14 prints it with
+#         report_note() right after the per-class recall table, unless
+#         fold_mean_problems() (below) has already given its note on folds
+#         that lack some classes, which explains the same gap.
+pooled_balanced_accuracy_note <- function(pooled_metrics, best_learner_id, best_label, fold_mean,
+                                          tolerance = 0.01) {
+  # The pooled value of the best model; nothing to say without it.
+  if (is.null(pooled_metrics) || !"balanced accuracy" %in% names(pooled_metrics)) return(NULL)
+  best_rows <- pooled_metrics[pooled_metrics$learner_id == best_learner_id, , drop = FALSE]
+  if (nrow(best_rows) != 1L) return(NULL)
+  pooled_value <- best_rows$`balanced accuracy`
+  if (!is.finite(pooled_value) || !is.finite(fold_mean)) return(NULL)
+
+  # Close enough: the two numbers tell the same story.
+  if (abs(pooled_value - fold_mean) <= tolerance) return(NULL)
+
+  sprintf(paste(
+    "%s: balanced accuracy %.3f on the pooled out-of-fold predictions (the mean row above),",
+    "%.3f as the mean of the per-fold values (the benchmark table, which picks the best model).",
+    "They differ because each fold counts the same whatever its size, and a fold scores only the",
+    "classes present in its test part, each with the same weight however few samples it has there."
+  ), best_label, pooled_value, fold_mean)
 }
 
 
@@ -410,13 +500,145 @@ fold_metric_spread <- function(fold_metrics) {
 }
 
 
+# ── Outer folds whose fold means mislead ──────────────────────────────────────
+
+# The warning and the note step 14 gives when some outer folds cannot measure
+# every metric, so that the benchmark table's fold means are not the scores
+# of the model's predictions taken together.
+# Why: mlr3 scores each fold on its own test part. In a fold whose test part
+#   holds one class, balanced accuracy is the recall of that class only (it
+#   averages the classes present), and AUC, PR AUC and the rates of the
+#   missing class cannot be computed; in a fold of one sample (outer loo
+#   without dataset.group) balanced accuracy is 0 or 1. A metric that cannot
+#   be computed in a fold is left out of its mean (aggregate_benchmark_scores(),
+#   R/tabflux_scoring_helpers.R). A multi-class fold that lacks some classes
+#   averages the recall of the classes it has. The pooled out-of-fold metrics
+#   (step 14's oof_metrics.csv) score every prediction together and have none
+#   of these problems, so the messages point to them.
+# Input:  fold_metrics - step 14's labelled per-fold table (method, iteration,
+#                        n_test, class_counts such as "a=3; b=0", metrics);
+#         fold_spread  - fold_metric_spread() of it (bench_spread: n_folds =
+#                        the folds in which each metric has a value);
+#         oof_metrics  - the pooled out-of-fold metrics (method, "balanced
+#                        accuracy", ...), for the note; NULL leaves them out.
+# Output: list(warning, note), each one string or NULL:
+#   warning - some folds test a single sample or a single class, or some
+#             metric has no value in some folds;
+#   note    - multi-class target: some folds test only some of the classes
+#             (given with or without the warning).
+fold_mean_problems <- function(fold_metrics, fold_spread, oof_metrics = NULL) {
+  out <- list(warning = NULL, note = NULL)
+  if (is.null(fold_metrics) || !nrow(fold_metrics)) return(out)
+
+  # One row per outer fold: every method is scored on the same folds, so the
+  # first method's row of each fold describes its test part.
+  folds <- fold_metrics[!duplicated(fold_metrics$iteration), c("iteration", "n_test", "class_counts")]
+  n_folds_total <- nrow(folds)
+
+  # The class counts of each fold's test part, e.g. "a=3; b=0" -> 3, 0. Every
+  # class of the target is listed, with 0 where the fold has none.
+  class_count_values <- lapply(strsplit(folds$class_counts, "; ", fixed = TRUE), function(parts) {
+    as.integer(sub("^.*=", "", parts))
+  })
+  n_classes_present <- vapply(class_count_values, function(v) sum(v > 0), integer(1))
+  n_classes_total <- vapply(class_count_values, length, integer(1))
+
+  # The three kinds of fold.
+  one_sample <- folds$n_test == 1
+  one_class <- !one_sample & n_classes_present == 1
+  some_classes <- !one_sample & !one_class & n_classes_present < n_classes_total & n_classes_total > 2
+
+  # Metrics with no value in some folds, per method: n_folds of the spread
+  # table below the method's number of folds.
+  folds_per_method <- table(fold_metrics$method)
+  method_folds <- as.integer(folds_per_method[fold_spread$method])
+  undefined <- fold_spread[fold_spread$n_folds < method_folds, , drop = FALSE]
+  undefined_folds <- method_folds[fold_spread$n_folds < method_folds]
+
+  # "folds 1, 4, 7" (at most ten numbers, then how many in all).
+  fold_list <- function(iterations) {
+    shown <- utils::head(sort(iterations), 10)
+    text <- paste("folds", paste(shown, collapse = ", "))
+    if (length(iterations) > 10) text <- paste0(text, ", ... (", length(iterations), " in all)")
+    text
+  }
+
+  # The warning: what was found, what it does to the fold means, where to
+  # read instead, and where such folds come from.
+  found <- character()
+  if (any(one_sample)) {
+    found <- c(found, sprintf("%d of %d outer folds test a single sample", sum(one_sample), n_folds_total))
+  }
+  if (any(one_class)) {
+    found <- c(found, sprintf("%d of %d outer folds test a single class (%s)", sum(one_class), n_folds_total,
+                              fold_list(folds$iteration[one_class])))
+  }
+  if (nrow(undefined) > 0) {
+    undefined_text <- paste(sprintf("%s %s (%d of %d folds)", undefined$method, undefined$metric,
+                                    undefined$n_folds, undefined_folds), collapse = ", ")
+    found <- c(found, paste("some metrics have no value in some folds:", undefined_text))
+  }
+  if (length(found) > 0) {
+    # The sentences on one-class and one-sample folds are added only when such
+    # folds were found; a run whose only problem is a metric missing in some
+    # folds (e.g. no sample called positive in one fold) gets neither.
+    single_text <- ""
+    cause_text <- ""
+    if (any(one_sample) || any(one_class)) {
+      single_text <- " In a fold with one class, balanced accuracy is the recall of that class only"
+      # The 0-or-1 remark only applies when some fold tests a single sample.
+      if (any(one_sample)) {
+        single_text <- paste0(single_text, " (on a single sample it is 0 or 1)")
+      }
+      # AUC and PR AUC are scored for two-class targets only, so name them
+      # (and the rates of the missing class) only there.
+      if (max(n_classes_total) == 2) {
+        single_text <- paste0(single_text, ", and AUC, PR AUC and the rates of the missing class cannot be computed")
+      }
+      single_text <- paste0(single_text, ".")
+      # Where such folds come from, and what to change in the config.
+      if (any(one_sample)) {
+        cause_text <- paste0(cause_text, " Single-sample folds come from evaluation.outer: loo without dataset.group; set dataset.group, or use evaluation.outer: cv, to test more than one sample per fold.")
+      }
+      if (any(one_class)) {
+        cause_text <- paste0(cause_text, " Single-class folds come from groups of dataset.group that hold one class only.")
+      }
+    }
+    out$warning <- paste0(
+      "The benchmark table averages each metric over the outer folds, and ", paste(found, collapse = "; "), ".",
+      single_text,
+      " A metric that cannot be computed in a fold is left out of that metric's mean, so these fold means are not the scores of the predictions taken together: read them next to the pooled out-of-fold metrics (metrics/oof_metrics.csv).",
+      cause_text
+    )
+  }
+
+  # The note: multi-class folds that lack some classes. Text only; with the
+  # pooled balanced accuracy of each method to compare.
+  if (any(some_classes)) {
+    pooled_text <- ""
+    if (!is.null(oof_metrics) && all(c("method", "balanced accuracy") %in% names(oof_metrics))) {
+      pooled_text <- paste0(" Pooled out-of-fold balanced accuracy (every class, all folds together; metrics/oof_metrics.csv): ",
+                            paste(sprintf("%s %.3f", oof_metrics$method, oof_metrics$`balanced accuracy`), collapse = ", "), ".")
+    }
+    out$note <- paste0(
+      sprintf("%d of %d outer folds test only some of the %d classes (shown as <class>=0 in the class_counts column of metrics/fold_metrics.csv). ",
+              sum(some_classes), n_folds_total, max(n_classes_total)),
+      "Balanced accuracy in such a fold averages the recall of the classes it holds, so the benchmark table's fold mean is not a balanced accuracy over all classes.",
+      pooled_text
+    )
+  }
+  out
+}
+
+
 # ── Curves ────────────────────────────────────────────────────────────────────
 
 # ROC curve points of one prediction (binary tasks), for roc_curves_by_fold().
 # Input:  pred, positive_class. Output: data.frame(fpr, tpr) from (0,0) to
 # (1,1), samples ranked by P(positive). Tied probabilities keep their row
 # order, so a block of ties is drawn as a staircase, not the diagonal chord.
-# A prediction holding only one class gives the diagonal.
+# A prediction holding only one class gives the diagonal (it has no real
+# curve); roc_curves_by_fold() below leaves such folds out.
 roc_curve_points <- function(pred, positive_class) {
   # Rank the samples by their probability of the positive class, highest first.
   dt <- data.table::as.data.table(pred)
@@ -436,11 +658,20 @@ roc_curve_points <- function(pred, positive_class) {
 #         positive_class.
 # Output: data.frame(fold, fpr, tpr) with fold = "pooled" for the pooled set;
 # step 14 draws the folds in grey behind the pooled curve (binary tasks).
+# A fold whose test part holds only one class has no ROC curve and is left
+# out (under LODO, a group with one class): drawn, it would be a diagonal
+# that looks like a fold scored at chance.
 roc_curves_by_fold <- function(outer_results, learner_id, positive_class) {
   # One curve per outer fold of this method, named by its fold number.
   rows <- which(outer_results$learner_id == learner_id)
   per_fold <- lapply(rows, function(i) {
-    pts <- roc_curve_points(outer_results$prediction[[i]], positive_class)
+    fold_prediction <- outer_results$prediction[[i]]
+    # One class in the test part: no curve, so no rows (NULL is dropped by
+    # bind_rows() below). Checked before the fold column is added, which
+    # would otherwise turn NULL into a row without points.
+    classes_in_fold <- unique(as.character(fold_prediction$truth))
+    if (length(classes_in_fold) < 2L) return(NULL)
+    pts <- roc_curve_points(fold_prediction, positive_class)
     pts$fold <- as.character(outer_results$iteration[[i]])
     pts
   })
@@ -530,7 +761,10 @@ plot_prediction_by_class <- function(samples, class_levels, title) {
 #         test_ci     – its ci table (method, metric, ci_low, ci_high), or NULL;
 #         test_label  – "Internal test", "External test", ...
 # Output: list(by_method, by_metric): two ggplots, one panel per method and
-#         one panel per metric; steps 16 and 18 print both.
+#         one panel per metric; steps 16 and 18 print both. Nothing is left
+#         out: the x axis covers 0 to 1 and widens to fit any value or bar
+#         beyond (in the figure by method a large log-loss widens the shared
+#         axis; the figure by metric gives log-loss its own).
 plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_label = "Test") {
   # The metrics both tables have, in long form: one row per method x metric,
   # benchmark value in `train`, test value in `test`.
@@ -552,10 +786,8 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
     df$ci_low <- NA_real_; df$ci_high <- NA_real_
   }
   # Metric rows in alphabetical order from the top (ggplot draws the first
-  # level at the bottom, hence rev()); the x axis runs from 0 (or lower, when
-  # a value or a bar end is below 0) to 1.
+  # level at the bottom, hence rev()).
   df$metric <- factor(df$metric, levels = rev(sort(unique(df$metric))))
-  x_min <- min(c(df$train - df$sd, df$test, df$ci_low), na.rm = TRUE)
 
   # The layers both figures share: green bar (+/- 1 SD), magenta bar
   # (interval), grey line joining the two dots, the two dots.
@@ -571,7 +803,12 @@ plot_dumbbell <- function(bench_df, fold_spread, test_df, test_ci = NULL, test_l
       ggplot2::geom_point(ggplot2::aes(x = test, colour = test_label), size = 3) +
       ggplot2::scale_colour_manual(values = stats::setNames(c("green3", "magenta3"),
                                                             c("Benchmark (outer folds)", test_label))) +
-      ggplot2::scale_x_continuous(limits = c(min(0, x_min), 1)) +
+      # The x axis always shows 0 to 1 and widens to fit every dot and bar
+      # beyond that (a log-loss above 1, a mean + SD past 1, a bar below 0).
+      # Fixed limits would make ggplot2 drop whatever lies outside them,
+      # without a word for the bars. In the figure by metric each panel
+      # gets its own axis, so only the panels that need it widen.
+      ggplot2::expand_limits(x = c(0, 1)) +
       ggplot2::labs(x = "Score (bars: +/- 1 SD across folds; bootstrap 95 % interval)",
                     colour = "Prediction set") +
       ggplot2::theme_minimal(base_size = 14) +
@@ -762,8 +999,8 @@ collect_stand_in_rows <- function(expr) {
 # training rows). Only the third request, on made-up rows where some taxa are
 # swapped in from other samples, feeds the values. With TabPFN every call
 # starts a fresh R process (the learner runs encapsulated, see
-# prepare_method_learner()) and takes about 10 s, so two of the three calls
-# per sample would go to the printout. The background table never changes and
+# prepare_method_learner()) and is slow, so two of the three calls per
+# sample would go to the printout. The background table never changes and
 # each explained sample is one of its rows, so one prediction of the table
 # answers them all. Any other data (the made-up rows, permutation
 # importance's shuffled copies) still goes to the model, so the Shapley values
@@ -773,19 +1010,29 @@ collect_stand_in_rows <- function(expr) {
 #                       build_predict_probabilities() in step 19);
 #         reference   – data frame of the rows iml explains and samples from
 #                       (temp_tab in step 19: the training rows, taxa only).
-# Output: a function(model, newdata) with the same contract. It predicts the
-#         reference once, the first time it is needed, and then answers
+# Output: a function(model, newdata) returning the same probabilities as a
+#         number matrix (one column per class, named exactly as the class).
+#         It predicts the reference once, the first time it is needed, and
+#         then answers
 #           * newdata equal to the whole reference -> the stored table;
 #           * one row equal to a reference row     -> that row of the table;
 #           * anything else                         -> predict_fun(model, newdata).
 #         "Equal" means the same numbers in the same feature columns; a row
-#         that differs in anything goes to the model. attr(., "counter") is an
-#         environment with model_calls and reused_calls, which step 19 prints
-#         so the saving is visible. A worker process counts in its own copy of
+#         that differs in anything goes to the model.
+#         Why a matrix and not a data frame: iml passes every answer of the
+#         prediction function through its own clean-up, which turns a data
+#         frame's column names into R names ("root rot" becomes "root.rot")
+#         but puts a matrix's column names back unchanged. With a data frame,
+#         a class whose label has a space, a hyphen or a leading digit would
+#         get another name in the SHAP tables and figures than in every
+#         other table, and permutation importance would stop, because its
+#         predicted classes would no longer match the true ones.
+#         attr(., "counter") is an environment with model_calls and
+#         reused_calls, which step 19 prints so the saving is visible. A worker process counts in its own copy of
 #         it, so each explained sample reports what it cost
 #         (build_explain_sample() below) and step 19 adds that up.
 #         attr(., "reference_predictions") is the function that makes (once)
-#         and returns the stored table; read it through
+#         and returns the stored table (kept as a data frame); read it through
 #         stored_reference_prediction() below. Made before the samples are
 #         sent to worker processes, the stored table goes with them.
 cache_reference_predictions <- function(predict_fun, reference) {
@@ -823,7 +1070,9 @@ cache_reference_predictions <- function(predict_fun, reference) {
     if (nrow(new_matrix) == nrow(reference_matrix) &&
         isTRUE(all(new_matrix == reference_matrix))) {
       counter$reused_calls <- counter$reused_calls + 1L
-      return(reference_predictions(model))
+      # Handed to iml as a matrix, so the class names stay as they are (see
+      # "Why a matrix" above).
+      return(as.matrix(reference_predictions(model)))
     }
 
     # One sample that is a row of the reference (the sample being explained).
@@ -835,13 +1084,15 @@ cache_reference_predictions <- function(predict_fun, reference) {
       match_row <- which(colSums(same_values) == ncol(reference_matrix))
       if (length(match_row) >= 1L) {
         counter$reused_calls <- counter$reused_calls + 1L
-        return(reference_predictions(model)[match_row[1], , drop = FALSE])
+        stored_row <- reference_predictions(model)[match_row[1], , drop = FALSE]
+        return(as.matrix(stored_row))
       }
     }
 
-    # Anything else is new data for the model.
+    # Anything else is new data for the model; again a matrix for iml.
     counter$model_calls <- counter$model_calls + 1L
-    as.data.frame(predict_fun(model, newdata))
+    new_prob <- as.data.frame(predict_fun(model, newdata))
+    as.matrix(new_prob)
   }
 
   # The counter and the store, for step 19 and stored_reference_prediction().

@@ -128,6 +128,9 @@ gather_stand_in_log(save_dir, metrics_dir, names(methods))
 # only when fairness_active (step 06: two-class target with dataset.pta).
 # They treat positive_class as the positive class: dataset.positive_class
 # (read in step 03), or the minority class step 06 picks when that is empty.
+# A PTA group counts in a gap only with at least fairness_min_class_n (5)
+# distinct test samples of the class involved (R/tabflux_scoring_helpers.R),
+# so on a small test set the gaps are often NA.
 # Bootstrap (bootstrap_prediction_metrics(), same file): the test samples are
 # redrawn with replacement and rescored n_boot times. It calls set.seed(seed)
 # before each method, so all methods get the same redraws, and names no

@@ -11,31 +11,38 @@
 #   internal test set and draws, once, the outer folds scored in step 14.
 #
 # Takes in
-#   - step 02: report_note() and the helpers of R/tabflux_evaluation_helpers.R
-#   - step 03: seed, num_jobs, num_threads, fast_tuning, group_col, pta, eval_*
+#   - step 02: methods, report_note(), report_warning(), the evaluation and
+#     training helpers
+#   - step 03: seed, num_jobs, num_threads, fast_tuning, group_col, pta, eval_*,
+#     calibration (untested-samples note only), save_dir
 #   - step 06: dataset_attr, positive_class, print_group_diagnostics()
 #   - step 08: tab (made in step 06, normalized by step 08)
-#   - Files: none (every input is an object in the R session)
+#   - Files: on a rerun only, the run folder's <method>_tuned_instance.rds
 # What it does
-#   1. Checks Sample and target, makes tab$target a factor, numbers rows 1..n.
+#   1. Checks Sample and target (a factor since step 05), numbers rows 1..n.
 #   2. Builds the task: group column -> role "group", else class -> "stratum".
 #   3. evaluation.test_split > 0: reserves task_test; the rest is task_train.
 #   4. Draws the outer folds on task_train; sets up inner folds unless "auto".
 #   5. Resolves num_jobs "auto", the positive class and fast_tuning; keeps
 #      untouched copies of the tasks.
 #   6. Prints the evaluation design, the fold table and the task summary.
+#   7. Stops on a design that cannot run (an empty or class-losing test
+#      split, one-group training parts, too many tuning workers); warns on
+#      lopsided test splits and on folds that test or train without a class.
+#   8. On a rerun, stops if a saved tuning used other inner folds (as step 13).
 # Produces
 #   - task_train -> steps 10, 12 to 15 and 17 to 19; task_test (NULL without
 #     an internal test set) -> steps 15, 17.
 #   - untouched copies: task_train_base -> steps 11, 14; task_test_base -> 11.
-#   - outer_resampling -> step 14; inner_resampling (NULL = "auto") -> 13, 14.
+#   - outer_resampling -> steps 10, 14; inner_resampling (NULL = "auto") -> 13, 14.
 #   - sample_lookup, group_lookup, pta_lookup -> steps 14, 15; sample_lookup
-#     and row_ids -> step 19; tab$target, now a factor -> step 18.
+#     -> steps 18, 19; row_ids -> step 19; tab$target, now a factor -> step 18.
 #   - num_jobs (a number from here on) -> step 13 (tuning workers, reused by
 #     step 14); fast_tuning -> steps 13, 14.
 #   - Files: none written.
 #   - In the report: test-set line, worker count, evaluation design with one
-#     row per outer fold, notes, task summary, group / PTA x class tables.
+#     row per outer fold, notes (e.g. samples no outer fold tests), task
+#     summary, group / PTA x class tables.
 # Random numbers
 #   - set.seed(seed + 2000) in build_test_split() (test_split > 0 only), then
 #     set.seed(seed + 300) for the outer folds. Nothing else draws.
@@ -53,8 +60,9 @@
 stopifnot(all(c("Sample", "target") %in% names(tab)))
 stopifnot(!anyDuplicated(tab$Sample), !anyNA(tab$Sample))
 
-# Make the class column a factor (one level per class), in tab itself:
-# step 18 reads its levels.
+# The class column is already a factor (one level per class): step 05 makes
+# it one, numeric codes included. This line only makes sure of it, in tab
+# itself, because step 18 reads its levels.
 if (!is.factor(tab$target)) tab$target <- as.factor(tab$target)
 
 # Rows are identified by a plain number, 1..n in tab's order (shuffled in
@@ -63,7 +71,8 @@ if (!is.factor(tab$target)) tab$target <- as.factor(tab$target)
 # preprocessing graph that step 10 builds and step 13 joins to each learner)
 # numbers the rows it adds from n + 1 on.
 # sample_lookup maps row id -> sample name for the prediction tables of steps
-# 14 and 15 and the SHAP export of step 19.
+# 14 and 15, the training-sample check of step 18 and the SHAP export of
+# step 19.
 row_ids <- seq_len(nrow(tab))
 sample_lookup <- data.frame(
   row_id = row_ids,
@@ -182,15 +191,20 @@ if (length(unsupported_feature_types)) {
 # build_test_split() (R/tabflux_evaluation_helpers.R) returns NULL at 0,
 # refuses 0.5 or more, and draws with its own seed: set.seed(seed + 2000),
 # without naming the generator type, so the R session's current type is used.
+# It stops when the draw reserves no sample, or every sample of a class.
 #   task_train – what selection, tuning, outer folds and final models see
 #   task_test  – the reserved part, or NULL
 test_split_ids <- build_test_split(task, eval_test_split, seed)
 if (!is.null(test_split_ids)) {
   task_train <- sanitize_task_col_roles(task$clone(deep = TRUE)$filter(test_split_ids$train_ids))
   task_test  <- sanitize_task_col_roles(task$clone(deep = TRUE)$filter(test_split_ids$test_ids))
-  cat(sprintf("\nInternal test set: %d of %d samples reserved (test_split = %s%s)\n",
-              task_test$nrow, task$nrow, eval_test_split,
-              if ("group" %in% names(tab)) ", whole groups" else ", stratified by class"))
+  # The report line: samples reserved and, with dataset.group, their share
+  # and the number of groups (test_split counts groups there, so the share
+  # of samples depends on which groups were drawn). A warning when the draw
+  # took half of the samples or more (describe_test_split()).
+  test_split_report <- describe_test_split(task, test_split_ids$test_ids, eval_test_split)
+  cat("\n", test_split_report$line, "\n", sep = "")
+  if (!is.null(test_split_report$warning)) report_warning(test_split_report$warning)
 } else {
   task_train <- sanitize_task_col_roles(task$clone(deep = TRUE))
   task_test  <- NULL
@@ -231,7 +245,8 @@ inner_resampling <- if (eval_inner == "auto") NULL else build_inner_resampling(
 # num_jobs and num_threads come from execution.num_jobs and
 # execution.num_threads (step 03); num_jobs is "auto" or a whole number.
 # num_jobs "auto": one tuning worker (a parallel R process) per inner fold, at
-# most num_threads. Without groups that is evaluation.inner_folds. With a
+# most num_threads (with num_threads auto, that is the cores this run may
+# use). Without groups that is evaluation.inner_folds. With a
 # grouping column it is the number of groups in tab, since "auto" tuning is
 # leave-one-group-out up to max(inner_folds, 10) groups
 # (choose_tuning_resampling()). Above that many groups, or with an explicit
@@ -246,14 +261,95 @@ if (identical(num_jobs, "auto")) {
 }
 cat("Parallel workers for tuning the R learners (num_jobs):", num_jobs, "\n")
 
+# Step 13 starts num_jobs workers through the future package, whose helper
+# package parallelly refuses more than a set number of workers per core (3
+# by default). A num_jobs or num_threads pinned for a bigger machine would
+# stop the run there, after steps 10 to 12, with a message that names no
+# TabFlux setting; stop here instead, naming the settings to change
+# (tuning_worker_stop_text(), R/tabflux_evaluation_helpers.R). The option is
+# read after availableCores(), which loads parallelly: parallelly turns the
+# R_PARALLELLY_MAXWORKERS_LOCALHOST setting into the option when it loads.
+# A run with TabPFN alone starts no workers and is not checked. methods
+# (step 02) holds the learners of methods.pick.
+available_cores <- as.integer(parallelly::availableCores())
+worker_limits <- getOption("parallelly.maxWorkers.localhost", c(1, 3))
+r_learners_picked <- length(setdiff(names(methods), "tabpfn")) > 0
+worker_stop_text <- tuning_worker_stop_text(num_jobs, available_cores, worker_limits, r_learners_picked)
+if (!is.null(worker_stop_text)) stop(worker_stop_text, call. = FALSE)
+
 # Print the design before anything is trained: one row per outer fold with
 # its training and test sizes and the group(s) it holds out. eval_nested
 # (evaluation.nested) is only printed here; step 14 acts on it.
 outer_fold_table <- describe_outer_folds(outer_resampling, group_lookup = group_lookup)
+# The outer scheme as run: grouped repeated_cv with one group per fold runs
+# as plain cv (build_outer_resampling(), with a note), so the line says so
+# instead of repeating the configured name.
+outer_label <- eval_outer
+if (eval_outer == "repeated_cv" && outer_resampling$id == "cv") {
+  outer_label <- "cv (evaluation.outer: repeated_cv, one group per fold)"
+}
 cat(sprintf("\nEvaluation design: test_split = %s, outer = %s (%d fold%s), nested = %s, inner = %s\n",
-            eval_test_split, eval_outer, outer_resampling$iters, if (outer_resampling$iters > 1) "s" else "",
+            eval_test_split, outer_label, outer_resampling$iters, if (outer_resampling$iters > 1) "s" else "",
             eval_nested, eval_inner))
 print(outer_fold_table)
+
+# Checks on the drawn folds, before anything is trained (they only read the
+# fold row ids and draw no random numbers; R/tabflux_evaluation_helpers.R):
+#   - check_outer_fold_groups(): stops when the training data keep a single
+#     group (every fold would train on 0 samples), or when a nested run has
+#     an outer fold that trains on a single group (its own selection and
+#     tuning could not hold out a group, and the run would stop in step 14);
+#   - outer_fold_class_warnings(): warns when outer folds test a single class
+#     (no AUC or PR-AUC there; balanced accuracy is that class's recall) or
+#     train without a class (its held-out samples are all scored wrong).
+#     Step 14 repeats the second warning fold by fold, naming the learners
+#     that cannot be fitted there.
+check_outer_fold_groups(outer_resampling, task_train, nested = eval_nested, outer = eval_outer,
+                        group_col = group_col, test_split = eval_test_split)
+# Binary or not, from dataset_attr (step 06): only binary targets have an
+# AUC to lose. Same exists() guard as the positive-class block below, so the
+# step behaves the same when run by hand without step 06.
+is_binary_target <- exists("dataset_attr") && dataset_attr == "binary"
+fold_class_warnings <- outer_fold_class_warnings(outer_resampling, task_train, is_binary = is_binary_target,
+                                                 outer = eval_outer, group_col = group_col)
+for (warning_text in fold_class_warnings) report_warning(warning_text)
+
+# Coverage of the outer folds, known now, before anything is trained: under
+# evaluation.outer subsampling each split draws its test part at random, so
+# some training samples (with dataset.group: whole groups) may be in no test
+# part at all. They then have no out-of-fold prediction, and the per-sample
+# outputs of step 14 leave them out. A note says how many and which groups,
+# so the user can switch design before the long part of the run. cv,
+# repeated_cv, loo and lodo test every sample, and print nothing here.
+# untested_outer_samples() is in R/tabflux_evaluation_helpers.R.
+# Collect the row ids of every fold's test part (a sample tested in several
+# folds appears several times, which the helper allows).
+outer_tested_ids <- integer(0)
+for (fold_i in seq_len(outer_resampling$iters)) {
+  outer_tested_ids <- c(outer_tested_ids, outer_resampling$test_set(fold_i))
+}
+untested_outer <- untested_outer_samples(task_train$row_ids, outer_tested_ids, group_lookup)
+if (length(untested_outer$row_ids) > 0) {
+  untested_groups_text <- ""
+  if (length(untested_outer$groups) > 0) {
+    untested_groups_text <- sprintf(" (groups never tested: %s)", paste(untested_outer$groups, collapse = ", "))
+  }
+  # The per-sample outputs the note names. The Platt calibration is named
+  # only when step 14 will really fit it: a binary target (dataset_attr,
+  # step 06) and preprocessing.calibration "platt" (calibration, step 03).
+  # Otherwise step 14 skips it, and naming it here would be untrue.
+  per_sample_outputs_text <- "predictions.csv, oof_predictions.csv, the per-class tables and figures"
+  platt_will_run <- exists("dataset_attr") && dataset_attr == "binary" && calibration == "platt"
+  if (platt_will_run) {
+    per_sample_outputs_text <- "predictions.csv, oof_predictions.csv, the per-class tables and figures, the Platt calibration"
+  }
+  report_note(sprintf(
+    "%d of %d training samples%s are in no outer test part: evaluation.outer = '%s' draws its test parts at random. The benchmark scores stay valid, but the per-sample outputs of the benchmark (%s) will cover only the %d tested samples. To test every sample, set evaluation.outer to cv or repeated_cv.",
+    length(untested_outer$row_ids), task_train$nrow, untested_groups_text, eval_outer,
+    per_sample_outputs_text,
+    task_train$nrow - length(untested_outer$row_ids)
+  ))
+}
 
 # Binary target: tell mlr3 which class is "positive" (skipped when the name is
 # not one of the classes). mlr3 then lists it first, and AUC, PR-AUC,
@@ -281,10 +377,19 @@ task_train_base <- task_train$clone(deep = TRUE)
 # differently from one that kept 125. Below 25 taxa or 500 training samples
 # the shortcuts do not pay off (see the note printed below), so it is switched
 # off, for every fold and the final models alike.
-if (fast_tuning && (length(task_train_base$feature_names) < 25 || task_train_base$nrow < 500)) {
-  report_note("preprocessing.fast_tuning is off: ", length(task_train_base$feature_names),
-          " features and ", task_train_base$nrow,
-          " samples are below the 25 / 500 the shortcuts need to pay off.")
+# The note names only the limit(s) actually missed, so the reader sees which
+# one switched fast tuning off. The sample count is the training part (the
+# internal test set, if any, is already removed), so it can be smaller than
+# "Samples" in the task summary below.
+n_taxa_for_tuning    <- length(task_train_base$feature_names)
+n_samples_for_tuning <- task_train_base$nrow
+if (fast_tuning && (n_taxa_for_tuning < 25 || n_samples_for_tuning < 500)) {
+  too_small <- c(
+    if (n_taxa_for_tuning < 25) sprintf("%d features (fewer than 25)", n_taxa_for_tuning),
+    if (n_samples_for_tuning < 500) sprintf("%d training samples (fewer than 500)", n_samples_for_tuning)
+  )
+  report_note("preprocessing.fast_tuning is off: ", paste(too_small, collapse = " and "),
+              "; the shortcuts pay off only from 25 features and 500 samples.")
   fast_tuning <- FALSE
 }
 # The untouched copy of the internal test set (NULL without one).
@@ -303,8 +408,8 @@ cat("  Features:", length(task$feature_names), "\n")
 cat("  Target:", task$target_names, "\n")
 cat("  Classes:", paste(levels(task$truth()), collapse = ", "), "\n")
 if ("group" %in% names(tab)) {
-  cat("  LODO column:", group_col, "\n")
-  cat("  Datasets:", length(unique(as.character(tab$group))), "\n")
+  cat("  Grouping column:", group_col, "\n")
+  cat("  Groups:", length(unique(as.character(tab$group))), "\n")
 }
 if ("pta" %in% names(tab)) {
   cat("  PTA source column:", pta, "\n")
@@ -324,4 +429,22 @@ if (!is.null(task_test) && !is.null(pta_lookup)) {
   test_pta <- tab[match(task_test$row_ids, row_ids), c("target", "pta"), drop = FALSE]
   print_group_diagnostics(test_pta, "pta", "Test PTA groups")
 }
+
+# A rerun into a run folder with saved tunings (<method>_tuned_instance.rds,
+# step 13): stop now, not after steps 10 to 12, if one of them used other
+# inner folds than this run would draw (evaluation.inner, inner_folds,
+# inner_repeats or dataset.group changed since). Step 13 checks the same
+# again before it reuses a tuning; checking here also keeps a learner listed
+# earlier in methods.pick from being tuned in full before that stop
+# (check_saved_tunings_early(), R/tabflux_training_helpers.R). A fresh run
+# folder has no saved tunings: nothing is read and nothing printed.
+check_saved_tunings_early(
+  methods = methods,
+  save_dir = save_dir,
+  task_train = task_train,
+  tab = tab,
+  inner_resampling = inner_resampling,
+  inner_folds = eval_inner_folds,
+  inner_repeats = eval_inner_repeats
+)
 # ---- End of step code ----

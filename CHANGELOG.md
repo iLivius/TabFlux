@@ -27,9 +27,9 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   computes nothing and shows those outputs where the chunks showed theirs. The step
   runner runs the code as a Quarto render did (same order, same working folder, the R
   options a render sets, no random draws of its own), so moving the code changed no
-  number, figure or line of printed output; results still differ from 1.6.0 for another
-  reason (see *One random stream per learner* below). The move changes neither the
-  wrapper command nor the config keys.
+  number, figure or line of printed output; results still differ from 1.6.0 for other
+  reasons (see *One random stream per learner* and several fixes below). The move
+  changes neither the wrapper command nor the config keys.
 - **`quarto render analysis/tabflux.qmd` alone no longer runs an analysis.** The report
   template now only shows what a run saved, so rendered on its own it stops with a
   message. Run a single taxonomic level with the wrapper instead (`dataset.tax_level`
@@ -357,10 +357,12 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   nested run, the outer folds' estimate then came from the old inner resampling, without
   a word. The saved tuning keeps the resampling it used. A rerun now compares how it
   drew its inner folds (scheme, fold count, repeats, grouping) with what the settings
-  give now, and stops on a difference: in step 13 (Train models) for a final model, in
-  step 14 (Benchmark) for a nested outer fold. The message names the learner and the
-  file, and says to use a new run folder (`dataset.version`) or which files to delete. A
-  rerun with unchanged settings reuses the saved tuning as before.
+  give now, and stops on a difference. The tunings of the final models are checked in
+  step 09 (Define Task), before feature selection and before any learner is tuned, and
+  again in step 13 (Train models); those of a nested outer fold in step 14 (Benchmark).
+  The message names the learner and the file, and says to use a new run folder
+  (`dataset.version`, in quotes) or which files to delete. A rerun with unchanged
+  settings reuses the saved tuning as before.
 - **Fixed: a rerun with the other `evaluation.nested` setting reused the saved fold
   predictions.** A rerun skips each outer fold whose predictions are saved, and knew the
   fold only by its number. So a nested rerun into a run folder filled with
@@ -432,13 +434,19 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   predictions are saved. The advice to lower `evaluation.inner_folds` is gone: with 10
   or fewer groups (and `evaluation.inner: auto`, the default) the inner folds are
   leave-one-group-out whatever that setting says, and with more groups fewer folds make
-  it more likely that a class's few groups share a fold. The warning now says to merge
-  or drop classes found in only one or two groups, and, where the run stops (glmnet, svm
-  when it cannot be fitted, adasyn), to set `preprocessing.learner_fallback: true`; with
-  adasyn and a learner that can be fitted on such a fold, it also offers
-  `preprocessing.smote` none, smote or balance. When the check cannot run (for example
-  for a skipped fold whose saved tuning is missing), a note says why. No number changes:
-  the folds, the settings tried and the scores are the same as before.
+  it more likely that a class's few groups share a fold. The advice now follows the run:
+  with groups, merge or drop classes found in only one or two groups, or on a two-class
+  target add groups that carry the class; without groups, merge or drop classes with
+  very few samples (`preprocessing.min_samples_per_class`), or on a two-class target add
+  samples of the class. Where the run stops (glmnet, svm when it cannot be fitted,
+  adasyn), the warning adds `preprocessing.learner_fallback: true` or, when that is on
+  already, says that the majority-class stand-in answers for those fits; with adasyn and
+  a learner that can be fitted on such a fold, it also offers `preprocessing.smote`
+  none, smote or balance. With the stand-in off, a class found in a single group now
+  stops such runs at the end of step 10 instead (*Designs that cannot run stop before
+  any training*, below). When the check cannot run (for example for a skipped fold whose
+  saved tuning is missing), a note says why. No number changes: the folds, the settings
+  tried and the scores are the same as before.
 - **Fixed: glmnet stopped the run without a warning on a fold that keeps a single sample
   of a class.** glmnet needs at least two samples of each class and otherwise stops with
   "one multinomial or binomial class has 1 or 0 observations", which does not say why.
@@ -446,7 +454,8 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   carrying a class can leave one sample of it in the training part, and the checks for
   folds without a class counted only classes with no sample. Such folds now get a
   warning that names glmnet and the class, with the advice of the matching warning about
-  folds without a class (inner or outer) and `preprocessing.learner_fallback: true`.
+  folds without a class (inner or outer) and, unless it is on already,
+  `preprocessing.learner_fallback: true`.
   There is none where `preprocessing.smote: balance` copies the sample first, nor for
   the other learners, which are fitted on such a fold (except xgboost and mlp with
   `preprocessing.smote: adasyn` in a grouped run, which are likely to stop in the
@@ -460,9 +469,11 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   single class (as always on a binary target) and every learner with
   `preprocessing.smote: adasyn` then stopped the run with their own errors, which do not
   say why. The warning now names those of the run and quotes their errors, and adds
-  `preprocessing.learner_fallback: true` to the advice; with adasyn and no learner that
-  stops anyway, it also offers `preprocessing.smote` none, smote or balance. With no
-  such learner the warning is as before. No number changes.
+  `preprocessing.learner_fallback: true` to the advice unless it is on already (the
+  warning then says that the stand-in answers for those fits); with adasyn and no
+  learner that stops anyway, it also offers `preprocessing.smote` none, smote or
+  balance. Its advice on the classes follows the run, as for the inner folds. No number
+  changes.
 - **Fixed: `preprocessing.smote: blsmote` stopped the run in the middle of the tuning.**
   Where its class balancing applied (a binary target with uneven enough classes, and
   `evaluation.prior_correction: false`), Borderline-SMOTE (smotefamily) stopped the
@@ -515,11 +526,13 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   when a saved TabPFN model is fitted again. A cFMD run names the folder of its input
   files by its place in the cache, `<ref>/subsets/<key> in the cFMD cache`.
   `Config source:` gives the config file's name, and `Using TabPFN env:` the
-  environment's name. In a wrapper run the steps read a one-level copy of the config,
-  which is now named after the config file and the level, `<config name>_<level>.yaml`
-  (before, `tabflux_<level>_<random>.yaml`): characters other than A-Z, a-z, digits,
-  `.`, `_` and `-` (accented letters included) become `_`, one per byte, and the config
-  name is cut to 50 characters. Two outputs that 1.6.0 reports showed change as well. On
+  environment's name; when `TABPFN_PYTHON` or `runtime.tabpfn.python` gives TabPFN's
+  Python, the line names that setting instead (`TabPFN Python given by TABPFN_PYTHON`).
+  In a wrapper run the steps read a one-level copy of the config, which is now named
+  after the config file and the level, `<config name>_<level>.yaml` (before,
+  `tabflux_<level>_<random>.yaml`): characters other than A-Z, a-z, digits, `.`, `_`
+  and `-` (accented letters included) become `_`, one per byte, and the config name is
+  cut to 50 characters. Two outputs that 1.6.0 reports showed change as well. On
   a resumed run, step 14 names the saved model by its file name
   (`Method: ranger -> ranger_tuned_learner.rds | file exists, loading from disk`). A
   run with TabPFN shows the versions of Python, numpy, the tabpfn package and the
@@ -603,6 +616,458 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   is caught first. The wrapper test in `tests/test_summary_helpers.R` now also covers a
   failing step and, like `tests/test_runner_fidelity.R`, fails in CI instead of printing
   SKIP when Quarto or a package it needs is missing.
+- **Fixed: on/off settings written in quotes were read wrongly.**
+  `preprocessing.selecting`, `fast_tuning` and `learner_fallback`, and
+  `evaluation.nested` and `prior_correction`, written as `"true"` or `"false"` in
+  quotes, are now read as written, in any letter case. Before, a quoted `"true"` was
+  read as off, and `prior_correction: "false"` as on, without a word. A quoted `"true"`
+  or `"false"` also works for `preprocessing.filtering`. Any other value, such as `1`,
+  `"yes"` or an empty `""`, stops the run when the config is read: `<setting> must be
+  true or false (got '…')`. To keep a default, leave the key out.
+- **Settings are checked when the run starts.** A wrong value now stops the run in step
+  03 (Set Parameters), with a message that names the setting. Before, most of these
+  failed in a later step with an R or package error that named no setting, some only
+  after all the training (steps 18 and 19). Checked now:
+    - every input file the run will read: the training files of the layout in use and,
+      when `input.test_counts_path` is set, the external test files
+      (`<setting> names a file that does not exist: '<path>'`);
+    - `execution.num_threads` and `num_jobs`: `auto` (any letter case) or a whole number
+      of 1 or more. `0`, `-1` and words such as `all` stop; a `num_jobs` of 0 or -1 used
+      to run the tuning on one worker without a word;
+    - `execution.future_globals_max_gb`: a plain number of GB, 0.001 or more, without a
+      unit (`8`, not `8GB`); `.inf` removes the limit;
+    - `execution.log_threshold`: off, fatal, error, warn, info, debug, trace or all, in
+      any letter case. A bare `off` now works, and a bare `no` for `preprocessing.smote`
+      is read as `"none"`;
+    - fractions and percentages: `preprocessing.samples_to_keep` and `feat_to_keep`
+      above 0 and at most 1; `visualization.prevalence_threshold` from 0 to below 1;
+      `input.cfmd.completeness_threshold` a percentage from 0 to 100 without the % sign
+      (a value above 0 and at most 1 gets a warning, as it looks like a fraction);
+      `input.cfmd.min_samples_per_dataset` a whole number of 0 or more;
+    - `importance.shap_max_rows`, `shap_sample_size`, `tabpfn_shap_max_rows` and
+      `tabpfn_shap_sample_size`: whole numbers of 1 or more, whatever
+      `importance.method` says;
+    - `visualization.downsample_size`: a whole number of 1 or more, no larger than
+      `downsample_threshold`.
+- **Fixed: an unquoted `dataset.version` could name another run's folder.** YAML reads
+  an unquoted `1.10` as the number 1.1 and `010` as 8, so two labels could name the same
+  run folder: a rerun meant to start afresh reused an earlier run's saved tuning and
+  replaced its report. `dataset.id` and `dataset.version` must now be text in quotes,
+  with only letters, digits, `.`, `_` and `-`. An unquoted value (a whole number such as
+  `version: 2` included), a slash or a space stops the run when the config is read. The
+  message gives the quoted label that continues an earlier run, for example `version:
+  "1.1"`. The configs shipped with TabFlux quote both labels.
+- **Fixed: misspelt config keys were ignored without a word, and a blank list entry
+  selected everything.** A key that TabFlux does not know at its place (`tax_levels`,
+  `normalisation`, `preprocessing.nested`) now gives a warning at the start of the run,
+  also shown in each level's report: `Config keys not recognised and ignored (the
+  settings they were meant for keep their defaults): …`, often with the key probably
+  meant. A dotted key written at the top level (`input.cfmd.datasets`) is told to be
+  written as nested blocks. The run goes on with the defaults. A section written as a
+  single value or a plain list (`importance: none`) stops the run with a message that
+  names the key and the layout it needs; before, R stopped with `$ operator is invalid`.
+  A blank entry in `input.cfmd.datasets` or `importance.levels` (for example a dataset
+  commented out after its dash) is now ignored; before, it made the run use every
+  dataset or every level. In `methods.pick`, a line `ranger, glmnet` without brackets is
+  read as two learners; a learner listed twice runs once, with a note (before, it ran
+  twice and its rows were repeated in every fold table); an empty list stops in step 02.
+- **Fixed: TabPFN's Python and model version could come from the wrong place.** On a
+  workstation, a `TABPFN_MODEL_VERSION` or `TABPFN_PYTHON` line in `~/.Renviron` or the
+  project's `.Renviron` overrode `runtime.tabpfn` in the config, against the documented
+  order. The config now comes first, and TabPFN's fit processes keep the version and the
+  Python that step 02 chose. With both micromamba and conda installed, step 02 looked
+  for the TabPFN environment under micromamba's folder; it now looks for the active
+  conda (`CONDA_EXE`), then conda on the PATH, then reticulate's guess, and takes the
+  installation that holds the environment. A model version written without the `v`
+  (`model_version: 3.5`) is corrected to `v3.5`, with a message; a version TabPFN does
+  not know still stops step 02, and the message now names
+  `runtime.tabpfn.model_version`. Step 02 says which setting chose TabPFN's Python (in
+  the container `TabPFN Python given by TABPFN_PYTHON`), and the `TabPFN Python not
+  found` message gives advice for that setting. Runs in the image were not affected by
+  the first two problems.
+- **Step 02 says where TabPFN will run and whether its weights are at hand.** A new line
+  in the log and the report, `TabPFN device: GPU (N visible)` or `TabPFN device: CPU
+  (…)`, shows whether TabPFN uses the GPU; the CPU line adds that TabPFN then runs
+  several times slower and, with Docker, to check that `docker run` has `--gpus all`.
+  For the TabPFN 3.x weights, step 02 now prints whether they are in the model cache,
+  will be downloaded in step 13 with the key found, or need the licence accepted in a
+  browser in step 13. When they are missing, no key is set and no browser may open
+  (`TABPFN_NO_BROWSER`, which the image sets), the run stops in step 02, before any data
+  work, also with `preprocessing.learner_fallback: true`. Before, it stopped at the
+  first TabPFN fit in step 13 or, with the stand-in on, finished with the stand-in
+  answering for TabPFN. The message names the cache folder and three ways out: pass
+  `TABPFN_TOKEN`, mount the weights, or remove `tabpfn` from `methods.pick`.
+- **Fixed: paths starting with `~` or holding a space, and a config file given to the
+  step runner.** A leading `~` in an input path, `output.dir` or `TABFLUX_CONFIG` now
+  means the home folder. Before, `~/runs` became a folder named `~` inside the TabFlux
+  folder; remove such a folder with `rm -r './~'`, never with an unquoted `~`. In the
+  container, where `~` is the container's own `/tmp`, an `output.dir` starting with `~`
+  stops the run with advice to use `/work/out`. The wrapper and the step runner now run
+  from a TabFlux folder whose path holds a space; before, the wrapper failed when it
+  started the step runner and when it rendered the report. The step runner
+  (`scripts/tabflux_run_level.R`) takes no arguments: given a config file, it ignored it
+  and ran `config.yaml`. It now stops and gives the two commands that run that config
+  (the wrapper, or `TABFLUX_CONFIG=<file>` with the step runner).
+- **Fixed: the report header left out the author and misnamed the level, and a backslash
+  broke the render.** `output.report_author` is now shown at the top of the report;
+  before, it went only into the HTML metadata. The default title names the level as ASV,
+  SGB or the rank; before, it read `-level` at ASV level and `sgb-level` at SGB level. A
+  backslash in `output.report_title` or `output.report_author` stops the run in step 04,
+  seconds in; before, the render failed after all 19 steps, or words were dropped.
+  Rebuilding a report by hand also says more. A folder without `report_parts/` gets a
+  message that tells a missing folder from one whose steps were run by hand, and how to
+  get the report. A copy of the report template kept outside the TabFlux folder says
+  where the helpers were looked for and how to set `TABFLUX_WORKDIR`.
+- **Fixed: folders and reports left in `output.dir` by a run as root broke later runs.**
+  A `docker run` without `--user` writes its run folders, reports and multi-level folder
+  as root. A later run as the user failed when it first wrote there, often after whole
+  levels, or kept the old report with only a warning. The wrapper now checks, before any
+  level runs, that it can write into the multi-level folder and every run folder it will
+  use, and stops at once with a list of those it cannot (`This run must write into
+  folders or files that an earlier run left in output.dir …`). Step 03 stops on a run
+  folder it cannot write to with a message that names it, instead of `cannot open the
+  connection`. An old report owned by root in a folder the user may write to is
+  replaced; if the new report still cannot be written, the run stops instead of warning.
+  The message about an output folder that cannot be written to now also names a
+  read-only mount, and the image's `/work` when `output.dir` is empty.
+- **Fixed: two runs at the same time could mix their outputs.** Two wrapper runs into
+  the same run folder (same `output.run_date`, `dataset.id`, `dataset.version`, target
+  and level) wrote into each other's files. The wrapper now claims each run folder
+  before the first level, as a folder `<run folder>.lock` next to it, and removes it
+  when it ends, also after an error or Ctrl+C. A second run into the same folder stops
+  before step 01 and names the folder and the other run. A run ended with `docker stop`,
+  `docker kill` or `kill -9` leaves its lock behind: delete it before starting again
+  (the message says so). Two runs started from the same TabFlux folder also no longer
+  break each other's report: each render works on its own copy of the report template,
+  deleted at the end (a killed render can leave an `analysis/<template>_render_*.qmd`
+  file, safe to delete).
+- **Fixed: a rerun left files of the earlier run next to its own.** A rerun into the
+  same run folder now removes the external-test and feature-importance files that it
+  does not write itself, and an ungrouped rerun removes `metrics/lodo_metrics.csv` and
+  the per-group figure of a grouped one. In the multi-level folder
+  (`<date>_<id>_<version>_multi_tax_results/`), a run removes the fold and per-group
+  tables of an earlier run before it writes its own; before, the earlier run's per-group
+  tables and figure could stay next to them. The wrapper now says, before each level,
+  when this run will replace an existing report and, before the first level, when it
+  will replace the multi-level tables of an earlier run (same version, another target or
+  id, or a plain rerun), so that they can be copied away first.
+- **Fixed: a rerun reused saved models made from other data.** A rerun into an existing
+  run folder reuses its saved tunings and fold predictions. When the training files or
+  the data settings had changed, it reused them without a word, so its scores and models
+  came from other data. Step 03 now writes `input_record.csv` into the run folder: an
+  md5 checksum of each training file (its content, not its path) and the settings that
+  shape the data (`dataset.group`, `preprocessing.min_samples_per_class`,
+  `samples_to_keep`, `feat_to_keep`, `normalization`, `pseudocount`, `relative_to`,
+  `filtering`, `selecting`, `smote` and `smote_imbalance_threshold`,
+  `evaluation.test_split`, `execution.seed`). A rerun whose record differs stops in step
+  03, before anything is overwritten, and lists each difference. Steps 13 and 14 also
+  compare each saved tuning and fold with the data it was made on (samples, class
+  labels, groups, taxon values) and with the order of the classes, so a changed
+  `dataset.positive_class` stops the run too, naming that cause. Every such stop gives
+  the same advice: `Use a new run folder: change dataset.version (in quotes, e.g. "2")
+  and run again`, or delete the files it names. Settings that change only the learners
+  (`methods.*`, `importance.*`, `fast_tuning`, `learner_fallback` and a few others) are
+  not checked: a rerun still reuses what it can. A rerun with
+  `preprocessing.learner_fallback: false` also no longer spends seconds to tens of
+  seconds per learner reading back tuning fits to count stand-in answers.
+- **Fixed: Import Data misread some input tables.** Sample and feature IDs that look
+  like numbers (`001`, `002`) are now read as text, in the training and the external
+  test files, so they keep their leading zeros and a header of numbers is no longer
+  taken for data. An outcome column coded as numbers (0/1, 1/2/3) is used as class
+  labels, with a note, instead of stopping step 07 with a plotting error;
+  `dataset.positive_class` is then the code in quotes (`"1"`). An outcome column named
+  `group`, `pta` or `Sample` no longer collides with TabFlux's own working columns. A
+  sample column that appears twice in a count table stops the run and names the sample;
+  before, the copy was dropped or the run stopped with a misleading `No overlapping
+  sample IDs`. A sample listed twice in the metadata stops the run when its rows
+  disagree on the outcome, group or PTA column; otherwise a note says that the first row
+  is used. `dataset.tax_level: SGB` on an amplicon table with sequences stops at once,
+  instead of running an ASV-level analysis labelled SGB.
+- **Import Data says what it dropped and names a bad value.** Step 05 reports how many
+  samples each input file loses at the ID match, with a few example IDs; when no ID
+  matches, the stop names both files and shows IDs from each. A count table with a text
+  column (a sequence or taxonomy column, or a cell such as `n.d.`) stops with a message
+  that names the file's setting, the column and the value. Class labels lose spaces at
+  either end. Labels that usually mean a missing value (`N/A`, `unknown`), and labels
+  that differ only in upper and lower case, get a warning; they are kept as classes.
+- **Fixed: SILVA 132 strings, and rank columns that hold another rank, gave wrong
+  features.** SILVA 132 taxonomy strings (`D_0__` to `D_6__`, from older QIIME 2
+  classifiers) are read by position as before, but their prefixes are now removed, and
+  `uncultured` or `Ambiguous_taxa` count as unassigned; before, all `uncultured` fields
+  of a rank were pooled into one feature. Rank columns whose values carry another rank's
+  prefix (a `Genus` column of `f__` families, from a taxonomy string split into columns
+  by position) stop the run with a message that names the column; before, a family-level
+  model was reported as genus. When no feature is named at the requested rank, the stop
+  names the rank and the table, and says whether the strings lack `;` separators or the
+  classifier never reached that rank. The wrapper now counts the features named at each
+  requested rank before any level runs (`Features named per level: genus … of …`) and
+  stops at once on a rank with none, for example species from a classifier that stops at
+  the genus. A level list with both `""` and `"ASV"` no longer runs the ASV level twice
+  or doubles its rows in the multi-level tables.
+- **Taxa with no reads in the analysed samples are dropped; the cFMD feature tables
+  change.** After the class filter and the subsample, step 06 drops the taxa with no
+  reads in any sample kept (found only in samples removed earlier, or in none), with a
+  note: `Dropping N taxa with no reads in the M samples kept …`. Feature counts and
+  feature selection then count only taxa present in the analysed samples. The cFMD demo
+  goes from 4,494 to 3,953 taxa and the cFMD case study from 7,847 to 7,285; the
+  amplicon demo does not change. Step 08 (Normalize Abundances) now shows the
+  pseudocount only for the log methods, says when `normalization: "none"` leaves
+  `pseudocount` and `relative_to` without effect, and gives cFMD totals as percentages,
+  not reads, without the per-group table.
+- **Fixed: quick runs could lose classes, and a mistyped `dataset.positive_class`
+  stopped the run only at the end.** `preprocessing.samples_to_keep` below 1 now keeps
+  at least `min_samples_per_class` samples of each class, so a quick test run keeps the
+  classes of the full run (it draws other samples than before; at 1 nothing changes). A
+  `dataset.positive_class` that is not one of the two classes (a typo, another letter
+  case, an unquoted yes or no) stops the run in step 06 with a message that says so;
+  before, the run failed at the end of step 14. On a target of more than two classes the
+  setting is reported as ignored, and the `Positive class:` line appears only for
+  two-class targets. Step 06 names the classes that `min_samples_per_class` drops, with
+  their sizes. With `preprocessing.feat_to_keep` below 1, a sample left without reads in
+  the kept taxa stops the run in step 06, naming the sample and the setting.
+- **Fixed: samples without reads in the plotted taxa were drawn on one point.** The PCA
+  and t-SNE maps of Inspect Data (and of Inspect Selected Taxa with
+  `preprocessing.normalization: "none"`) use only the taxa above
+  `visualization.prevalence_threshold`. Samples with all their reads in other taxa got
+  the same replacement values and sat on one point. They are now left out of the maps,
+  with a note that gives their number and says the models still use them (cFMD demo: 16
+  samples; cFMD case study: 56). With fewer than 2 taxa left, Inspect Data stops with a
+  message naming `visualization.prevalence_threshold` (and `preprocessing.feat_to_keep`
+  when it is below 1), and Inspect Selected Taxa skips its maps with a note. Both steps
+  now also draw their maps when the plotted taxa hold no zero (for example a few taxa
+  present in every sample). The list of top taxa per component covers only the
+  components up to 90 % of the variance (at most 10), the elbow plot has whole-number
+  ticks, and the contribution chart has horizontal bars and the taxon labels of the
+  importance figures (at ASV level the ID with its taxonomy).
+- **Designs that cannot run stop before any training.** Several designs failed only in a
+  later step, often with an mlr3 or R error that did not say why. Now:
+    - an `evaluation.test_split` that reserves no sample (a small share of few groups,
+      or of a small class) or, with `dataset.group` set, every sample of a class, stops
+      in step 09 (Define Task). With groups, the message gives the smallest `test_split`
+      that works, or names the reserved groups that carry the class, and the test-set
+      line gives the share of samples and of groups, with a warning when half the
+      samples or more were reserved;
+    - training data with a single group, and a nested run with an outer training part of
+      fewer than 2 groups, stop in step 09 with advice;
+    - step 09 warns, before any training, when outer folds test a single class (no AUC
+      there) or train without a class;
+    - with `preprocessing.learner_fallback: false`, a class found in a single group of a
+      training part stops the run at the end of step 10 (Prepare Modeling Inputs) for
+      the learners that would stop on it during tuning: glmnet, svm when one class is
+      left (always on a two-class target), and every learner with
+      `preprocessing.smote: adasyn`. The message names the class, the group and the
+      learner;
+    - an `execution.num_jobs` or `num_threads` pinned above what the machine allows
+      stops in step 09, naming both settings and `R_PARALLELLY_MAXWORKERS_LOCALHOST`,
+      instead of failing in step 13 with a parallelly error;
+    - whenever a grouping column is set, messages say "grouping column" and "per-group"
+      and name `evaluation.outer`, instead of "LODO". The note that switches fast tuning
+      off names only the limit that was missed (taxa or training samples).
+- **Fixed: feature selection on 10 or fewer training samples crashed or kept a single
+  taxon.** With 10 or fewer training samples, feature selection votes over many small
+  RFE runs. It crashed with a misleading mlr3 error with fewer than 5 groups or a
+  largest class of fewer than 5 samples, and on targets of three or more classes, and it
+  kept a single taxon when every run settled on one subset size. Its inner folds now
+  follow what an 80 % subsample keeps (5 groups, or a largest class of 5 samples, are
+  enough), and below that it stops with a clear message. On more than two classes the
+  linear SVM, which ranks taxa for two classes only, is left out of the vote. A Pareto
+  front of a single point gives the median subset size of the runs. With more than 10
+  training samples, feature selection now warns once when some of its folds train
+  without a class, and again when every subset size then scored the same; ranger's
+  repeated `Dropped unused factor level(s)` lines no longer fill its log.
+- **Fixed: the taxa feature selection keeps depended on empty taxa in the table.**
+  Before RFE, an information-gain prefilter passes on at most a budget of taxa (up to
+  2,500, set by the numbers of training samples and taxa). When fewer taxa than the
+  budget have a gain above 0, taxa of gain 0 fill the rest, and these were taken in
+  random order: which of them entered RFE, and so the subset RFE kept, changed with the
+  number of empty taxa in the table. The prefilter now drops taxa that are constant in
+  the training part (for example with no reads), ranks the others by gain, equal gains
+  by their variance across the training samples (highest first), then by name, and
+  counts the budget and the smallest subset RFE may reach from these usable taxa only.
+  The random seed is reset right after the filter (`Feature selection RNG seed reset to
+  … after the prefilter`). The step 11 line gives the counts, on the amplicon demo `906
+  candidate features; 0 constant in the training samples, dropped; 59 with information
+  gain above 0; 720 passed to RFE`. With fewer than 2 usable taxa the selection is
+  skipped and all taxa are kept, with a warning; with no more usable taxa than RFE's
+  smallest subset, they are all kept without RFE. The pick no longer depends on empty
+  taxa, but it still moves with the seed: RFE's cross-validated balanced accuracy
+  changes little over a wide range of subset sizes, so the smallest size within one
+  standard error of the best can fall far from one seed to the next. Run alone with
+  seeds 42 to 46, step 11 kept 50 to 115 taxa on the amplicon demo and 12 to 200 on the
+  cFMD demo. The kept set is one of many that predict about equally well. The shipped
+  runs change: with the shipped seed (42) the final models use 100 of 906 taxa (amplicon
+  demo) and 15 of 3,953 (cFMD demo). See *From table to features* in the documentation,
+  which also compares runs with feature selection on and off.
+- **Pooled out-of-fold scores next to the fold means.** The benchmark table
+  (`metrics/benchmark_metrics.csv`) is still the mean of the per-fold scores and still
+  picks the best model. Step 14 now also prints the scores of all outer folds' test
+  predictions taken together (`Pooled out-of-fold metrics`) and saves them as
+  `metrics/oof_metrics.csv`. The two differ when folds differ in size or class make-up.
+  A warning names folds that hold one sample or one class, or where a score is
+  undefined, and says to read the pooled values there; a note names multi-class folds
+  that lack some classes (the cFMD demo and the cFMD case study print it). The last row
+  of `per_class_recall_*.csv` is now labelled `mean (pooled balanced accuracy)`; when,
+  for the best model, it differs from the fold mean by more than 0.01, step 14 says so
+  in a note. F1 is now 0, not missing, when the test part holds positives and none is
+  called positive (also in the bootstrap intervals and the per-group tables).
+- **Fixed: Hyperband tuning compared scores at different budgets.** The random forest is
+  tuned by Hyperband, and glmnet, kknn and svm under `preprocessing.fast_tuning` by
+  successive halving: settings are first scored on a small budget (fewer trees, or a
+  share of the rows) and the best are scored again on larger ones. The final setting was
+  picked from all scores, so a setting scored only at a low budget could be chosen over
+  those scored at the full one. It is now picked only among the scores at the highest
+  budget reached (for the random forest, 1,000 trees), and the printed tuning scores
+  name their budget, e.g. `(at classif.ranger.num.trees = 1000)`. This changes the tuned
+  random-forest settings of the shipped runs.
+- **Fixed: svm scaled the taxa itself, on top of TabFlux's scaling step.** e1071's svm
+  scales every taxon by default, but switches this off for all of them, with a warning,
+  when one taxon is constant in a fit's rows. Tuning and outer folds could then run
+  unscaled while the final model was scaled, fast tuning filled the log with `Cannot
+  scale data` warnings, and with `preprocessing.filtering: false` the taxa were scaled
+  although TabFlux's own graph has no scaling step there. svm is now built with `scale =
+  FALSE`, and TabFlux's scaling step does the scaling. svm results change with
+  `preprocessing.filtering: false`, fast tuning or class balancing.
+- **Fairness gaps come from the pooled out-of-fold predictions.** With `dataset.pta`
+  set, the gaps between the groups of the protected attribute (highest minus lowest
+  group) were averaged over the outer folds. They are now computed once per learner on
+  the pooled out-of-fold predictions, and a group's rate counts only with at least 5
+  distinct samples of the class involved. Step 14 notes which groups were left out and
+  why a gap is NA. The same minimum applies to the internal test set, where the gaps of
+  a small test part are often NA.
+- **glmnet's convergence warnings become one counted line.** When a glmnet fit does not
+  converge at the weakest penalty values (lambda), glmnet stops its series there, keeps
+  the fits for the stronger ones and warns (`from glmnet C++ code (error code -100);
+  Convergence for 100th lambda value not reached …`). A tuning fits glmnet many times,
+  so these lines could fill the log and the report. They are now counted and replaced by
+  one note per learner and place (`glmnet, tuning and refit: in … fits glmnet stopped
+  before the weakest penalty values (lambda) …`): the tuning of the final model (step
+  13), each outer fold of a nested run (with `evaluation.nested: false`, all outer folds
+  together), and the final model's refit in step 14. The note says that this is usually
+  harmless, and that a tuned penalty can be weaker than the one the model uses. Other
+  warnings show as before.
+- **Fixed: repeated and subsampled outer folds were reported wrongly in places.** Under
+  `repeated_cv` or `subsampling`, a sample tested in several folds gets the class most
+  of them gave it. A tie went to the class first in the alphabet; it now goes to the
+  class its averaged probabilities favour, by the rule each fold uses
+  (`predictions.csv`, the per-class tally, the prediction overview). `evaluation.outer:
+  subsampling` can leave samples, even whole groups, untested: steps 09 and 14 now say
+  how many and which groups, and that the per-sample outputs leave them out. A group
+  held out alone in several folds is labelled `<group> (fold i)` in the per-group figure
+  and in the multi-level table and figure, instead of being stacked, hidden or dropped;
+  the multi-level table compares levels only on folds that held out the same groups, and
+  a fold that differs at one level gets its own row, marked with the level in brackets.
+  With `dataset.group` set, a `repeated_cv` (inner or outer) with one group per fold now
+  runs as plain `cv`, with a note: every repeat held out the same groups, which
+  multiplied the work and shrank the standard error of the one-SE rule.
+- **The Benchmark section shows every column, and its figures read better.** In the
+  report:
+    - the benchmark and saved-metrics tables show every column (AUC, PR AUC, fairness
+      gaps), instead of a table cut at the page width;
+    - each final model's taxa are printed up to 50, with the count of the rest; every
+      model's full list goes to the new `metrics/final_features.csv`;
+    - the best-model line names only the analyses the run does (SHAP, permutation
+      importance or none), and the external test set only when one is set;
+    - "Model performance measures" shows accuracy and balanced accuracy on a 0–1 axis,
+      without log-loss, which has no upper limit;
+    - the ROC figure draws a fold's curve only when its test part holds both classes,
+      says how many folds have one, and gives each method's pooled AUC in its panel
+      title;
+    - the points of the prediction overview sit in the same places in a full and a
+      resumed run;
+    - the per-group figure shows its whole subtitle on two lines, drops the `n=` labels
+      and overlapping names above 25 bars, no longer mentions feature selection when it
+      was off, says that internal (not nested) estimates used all training groups, and
+      calls the dashed line a mean across folds except under leave-one-group-out;
+    - the benchmark-against-test dumbbell figures show SD bars, intervals and log-loss
+      values above 1, which were left out without a word;
+    - a multi-class run with `preprocessing.calibration: platt` gets a note that Platt
+      calibration was skipped.
+- **Fixed: SHAP files and figures renamed class labels such as `root rot`.** Class
+  labels with spaces, hyphens, `+` or a leading digit became `root.rot` in
+  `shap_values.csv`, `shap_class_contributions.csv` and the per-class SHAP figure, which
+  on a two-class target then showed the other class. Permutation importance stopped on
+  such labels (`level sets of factors are different`). Labels now stay as written. SHAP
+  values saved before this change are computed once more on a rerun, with the same
+  values. Also in step 19: the importance bar charts show the 30 strongest taxa, with a
+  subtitle that points to the full ranking in `metrics/`; permutation importance lists
+  the taxa in the same order in its CSV file and its figure (ties by `importance.95`,
+  then by name) and prints how coarse its scores are (the number of training samples N,
+  steps of 1/N, the number of tied taxa); a taxon with no reads in any explained sample
+  no longer gets a direction in the per-class SHAP table and figure; and a level left
+  out by `importance.levels` says so in its report.
+- **Fixed: several external test sets stopped the run after all the training.** The
+  external test set is read in step 18, after the training, so each of these stops cost
+  a whole run. Now:
+    - sample names that look like numbers (`001`) are read as text;
+    - at ASV level, feature IDs that are the sequences themselves (DADA2 and MetaFlux
+      tables) are accepted without a `sequence` column, and a refusal says which side,
+      training or external, lacks sequences;
+    - a MetaFlux single-file table, with its `taxonomy` column, can be given as both
+      `input.test_counts_path` and `input.test_taxa_path`; another text column stops
+      with a message naming it, instead of R's `'x' must be numeric or complex`;
+    - a labelled sample with an empty `input.test_group` cell no longer stops the Platt
+      calibration table; it counts in the overall scores only;
+    - an external set that shares no taxon with the training data stops with a message
+      that says so and what to check;
+    - an external test set with SGB features (SGB level, or cFMD input not aggregated to
+      a rank) stops that level in step 03, before its training; levels listed before it
+      still run;
+    - new warnings name external sample IDs that are also training samples (their
+      scores may not be an independent test; nothing is dropped), and external labels
+      that are not a training class are listed with their counts, with a warning when
+      they differ from a class only in case or spaces.
+- **Fixed: cFMD runs without network, with a damaged cache, or with filters that leave
+  nothing.**
+    - Without GitHub (offline or rate-limited), a run used only the datasets already in
+      the cFMD cache, without saying so. A requested dataset that is not cached now
+      stops the run in step 03, `datasets: []` gives a warning that it means the cached
+      datasets only, and the report says when the cache stood in for GitHub.
+    - Each cached file is checked against its GitHub hash on every run; a damaged copy
+      is named and downloaded again, instead of losing samples without a word. An
+      unreadable `manifest.rds` is named and rebuilt from the GitHub listing, instead of
+      stopping step 03 with `error reading from connection`.
+    - When the release cannot be listed, the message gives the cause (a ref that does
+      not exist, no network, the rate limit, a token no longer valid) and matching
+      advice. A failed download reports its HTTP status (for example 404 or 429) instead
+      of a length mismatch.
+    - A name in `input.cfmd.datasets` that the release does not have stops the run with
+      close names (`did you mean …?`); before, it was skipped with a note.
+    - Filters that leave no sample stop with a message naming the setting, instead of
+      `non-character argument`. The completeness filter allows for rounding (a threshold
+      of 100 no longer drops complete profiles) and warns which datasets lost samples.
+    - Profiles of release v1.3.0 are read correctly: their stray first line is skipped.
+    - `scripts/make_cfmd_comparison.R` works on runs whose group names are numbers or
+      dates.
+- **The wrapper says when a level's run was killed.** When the step runner ends with
+  status 137 or 9, something outside stopped it, most often the system for lack of
+  memory (`docker stop` or a job's time limit do the same), and it may have printed
+  nothing. The `Child run failed` message then says so, points to the last `== Step …
+  started` line, and names the settings to lower, `execution.num_jobs` (tuning, steps 13
+  and 14) and `execution.num_threads` (feature importance, step 19), since each worker
+  is a separate R process with its own copy of the data; or more memory.
+- **Fixed: install script, development container, image build and docs deploys.**
+    - The development container passes `HF_TOKEN` from the host, so TabPFN v2.5 runs no
+      longer stop in step 02 (`HF_TOKEN missing.`) when the token is exported before VS
+      Code starts.
+    - A local image build leaves out `.Renviron`, `.Rhistory`, `.RData` and `.env` files
+      in every folder, not only a `.Renviron` at the top of the repository.
+    - `conda/install_r_packages.R` uses conda only when the R that runs it is the active
+      conda environment's own R; otherwise it installs from CRAN, instead of putting
+      packages into an environment that this R never reads. It no longer stops with
+      `subscript out of bounds` when the R option `repos` has no entry named CRAN; it
+      then uses the CRAN cloud mirror.
+    - Docs deploys run one at a time, so an older push can no longer replace a newer
+      site.
+- **Fixed: seven unit tests could pass without checking their point, or fail for reasons
+  outside TabFlux.** The step runner test started another TabFlux copy's steps when
+  `~/.Renviron` set `TABFLUX_WORKDIR`, and its last check could not run on native
+  Windows R. The nested-resampling test depended on the random state before it. The
+  learner test checked a copy of the row-subsample step instead of the one the training
+  code builds, and its check that a real model was fitted could not fail. The SHAP table
+  test did not check that the rows come grouped by class, and the importance-workers
+  interrupt test could pass without seeing a worker. The fixes above came with tests of
+  their own, in part in the new `tests/test_preprocess_steps.R`: there are now 13 test
+  files.
 
 ## 1.6.0 — 2026-09-29
 
