@@ -3,7 +3,7 @@ message: "If you use TabFlux, please cite it using these metadata, and also cite
 title: "TabFlux: machine-learning classification of microbial community profiles"
 type: software
 version: 1.7.0
-date-released: 2026-12-22
+date-released: 2026-12-23
 doi: 10.5281/zenodo.23041257
 license: Apache-2.0
 repository-code: "https://github.com/iLivius/TabFlux"

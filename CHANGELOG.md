@@ -2,7 +2,7 @@
 
 All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 on.
 
-## 1.7.0 — 2026-12-22
+## 1.7.0 — 2026-12-23
 
 - **The analysis now runs as 19 R step files; the move changes no result.** The 19
   chunks of the former notebook are now the step files
