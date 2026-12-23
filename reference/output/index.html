@@ -1,0 +1,2822 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Machine-learning classification of microbial community profiles — grouped and nested evaluation, TabPFN and random forests, container-first">
+      
+      
+        <meta name="author" content="Livio Antonielli">
+      
+      
+        <link rel="canonical" href="https://ilivius.github.io/TabFlux/reference/output/">
+      
+      
+        <link rel="prev" href="../configuration/">
+      
+      
+        <link rel="next" href="../../cfmd/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Output files - TabFlux</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#output-files" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="TabFlux" class="md-header__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            TabFlux
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Output files
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="TabFlux" class="md-nav__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../../assets/favicon.svg" alt="logo">
+
+    </a>
+    TabFlux
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rationale/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rationale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/your-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/interactive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step by step
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it works
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How it works
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/data-preparation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From table to features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/learners/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learners and tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/grouping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grouping and fold size
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/importance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explaining a model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output files
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-a-run-writes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where a run writes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The report
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-run-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The run folder
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The run folder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#models-and-caches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Models and caches
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#files-for-preparing-new-samples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files for preparing new samples
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metrics-the-benchmark" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        metrics/: the benchmark
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metrics-test-sets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        metrics/: test sets
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metrics-combined-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        metrics/: combined tables
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#per-sample-prediction-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-sample prediction files
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metrics-feature-importance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        metrics/: feature importance
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#figures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        figures/
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#report_parts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        report_parts/
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-rerun-reuses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a rerun reuses
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-multi-level-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The multi-level folder
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#metrics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Metrics
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-the-per-class-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the per-class table
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reusing-a-saved-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reusing a saved model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../cfmd/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case study — cFMD
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Case study — cFMD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/running/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparing learners
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    About
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new in 1.7.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/citation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Citation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-a-run-writes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where a run writes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The report
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-run-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The run folder
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The run folder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#models-and-caches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Models and caches
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#files-for-preparing-new-samples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files for preparing new samples
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metrics-the-benchmark" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        metrics/: the benchmark
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metrics-test-sets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        metrics/: test sets
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metrics-combined-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        metrics/: combined tables
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#per-sample-prediction-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-sample prediction files
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metrics-feature-importance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        metrics/: feature importance
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#figures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        figures/
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#report_parts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        report_parts/
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-rerun-reuses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a rerun reuses
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-multi-level-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The multi-level folder
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#metrics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Metrics
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-the-per-class-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the per-class table
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reusing-a-saved-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reusing a saved model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/iLivius/TabFlux/edit/main/docs/reference/output.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="output-files">Output files<a class="headerlink" href="#output-files" title="Permanent link">&para;</a></h1>
+<p>This page lists every file a run writes, where it sits and what its columns hold. Each
+taxonomic level gets one report and one run folder, and the wrapper adds one multi-level
+folder (<a href="#the-multi-level-folder">The multi-level folder</a>). The tables give the
+condition under which each file is written. Start with Table 1: it names the file that
+answers each common question.</p>
+<div class="admonition note">
+<p class="admonition-title">Terms used on this page</p>
+<ul>
+<li><strong>Out-of-fold prediction</strong>: made by a model whose training part did not hold the
+  sample (<a href="../../workflow/evaluation/">Evaluation design</a>).</li>
+<li><strong>Majority-class stand-in</strong>: the model that answers when a learner's fit or
+  prediction fails, with <code>preprocessing.learner_fallback: true</code>
+  (<a href="../../workflow/learners/#when-a-fit-or-a-prediction-fails">When a fit or a prediction fails</a>).</li>
+<li><strong><code>&lt;learner&gt;</code></strong>: the learner's value in <code>methods.pick</code> (<code>ranger</code>, <code>tabpfn</code>, …).</li>
+<li><strong>Steps</strong>: number and report section ("14 Benchmark" =
+  <code>scripts/steps/14_benchmark.R</code>; <a href="../../workflow/structure/#the-19-steps">The 19 steps</a>).</li>
+</ul>
+</div>
+<h2 id="where-to-start">Where to start<a class="headerlink" href="#where-to-start" title="Permanent link">&para;</a></h2>
+<p><strong>Table 1.</strong> The file that answers each common question, and the runs in which it
+exists. The report holds the same numbers, with the figures.</p>
+<table>
+<thead>
+<tr>
+<th>question</th>
+<th>file (in <code>metrics/</code>)</th>
+<th>exists when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>How well does each learner predict samples it has not seen?</td>
+<td><code>benchmark_metrics.csv</code>, the mean over the outer folds (SD in <code>benchmark_metrics_spread.csv</code>)</td>
+<td>always</td>
+</tr>
+<tr>
+<td>And scored on all out-of-fold predictions together?</td>
+<td><code>oof_metrics.csv</code></td>
+<td>always</td>
+</tr>
+<tr>
+<td>Does it hold up for every group?</td>
+<td><code>lodo_metrics.csv</code></td>
+<td><code>dataset.group</code> is set</td>
+</tr>
+<tr>
+<td>Which classes does it get, and what does it confuse them with?</td>
+<td><code>per_class_recall_oof.csv</code></td>
+<td>always</td>
+</tr>
+<tr>
+<td>How does it score on samples set aside, or from elsewhere?</td>
+<td><code>test_metrics.csv</code> / <code>external_test_metrics.csv</code></td>
+<td><code>evaluation.test_split</code> &gt; 0 / <code>input.test_*</code> set and two or more samples can be scored</td>
+</tr>
+<tr>
+<td>Which taxa did each final model use?</td>
+<td><code>final_features.csv</code></td>
+<td>always, unless every fit failed, or <code>preprocessing.filtering: false</code> with <code>selecting: false</code> runs without class balancing</td>
+</tr>
+<tr>
+<td>Which taxa drive it?</td>
+<td><code>shap_class_contributions.csv</code> (SHAP) or <code>permutation_importance.csv</code></td>
+<td><code>importance.method</code> is not <code>none</code>, and the level is in <code>importance.levels</code> (<code>[]</code> = all)</td>
+</tr>
+<tr>
+<td>Did the majority-class stand-in answer anywhere?</td>
+<td><code>stand_in_log.csv</code></td>
+<td>always; a header line only = never</td>
+</tr>
+<tr>
+<td>How long did each part take?</td>
+<td><code>timings.csv</code></td>
+<td>always</td>
+</tr>
+</tbody>
+</table>
+<h2 id="where-a-run-writes">Where a run writes<a class="headerlink" href="#where-a-run-writes" title="Permanent link">&para;</a></h2>
+<p>How the wrapper, the step runner and Quarto produce these files:
+<a href="../../workflow/structure/#how-a-run-flows">How a run flows</a>.</p>
+<p><strong>Table 2.</strong> The parts of the names of the report, the run folder and the multi-level
+folder, with the amplicon demo's values.</p>
+<table>
+<thead>
+<tr>
+<th>placeholder</th>
+<th>set by</th>
+<th>amplicon demo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;date&gt;</code></td>
+<td><code>output.run_date</code>; <code>""</code> = the day the wrapper starts, one date for every level</td>
+<td>2026-12-14 (the day of the run)</td>
+</tr>
+<tr>
+<td><code>&lt;id&gt;</code></td>
+<td><code>dataset.id</code></td>
+<td><code>TabFlux</code></td>
+</tr>
+<tr>
+<td><code>&lt;version&gt;</code></td>
+<td><code>dataset.version</code>: your run label, not the TabFlux version</td>
+<td><code>metaflux_demo</code></td>
+</tr>
+<tr>
+<td><code>&lt;target&gt;</code></td>
+<td><code>dataset.target</code>, in lower case, every run of other characters as <code>-</code>; <code>unspecified</code> when empty</td>
+<td><code>health</code></td>
+</tr>
+<tr>
+<td><code>&lt;level&gt;</code></td>
+<td><code>asv</code> (also for an empty <code>tax_level</code>), <code>sgb</code>, or the rank</td>
+<td><code>genus</code></td>
+</tr>
+</tbody>
+</table>
+<p>Examples: <code>2026-12-14_TabFlux_metaflux_demo_target_health_tax_genus_saved_learners/</code>,
+<code>2026-12-14_TabFlux_metaflux_demo_multi_tax_results/</code> and the report
+<code>tabflux_metaflux_demo_genus.html</code> (<code>tabflux</code> is the report template's file name).</p>
+<p><strong>Table 3.</strong> What <code>output.dir</code> holds after one wrapper call (the project folder when
+<code>output.dir</code> is empty).</p>
+<table>
+<thead>
+<tr>
+<th>item</th>
+<th>written by</th>
+<th>when</th>
+<th>read next by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tabflux_&lt;version&gt;_&lt;level&gt;.html</code>, one per level</td>
+<td>Quarto, from the report template; moved here by the wrapper</td>
+<td>only after all 19 steps of the level ran</td>
+<td>you</td>
+</tr>
+<tr>
+<td>the run folder, <code>&lt;date&gt;_&lt;id&gt;_&lt;version&gt;_target_&lt;target&gt;_tax_&lt;level&gt;_saved_learners/</code>, one per level</td>
+<td>step 03 creates it; steps 05–19 and the step runner fill it</td>
+<td>from step 03 on</td>
+<td>you, the report template, the wrapper, a rerun</td>
+</tr>
+<tr>
+<td><code>&lt;run folder&gt;.lock</code>, one per level</td>
+<td>the wrapper</td>
+<td>while the wrapper runs; removed when it ends, also after an error or Ctrl+C, not after <code>docker stop</code>, <code>docker kill</code> or <code>kill -9</code> (delete it; the stop message names it)</td>
+<td>the next wrapper run: a second run into the same run folder stops before step 01</td>
+</tr>
+<tr>
+<td><code>&lt;date&gt;_&lt;id&gt;_&lt;version&gt;_multi_tax_results/</code></td>
+<td>the wrapper</td>
+<td>created at the start, filled after the last level</td>
+<td>you</td>
+</tr>
+<tr>
+<td><code>cfmd_cache/</code> (cFMD input; <code>input.cfmd.cache_dir</code> is <code>/work/out/cfmd_cache</code> in both cFMD configs): the release's files, <code>manifest.rds</code>, and per selection of datasets <code>&lt;release&gt;/subsets/&lt;key&gt;/</code> with the three input files</td>
+<td>step 03, the cFMD module</td>
+<td>first cFMD run</td>
+<td>later cFMD runs (<a href="../../cfmd/database/#how-tabflux-reads-it">How TabFlux reads it</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>A run ended by <code>docker stop</code>, <code>docker kill</code> or <code>kill -9</code> can also leave copies of the
+report template, <code>analysis/&lt;template&gt;_render_*</code>, in the TabFlux folder: safe to delete.</p>
+<h2 id="the-report">The report<a class="headerlink" href="#the-report" title="Permanent link">&para;</a></h2>
+<p><code>tabflux_&lt;version&gt;_&lt;level&gt;.html</code> is self-contained (every figure and table). Its name
+holds neither target nor id: a later run with the same <code>dataset.version</code> and level
+replaces it, with a note naming the file, also when the earlier report belongs to root.</p>
+<p>The report shows what each step printed (TabFlux's notes and <code>Warning:</code> lines included),
+its figures and, for a failed step, the error. R's own messages and warnings stay in the
+step's log, <code>report_parts/&lt;step&gt;/output.txt</code>, the place to look after a failure
+(<a href="../../troubleshooting/#a-taxonomic-level-stops">A taxonomic level stops</a>). To build the
+report again without computing:
+<a href="../../getting-started/interactive/#rebuild-the-report">Rebuild the report</a>.</p>
+<h2 id="the-run-folder">The run folder<a class="headerlink" href="#the-run-folder" title="Permanent link">&para;</a></h2>
+<p>The tables give the step that writes each file and when ("always" = every run).</p>
+<h3 id="models-and-caches">Models and caches<a class="headerlink" href="#models-and-caches" title="Permanent link">&para;</a></h3>
+<p><strong>Table 4.</strong> The saved models, and the files a rerun reads back
+(<a href="#what-a-rerun-reuses">What a rerun reuses</a>), in the run folder and its
+<code>outer_fold_NN/</code> folders.</p>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>holds</th>
+<th>written by</th>
+<th>written when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;learner&gt;_tuned_instance.rds</code></td>
+<td>the tuning archive: every setting tried and its scores</td>
+<td>13 Train models</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>&lt;learner&gt;_tuned_learner.rds</code></td>
+<td>the final model: the chosen setting fitted on all training samples</td>
+<td>13</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>outer_fold_NN/</code></td>
+<td>per outer fold: <code>predictions_&lt;learner&gt;.rds</code>; <code>design.csv</code> (the <code>evaluation.nested</code> value, and the <code>data_fingerprint</code> and <code>class_order</code> rows a rerun compares); <code>stand_in.csv</code> (per learner, the stand-in's answers for the test part, <code>none</code> when it did not answer, and, nested, during the fold's tuning). Nested runs also <code>selected_features.csv</code> (selection on), <code>&lt;learner&gt;_tuned_*.rds</code>, <code>timings.csv</code> and, in selection's ensemble mode, <code>feature_selection_stability.csv</code></td>
+<td>14 Benchmark</td>
+<td>always; the nested files in nested runs</td>
+</tr>
+<tr>
+<td><code>input_record.csv</code></td>
+<td><code>key</code>, <code>value</code>: the md5 of each training file and the data settings a rerun compares (Table 13)</td>
+<td>03 Set Parameters</td>
+<td>always; not added to a folder that already holds saved results without one</td>
+</tr>
+<tr>
+<td><code>&lt;learner&gt;_shap_values.rds</code></td>
+<td>the raw Shapley values, with what a rerun checks them against (Table 13)</td>
+<td>19 Feature Importance</td>
+<td>SHAP ran, and the stand-in answered none of its predictions</td>
+</tr>
+<tr>
+<td><code>timings.csv</code></td>
+<td>time per learner for the final models (<code>method</code>, <code>seconds</code>, <code>started</code>, <code>finished</code>)</td>
+<td>13</td>
+<td>always; a resumed run rewrites it with the learners it fitted</td>
+</tr>
+<tr>
+<td><code>stand_in.csv</code></td>
+<td>the stand-in's answers for the results kept in the run folder: tuning, final models, test sets, feature importance</td>
+<td>13 starts it; 14, 15, 18, 19 add to it</td>
+<td>always; gathered into <code>metrics/stand_in_log.csv</code></td>
+</tr>
+<tr>
+<td><code>&lt;file&gt;.partial-&lt;id&gt;</code></td>
+<td>a file cut off while it was written</td>
+<td>any step that writes a file a rerun reads</td>
+<td>only after a run killed during a write; never read, can be deleted</td>
+</tr>
+</tbody>
+</table>
+<h3 id="files-for-preparing-new-samples">Files for preparing new samples<a class="headerlink" href="#files-for-preparing-new-samples" title="Permanent link">&para;</a></h3>
+<p><strong>Table 5.</strong> Files that describe how the training table was prepared, for aligning new
+samples.</p>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>holds</th>
+<th>written by</th>
+<th>written when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>feature_name_map.csv</code></td>
+<td><code>feature_original</code> (the taxon name), <code>feature_model</code> (the models' column name), <code>renamed</code> (whether they differ), <code>feature_label</code> (the figures' label: the name; at ASV level the ID and the last two named ranks)</td>
+<td>05 Import Data</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>reference_features.csv</code></td>
+<td><code>feature_model</code>: every taxon of the table before selection</td>
+<td>08 Normalize Abundances</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>normalization.json</code></td>
+<td><code>normalization</code>, <code>pseudocount</code>, <code>relative_to</code>, <code>tax_level</code>, <code>n_features</code>, <code>n_samples</code></td>
+<td>08</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>calibration.json</code></td>
+<td>the Platt correction: <code>intercept</code>, <code>slope</code>, <code>cut</code>, <code>raw_threshold</code>, <code>model</code>, <code>positive_class</code>, <code>fitted_on</code>, <code>n</code></td>
+<td>14 Benchmark</td>
+<td>binary target and <code>preprocessing.calibration: platt</code>, the default (the three demo configs set <code>none</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>To apply the correction: calibrated p = plogis(<code>intercept</code> + <code>slope</code> × qlogis(p)); the
+sample is positive when the calibrated p is at least <code>cut</code> (the positive class's training
+frequency under the default decision rule, 0.5 otherwise).</p>
+<h3 id="metrics-the-benchmark">metrics/: the benchmark<a class="headerlink" href="#metrics-the-benchmark" title="Permanent link">&para;</a></h3>
+<p><strong>Table 6.</strong> The out-of-fold scores of each learner.</p>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>holds</th>
+<th>written by</th>
+<th>written when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>benchmark_metrics.csv</code></td>
+<td>the headline: per learner, the mean of each score over the outer folds; picks the best learner (balanced accuracy, then the lower log-loss on a tie). <code>stand_in_folds</code>: outer folds in which the stand-in answered for the test part (0 = never; <code>NA</code> = a fold has no record)</td>
+<td>17 Save Metrics</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>benchmark_metrics_spread.csv</code></td>
+<td>per learner and score: <code>mean</code>, <code>sd</code> (across the outer folds), <code>n_folds</code></td>
+<td>14 Benchmark</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>oof_metrics.csv</code></td>
+<td>per learner: <code>n</code> (out-of-fold predictions) and the same scores, computed once on all folds' predictions pooled</td>
+<td>14</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>fold_metrics.csv</code></td>
+<td>per learner and outer fold: scores, <code>n_test</code>, <code>class_counts</code>, <code>stand_in</code></td>
+<td>14</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>lodo_metrics.csv</code></td>
+<td>the same rows labelled with the held-out group(s)</td>
+<td>14</td>
+<td><code>dataset.group</code> is set; a rerun without it removes the file</td>
+</tr>
+<tr>
+<td><code>oof_predictions.csv</code></td>
+<td>every tested sample's out-of-fold prediction by every learner (Table 10)</td>
+<td>14</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>per_class_recall_oof.csv</code></td>
+<td>recall per class and learner, and what each class is confused with (Table 16)</td>
+<td>14</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>predictions.csv</code></td>
+<td>the best learner's out-of-fold predictions, one row per sample (Table 10)</td>
+<td>14</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>final_features.csv</code></td>
+<td><code>method</code>, <code>feature</code>: the taxa each final model saw after its preprocessing (model column names)</td>
+<td>14</td>
+<td>at least one final model has a list</td>
+</tr>
+<tr>
+<td><code>selected_features.csv</code></td>
+<td><code>feature</code>: the taxa feature selection kept for the final models</td>
+<td>11 Feature Selection</td>
+<td><code>preprocessing.selecting: true</code></td>
+</tr>
+<tr>
+<td><code>feature_selection_stability.csv</code></td>
+<td><code>scope</code>, <code>jaccard</code>: overlap of the taxa sets the ensemble selected (1 = always the same)</td>
+<td>11</td>
+<td>selection ran on 10 or fewer training samples (ensemble mode)</td>
+</tr>
+<tr>
+<td><code>stand_in_log.csv</code></td>
+<td>every answer of the stand-in: <code>method</code>, <code>where</code>, <code>answered</code>, <code>cause</code></td>
+<td>14, 15, 18, 19</td>
+<td>always; a header line only when it never answered</td>
+</tr>
+<tr>
+<td><code>timings.csv</code></td>
+<td><code>stage</code>, <code>method</code>, <code>seconds</code>, <code>started</code>, <code>finished</code>, <code>minutes</code>: the final models, every outer fold and the outer loop as a whole</td>
+<td>14</td>
+<td>always</td>
+</tr>
+</tbody>
+</table>
+<p>In <code>fold_metrics.csv</code> and <code>lodo_metrics.csv</code>, <code>iteration</code> is mlr3's fold number, not the
+group; <code>class_counts</code> reads like <code>Diseased=8; Healthy=8</code>; <code>heldout_group</code> (grouped runs)
+is <code>heldout_dataset</code> in <code>lodo_metrics.csv</code>; <code>task_id</code> is always <code>backend</code>;
+<code>resampling_id</code> is mlr3's scheme (<code>loo</code> under <code>lodo</code>). Score columns have spaces
+(<code>balanced accuracy</code>, <code>pr auc</code>): read them with <code>read.csv(check.names = FALSE)</code> or readr.</p>
+<p><code>stand_in</code> is <code>none</code>, <code>all samples</code>, <code>samples without probabilities</code> (some or all
+samples came back without probabilities) or <code>not recorded</code> (predictions saved without a
+record). <code>where</code> in <code>stand_in_log.csv</code> is <code>tuning</code>, <code>final model</code>,
+<code>outer fold &lt;n&gt;, test part</code>, <code>outer fold &lt;n&gt;, tuning</code> (nested runs), <code>test set</code>,
+<code>external test set</code> or <code>importance</code>. A rerun with <code>learner_fallback: false</code> into a folder
+once run with it on still lists the answers in the tuning and fold predictions it reuses.</p>
+<h3 id="metrics-test-sets">metrics/: test sets<a class="headerlink" href="#metrics-test-sets" title="Permanent link">&para;</a></h3>
+<p><strong>Table 7.</strong> Scores on the internal and the external test set.</p>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>holds</th>
+<th>written by</th>
+<th>written when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test_metrics.csv</code></td>
+<td>scores of every learner's final model on the internal test set</td>
+<td>17 Save Metrics</td>
+<td><code>evaluation.test_split</code> &gt; 0</td>
+</tr>
+<tr>
+<td><code>test_predictions.csv</code>, <code>test_metrics_by_group.csv</code>, <code>per_class_recall_test.csv</code></td>
+<td>predictions, scores per group, recall per class on that set</td>
+<td>15 Prediction</td>
+<td>the same</td>
+</tr>
+<tr>
+<td><code>external_predictions.csv</code></td>
+<td>probabilities and quality columns for every external sample (Table 10)</td>
+<td>18 External Test Set</td>
+<td><code>input.test_*</code> set</td>
+</tr>
+<tr>
+<td><code>external_test_metrics.csv</code>, <code>_by_group.csv</code></td>
+<td>scores on the scoreable external samples, overall and per <code>input.test_group</code></td>
+<td>18</td>
+<td>two or more scoreable samples; <code>_by_group</code> with <code>test_group</code></td>
+</tr>
+<tr>
+<td><code>external_test_metrics_ci.csv</code></td>
+<td>bootstrap 95 % interval per score: <code>estimate</code>, <code>ci_low</code>, <code>ci_high</code>, <code>n_boot_valid</code> (resamples in which the score was defined)</td>
+<td>18</td>
+<td>as <code>external_test_metrics.csv</code></td>
+</tr>
+<tr>
+<td><code>per_class_recall_external.csv</code></td>
+<td>recall per class on the external samples</td>
+<td>18</td>
+<td>one or more scoreable samples</td>
+</tr>
+<tr>
+<td><code>external_calibration.csv</code></td>
+<td>balanced accuracy at the raw and at the calibrated cut</td>
+<td>18</td>
+<td>binary target with Platt scaling</td>
+</tr>
+</tbody>
+</table>
+<p>The internal test set's intervals are the <code>ci_low</code> and <code>ci_high</code> columns of
+<code>performance_metrics_long.csv</code> and <code>test_metrics_ci</code> in <code>performance_metrics.rds</code>. A
+rerun that reaches step 18 removes the external files and writes them again; files it
+does not write this time are gone.</p>
+<h3 id="metrics-combined-tables">metrics/: combined tables<a class="headerlink" href="#metrics-combined-tables" title="Permanent link">&para;</a></h3>
+<p><strong>Table 8.</strong> The tables step 17 Save Metrics joins for the report and the wrapper.</p>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>holds</th>
+<th>written when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>performance_metrics_long.csv</code></td>
+<td>one row per learner, data split and score (Table 9); the file the wrapper stacks</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>performance_metrics_wide.csv</code></td>
+<td>the same, one column per score</td>
+<td>always</td>
+</tr>
+<tr>
+<td><code>performance_metrics.rds</code></td>
+<td>six tables: <code>benchmark_metrics</code>, <code>benchmark_spread</code>, <code>test_metrics</code>, <code>test_metrics_ci</code>, <code>performance_metrics_wide</code>, <code>performance_metrics_long</code></td>
+<td>always (<code>test_*</code> empty without an internal test set)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Table 9.</strong> The columns of <code>performance_metrics_long.csv</code>; the pooled scores of
+<code>oof_metrics.csv</code> are not in it.</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tax_level</code></td>
+<td>the level's label: ASV, SGB or the rank</td>
+</tr>
+<tr>
+<td><code>tax_level_key</code></td>
+<td>the level as in file names</td>
+</tr>
+<tr>
+<td><code>data_split</code></td>
+<td><code>train_benchmark</code> = mean over the outer folds; <code>test_prediction</code> = internal test set</td>
+</tr>
+<tr>
+<td><code>target</code></td>
+<td>the name of the predicted column, not a class</td>
+</tr>
+<tr>
+<td><code>n_samples</code></td>
+<td>training samples</td>
+</tr>
+<tr>
+<td><code>n_features</code></td>
+<td>taxa the final models use, after selection (amplicon demo: 100)</td>
+</tr>
+<tr>
+<td><code>method</code>, <code>learner_id</code></td>
+<td>the learner's display name (Random Forest) and its value in <code>methods.pick</code> (<code>ranger</code>)</td>
+</tr>
+<tr>
+<td><code>metric</code>, <code>value</code></td>
+<td>the score and its value</td>
+</tr>
+<tr>
+<td><code>sd</code></td>
+<td>standard deviation across the outer folds, benchmark rows only</td>
+</tr>
+<tr>
+<td><code>ci_low</code>, <code>ci_high</code></td>
+<td>bootstrap 95 % interval, internal-test rows only</td>
+</tr>
+</tbody>
+</table>
+<h3 id="per-sample-prediction-files">Per-sample prediction files<a class="headerlink" href="#per-sample-prediction-files" title="Permanent link">&para;</a></h3>
+<p><strong>Table 10.</strong> The four per-sample prediction files name their columns differently; this
+table is for scripts that read them.</p>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>one row per</th>
+<th>probabilities</th>
+<th>right or wrong</th>
+<th>other columns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>oof_predictions.csv</code>, <code>test_predictions.csv</code></td>
+<td>sample × learner (repeated designs: once per repeat; under <code>subsampling</code>, only samples some outer fold tested)</td>
+<td><code>prob.&lt;class&gt;</code></td>
+<td><code>match</code></td>
+<td><code>method</code>, <code>row_id</code>, <code>Sample</code>, <code>group</code>, <code>truth</code>, <code>response</code></td>
+</tr>
+<tr>
+<td><code>predictions.csv</code></td>
+<td>training sample, best learner only; probabilities averaged over the folds that tested it, a tie between fold labels decided by that mean</td>
+<td><code>prob_positive</code> (binary); none on more classes (<code>mean_response</code> instead)</td>
+<td><code>correct</code></td>
+<td><code>row_ids</code>, <code>truth</code>, <code>fold_response</code>, <code>response</code>, <code>Sample</code></td>
+</tr>
+<tr>
+<td><code>external_predictions.csv</code></td>
+<td>external sample × learner; a sample with no reads in the reference taxa once, with an empty <code>method</code></td>
+<td><code>prob_&lt;class&gt;</code>; with Platt, <code>prob_&lt;positive&gt;_calibrated</code> and <code>response_calibrated</code> for the best learner</td>
+<td>none: compare <code>label</code> with <code>response</code>; <code>scoreable</code> marks the rows that count</td>
+<td>quality columns <code>reads_at_rank</code>, <code>reads_in_reference</code>, <code>pct_reads_in_reference</code>, <code>below_training_min_depth</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="metrics-feature-importance">metrics/: feature importance<a class="headerlink" href="#metrics-feature-importance" title="Permanent link">&para;</a></h3>
+<p><strong>Table 11.</strong> The importance files of step 19 Feature Importance.</p>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>holds</th>
+<th>written when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>shap_values.csv</code></td>
+<td>one row per explained sample × taxon × class: <code>phi</code> (the SHAP value), <code>phi.var</code> (variance of the sampled contributions <code>phi</code> averages), <code>feature.value</code>, <code>raw_count</code>, <code>proportion</code>, <code>value_model</code> (the value the model saw), <code>sample_id</code>, <code>row_id</code>, <code>Sample</code></td>
+<td><code>importance.method: shap</code>, or <code>perm</code> on an <code>mlp</code> or <code>tabpfn</code> best learner</td>
+</tr>
+<tr>
+<td><code>shap_importance.csv</code></td>
+<td>the global ranking: <code>mean_abs_phi</code>, the mean absolute SHAP value per taxon</td>
+<td>the same</td>
+</tr>
+<tr>
+<td><code>shap_class_contributions.csv</code></td>
+<td>one row per taxon × class: <code>mean_phi</code>, <code>mean_abs_phi</code>, <code>direction_rho</code> (Spearman correlation between <code>value_model</code> and the SHAP value; <code>NA</code> when either does not vary, or the taxon has no reads in any explained sample), <code>direction</code> (<code>more of it: higher P(class)</code>, <code>more of it: lower P(class)</code>, or <code>no variation</code> when <code>direction_rho</code> is <code>NA</code>)</td>
+<td>the same</td>
+</tr>
+<tr>
+<td><code>permutation_importance.csv</code></td>
+<td>permutation importance per taxon</td>
+<td><code>importance.method: perm</code> and the best learner is not <code>mlp</code> or <code>tabpfn</code></td>
+</tr>
+</tbody>
+</table>
+<p>How to read <code>mean_abs_phi</code> and <code>direction</code>:
+<a href="../../workflow/importance/#the-per-class-figure">The per-class figure</a>. A rerun that
+reaches step 19 removes these files and writes them again; <code>&lt;learner&gt;_shap_values.rds</code>
+is read back when it still fits (Table 13).</p>
+<h3 id="figures">figures/<a class="headerlink" href="#figures" title="Permanent link">&para;</a></h3>
+<p><strong>Table 12.</strong> Print copies in <code>figures/</code>: each a PNG (300 dpi; 10 × 6.5 in, except
+<code>importance_by_class</code>, 11 in wide and taller with more classes) and, when the R package
+svglite is installed (it is in the image), an SVG.</p>
+<table>
+<thead>
+<tr>
+<th>file stem</th>
+<th>report section</th>
+<th>written when</th>
+<th>shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>per_group_balanced_accuracy</code></td>
+<td>14 Benchmark</td>
+<td><code>dataset.group</code> is set; a rerun without it removes the figure</td>
+<td>balanced accuracy per held-out group, or per outer fold under grouped <code>cv</code>; one panel per learner</td>
+</tr>
+<tr>
+<td><code>out_of_fold_by_class</code></td>
+<td>14 Benchmark</td>
+<td>always</td>
+<td>share predicted right and wrong per true class and learner</td>
+</tr>
+<tr>
+<td><code>calibration_curve</code></td>
+<td>14 Benchmark</td>
+<td>binary target</td>
+<td>binned out-of-fold P(positive) of the best learner against the observed share</td>
+</tr>
+<tr>
+<td><code>internal_test_by_class</code></td>
+<td>15 Prediction</td>
+<td><code>evaluation.test_split</code> &gt; 0</td>
+<td>as <code>out_of_fold_by_class</code>, on the internal test set</td>
+</tr>
+<tr>
+<td><code>importance_shap</code> or <code>importance_perm</code></td>
+<td>19 Feature Importance</td>
+<td><code>importance.method</code> not <code>none</code></td>
+<td>mean |SHAP| per taxon, or the permutation importance; at most the 30 strongest taxa (the CSV keeps all)</td>
+</tr>
+<tr>
+<td><code>importance_by_class</code></td>
+<td>19 Feature Importance</td>
+<td>SHAP ran</td>
+<td>the strongest taxa, coloured by direction: 10 for the positive class on a binary target, 5 per class (one panel each) otherwise</td>
+</tr>
+</tbody>
+</table>
+<p>The other report figures (PCA, t-SNE, class distribution, the per-fold boxplot, score
+bars, ROC, the external-set figures) exist only as <code>report_parts/&lt;step&gt;/fig_NN.png</code>, in
+the order a step draws them
+(<a href="../../getting-started/interactive/">Run it step by step</a> lists them).</p>
+<h3 id="report_parts">report_parts/<a class="headerlink" href="#report_parts" title="Permanent link">&para;</a></h3>
+<p>One folder per step (for example <code>report_parts/14_benchmark/</code>), saved by the step runner
+for the report:</p>
+<ul>
+<li><code>output.txt</code>: the step's log: printed text, <code>[figure NN]</code> where a figure was drawn,
+  R's messages (<code>Message: …</code>) and warnings (<code>Warning: …</code>), and any error (<code>Error: …</code>).</li>
+<li><code>output.rds</code>: the text and figure list the report reads.</li>
+<li><code>fig_01.png</code>, <code>fig_02.png</code>, …: the step's figures, 300 dpi.</li>
+</ul>
+<p>A rerun replaces the folder once step 03 has run. A run by hand saves nothing here.</p>
+<h2 id="what-a-rerun-reuses">What a rerun reuses<a class="headerlink" href="#what-a-rerun-reuses" title="Permanent link">&para;</a></h2>
+<p>A rerun into the same run folder (same date, id, version, target and level) reuses what
+the earlier run saved, after checking that it was made from the same data and design;
+change <code>dataset.version</code> for a fresh folder.
+Before any level runs, the wrapper also stops when another run holds the run folder
+(<code>&lt;run folder&gt;.lock</code>), or when an earlier run left files in <code>output.dir</code> that your user
+cannot change.</p>
+<p><strong>Table 13.</strong> What a rerun into the same run folder does with each saved file, and what
+it checks first.</p>
+<table>
+<thead>
+<tr>
+<th>saved file</th>
+<th>a rerun …</th>
+<th>checked first; a mismatch stops the run</th>
+<th>to compute it again</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>input_record.csv</code> (step 03)</td>
+<td>compares this run's record with the saved one, when the folder holds saved models or <code>outer_fold_*/</code> folders</td>
+<td>the md5 of the training files; <code>dataset.group</code>, <code>execution.seed</code>, <code>evaluation.test_split</code>; in <code>preprocessing</code>: <code>min_samples_per_class</code>, <code>samples_to_keep</code>, <code>feat_to_keep</code>, <code>normalization</code>, <code>pseudocount</code>, <code>relative_to</code>, <code>filtering</code>, <code>selecting</code>, <code>smote</code>, <code>smote_imbalance_threshold</code>. Step 03 names each difference and changes nothing</td>
+<td>a new run folder, or delete the saved models and the <code>outer_fold_*/</code> folders</td>
+</tr>
+<tr>
+<td><code>&lt;learner&gt;_tuned_instance.rds</code> (step 13; nested runs also in <code>outer_fold_NN/</code>)</td>
+<td>reuses the tuning: no new search. A learner stopped during its search left no archive and is tuned again</td>
+<td>the inner folds the settings give now (scheme, count, repeats, grouping): step 09, again in steps 13 and 14; the data of the tuning (samples, class labels, groups, taxon values) and the class order (<code>dataset.positive_class</code>): steps 13 and 14</td>
+<td>delete it with the model and the <code>outer_fold_*/</code> folders, or a new run folder</td>
+</tr>
+<tr>
+<td><code>&lt;learner&gt;_tuned_learner.rds</code> (step 13)</td>
+<td>reuses the model when its tuning finished; otherwise, or when the model is missing, refits the chosen setting from the archive, with no new search</td>
+<td>TabPFN, step 13: a model saved by 1.6.0 or earlier, or unreadable, is refitted (no stop). Other learners: step 14 stops if it cannot read the file</td>
+<td>delete it: step 13 refits it from the saved tuning</td>
+</tr>
+<tr>
+<td><code>outer_fold_NN/predictions_&lt;learner&gt;.rds</code>, with the fold's <code>stand_in.csv</code> and <code>design.csv</code> (step 14)</td>
+<td>skips the fold when every picked learner's predictions are there (log: <code>predictions found on disk, fold skipped</code>); after a learner is added, every fold is computed again, the earlier learners refitted from their saved models with the same numbers; a nested fold cut off halfway refits the finished learners from their saved models</td>
+<td>the same held-out samples; the same <code>evaluation.nested</code>; the data fingerprint and class order in <code>design.csv</code> (a fold without them stops); nested: the same inner folds. A fold without a stand-in record gives a warning and <code>not recorded</code></td>
+<td>delete the fold's folder; a new run folder when samples moved between folds</td>
+</tr>
+<tr>
+<td><code>&lt;learner&gt;_shap_values.rds</code> (step 19)</td>
+<td>reads the values back</td>
+<td>the model, the explained samples, the SHAP settings, the seed and the package versions; a training probability that differs by more than 1e-6. A change recomputes them, with a note (no stop)</td>
+<td>nothing to do</td>
+</tr>
+<tr>
+<td><code>timings.csv</code> (run folder and folds)</td>
+<td>rewrites it with the learners fitted now; leaves it as it is when it fits none</td>
+<td>-</td>
+<td>-</td>
+</tr>
+<tr>
+<td><code>stand_in.csv</code> (run folder)</td>
+<td>starts it afresh in step 13</td>
+<td>-</td>
+<td>-</td>
+</tr>
+<tr>
+<td><code>report_parts/</code></td>
+<td>never reuses it: removed and written again once step 03 has run</td>
+<td>-</td>
+<td>-</td>
+</tr>
+<tr>
+<td>cFMD <code>manifest.rds</code> and downloads under <code>input.cfmd.cache_dir/&lt;release&gt;/</code> (step 03)</td>
+<td>reuses each download whose hash matches the release; asks GitHub first, falls back to the manifest when it cannot be reached; rebuilds an unreadable manifest from GitHub</td>
+<td>the release's file hashes; a damaged file is downloaded again, with a note</td>
+<td>nothing to do</td>
+</tr>
+<tr>
+<td><code>&lt;file&gt;.partial-&lt;id&gt;</code></td>
+<td>never reads it</td>
+<td>-</td>
+<td>delete it</td>
+</tr>
+</tbody>
+</table>
+<p>Every file a rerun reads back is written under a temporary name and renamed once
+complete, so a run stopped during a write leaves the earlier file or none.</p>
+<p>Settings outside these checks are not compared, and the saved results are reused:
+<code>methods.*</code>, <code>importance.*</code>, <code>input.test_*</code>, <code>output.*</code>, <code>visualization.*</code>, the TabPFN
+runtime and the thread counts, <code>calibration</code>, <code>prior_correction</code>, <code>fast_tuning</code>,
+<code>tuning_selection</code>, <code>term_min</code> and <code>learner_fallback</code>. Change <code>dataset.version</code> whenever
+you change one of them. A run folder made by TabFlux 1.6.0 or earlier cannot be resumed:
+its saved folds have no record of their data, and the rerun stops. The stop messages:
+<a href="../../troubleshooting/#caching-and-reruns">Caching and reruns</a>.</p>
+<h2 id="the-multi-level-folder">The multi-level folder<a class="headerlink" href="#the-multi-level-folder" title="Permanent link">&para;</a></h2>
+<p>How the wrapper builds it: <a href="../../workflow/structure/#how-a-run-flows">How a run flows</a>.</p>
+<p><strong>Table 14.</strong> The files of <code>&lt;date&gt;_&lt;id&gt;_&lt;version&gt;_multi_tax_results/</code>; the manifest's
+paths are relative to this folder.</p>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>performance_metrics_all_tax_levels.csv</code> / <code>.rds</code></td>
+<td>every level's <code>performance_metrics_long.csv</code> stacked</td>
+</tr>
+<tr>
+<td><code>fold_metrics_all_tax_levels.csv</code></td>
+<td>every level's fold rows stacked, <code>tax_level</code> and <code>tax_level_key</code> in front, <code>stand_in</code> included</td>
+</tr>
+<tr>
+<td><code>lodo_metrics_all_tax_levels.csv</code> / <code>.png</code> / <code>.svg</code></td>
+<td>with <code>dataset.group</code> only: the per-group rows stacked, and the per-group figure (its subtitle says whether the estimates are nested)</td>
+</tr>
+<tr>
+<td><code>lodo_metrics_all_tax_levels_wide.csv</code></td>
+<td>with <code>dataset.group</code> only: <code>method</code>, <code>metric</code>, <code>heldout_dataset</code>, <code>n_test</code>, then one column per level in config order. One block per learner and score (balanced accuracy, and AUC on binary targets): a row per outer fold and a <code>mean</code> row, the plain mean of the rows</td>
+</tr>
+<tr>
+<td><code>multi_tax_run_manifest.csv</code></td>
+<td><code>tax_level</code>, <code>tax_level_key</code>, and each level's metrics, run folder and report: <code>../&lt;run folder&gt;/metrics/performance_metrics_long.csv</code>, <code>../&lt;run folder&gt;</code>, <code>../tabflux_&lt;version&gt;_&lt;level&gt;.html</code></td>
+</tr>
+</tbody>
+</table>
+<p>In the wide table a row joins the levels only where their folds held out the same
+groups. A fold that held out several groups is labelled <code>fold &lt;i&gt; (&lt;k&gt; groups)</code> (the
+long CSV keeps the full list); a group held out alone in more than one fold is
+<code>&lt;group&gt; (fold &lt;i&gt;)</code>; <code>[&lt;level&gt;]</code> after a label marks a fold that only the levels named
+drew.</p>
+<p>Every wrapper run with the same date, id and version writes into this folder: it
+replaces an earlier run's tables after its last level, with a note at the start, and a
+stopped wrapper leaves it empty or with the earlier tables. Runs with different targets
+need their own <code>dataset.version</code> to keep both.</p>
+<h2 id="metrics">Metrics<a class="headerlink" href="#metrics" title="Permanent link">&para;</a></h2>
+<figure><button class="tf-open" popovertarget="large-figure-1"><img alt="Flow diagram: the saved fold predictions split into two routes. Route A scores each outer fold and averages; route B pools all folds' predictions and scores them once. Each route ends in the metrics files named in the caption; step 17 and the wrapper combine route A's tables." loading="lazy" src="../../assets/diagrams/output-metric-tables.svg" width="720" />
+</button><br />
+<figcaption>Figure 1. Where the score tables come from. Route A (left) scores each
+  outer fold (<code>fold_metrics.csv</code>; <code>lodo_metrics.csv</code> if grouped)
+  and averages per learner (<code>benchmark_metrics.csv</code>, spread in
+  <code>benchmark_metrics_spread.csv</code>). Route B (right) pools the folds'
+  predictions (<code>oof_predictions.csv</code>) and scores them once
+  (<code>oof_metrics.csv</code>, <code>per_class_recall_oof.csv</code>);
+  <code>predictions.csv</code> gives <code>calibration.json</code> (binary target,
+  <code>calibration: platt</code>). Dashed boxes: files
+  only some runs write. Bottom: step 17 and the wrapper combine route A and the internal
+  test set only. Drawn from steps 14 and 17, TabFlux 1.7.0. The routes agree on balanced
+  accuracy for certain only when every fold holds the same number of samples of each
+  class (<a href="#reading-the-per-class-table">Reading the per-class table</a>).</figcaption>
+</figure><div class="tf-full" id="large-figure-1" popover="auto" data-search-exclude><button class="tf-close" popovertarget="large-figure-1" autofocus>✕ Close</button><img alt="Flow diagram: the saved fold predictions split into two routes. Route A scores each outer fold and averages; route B pools all folds' predictions and scores them once. Each route ends in the metrics files named in the caption; step 17 and the wrapper combine route A's tables." loading="lazy" src="../../assets/diagrams/output-metric-tables.svg" />
+</div>
+<p><strong>Table 15.</strong> The scores, as named in the CSV files: nine on binary targets, three
+(accuracy, balanced accuracy, log-loss) on more classes, plus fairness gaps with
+<code>dataset.pta</code> on a binary target.</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>what it measures</th>
+<th>range and reference values</th>
+<th>targets</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>accuracy</code></td>
+<td>share of samples labelled correctly</td>
+<td>0–1, higher is better; always naming the largest class scores that class's share</td>
+<td>all</td>
+</tr>
+<tr>
+<td><code>balanced accuracy</code></td>
+<td>mean of the per-class recalls (<a href="../../workflow/evaluation/#what-gets-reported">What gets reported</a>)</td>
+<td>0–1, higher is better; chance = 1 / number of classes (0.500 for two)</td>
+<td>all</td>
+</tr>
+<tr>
+<td><code>logloss</code></td>
+<td>mean of -ln(probability given to the true class)</td>
+<td>0 = certain and right, lower is better; equal probabilities give ln(number of classes), 0.693 for two</td>
+<td>all</td>
+</tr>
+<tr>
+<td><code>precision</code>, <code>recall</code>, <code>specificity</code>, <code>f1</code></td>
+<td>share of predicted positives that are positive; share of positives found; share of negatives found; harmonic mean of precision and recall</td>
+<td>0–1, higher is better</td>
+<td>binary</td>
+</tr>
+<tr>
+<td><code>auc</code></td>
+<td>chance that a random positive sample gets a higher P(positive) than a random negative one (<a href="https://doi.org/10.1016/j.patrec.2005.10.010">Fawcett 2006</a>)</td>
+<td>0.5 = random ranking, 1 = perfect</td>
+<td>binary</td>
+</tr>
+<tr>
+<td><code>pr auc</code></td>
+<td>area under the precision-recall curve</td>
+<td>a random ranking scores about the share of positives (<a href="https://doi.org/10.1371/journal.pone.0118432">Saito and Rehmsmeier 2015</a>), 0.500 in the amplicon demo</td>
+<td>binary</td>
+</tr>
+<tr>
+<td><code>fairness fpr gap</code>, <code>fairness tpr gap</code>, <code>fairness balanced accuracy gap</code></td>
+<td>false-positive rate, true-positive rate, balanced accuracy: highest minus lowest <code>dataset.pta</code> group</td>
+<td>0 = equal, lower is better; <code>NA</code> with fewer than two groups</td>
+<td>binary with <code>dataset.pta</code></td>
+</tr>
+</tbody>
+</table>
+<p>The binary scores other than accuracy, balanced accuracy and log-loss refer to the
+positive class (<code>dataset.positive_class</code>, <a href="../configuration/#dataset">Configuration</a>).
+Fairness gaps are in <code>benchmark_metrics.csv</code> and <code>oof_metrics.csv</code>, computed once per
+learner on the pooled out-of-fold predictions (so without SD), and in
+<code>test_metrics.csv</code>; not per fold, not on the external test set. A <code>dataset.pta</code> group
+counts only with at least 5 distinct samples of the class involved; step 14 notes the
+groups left out. No shipped configuration sets <code>dataset.pta</code>.</p>
+<p>The metric tables do not say whether the estimate is nested: the report's Define Task
+section prints the design (<code>Evaluation design: …</code>), and each <code>outer_fold_NN/design.csv</code>
+records it. Fold scores carry a standard deviation, test sets a bootstrap 95 % interval
+(<a href="../../workflow/evaluation/#what-gets-reported">What gets reported</a>).</p>
+<h2 id="reading-the-per-class-table">Reading the per-class table<a class="headerlink" href="#reading-the-per-class-table" title="Permanent link">&para;</a></h2>
+<p><code>per_class_recall_oof.csv</code> splits balanced accuracy into the per-class recalls
+(<code>per_class_recall_test.csv</code> and <code>per_class_recall_external.csv</code>: the test sets).</p>
+<p><strong>Table 16.</strong> <code>metrics/per_class_recall_oof.csv</code> of the amplicon demo (PRJNA562911,
+genus), TabFlux 1.7.0.</p>
+<table>
+<thead>
+<tr>
+<th>class</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">TabPFN</th>
+<th style="text-align: right;">Random Forest</th>
+<th>confused_with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Diseased</td>
+<td style="text-align: right;">72</td>
+<td style="text-align: right;">0.806</td>
+<td style="text-align: right;">0.819</td>
+<td>Healthy</td>
+</tr>
+<tr>
+<td>Healthy</td>
+<td style="text-align: right;">72</td>
+<td style="text-align: right;">0.792</td>
+<td style="text-align: right;">0.778</td>
+<td>Diseased</td>
+</tr>
+<tr>
+<td>mean (pooled balanced accuracy)</td>
+<td style="text-align: right;">144</td>
+<td style="text-align: right;">0.799</td>
+<td style="text-align: right;">0.799</td>
+<td>confusions shown for TabPFN</td>
+</tr>
+</tbody>
+</table>
+<p>Columns: <code>n</code> is the class's samples in the pooled out-of-fold set. Each learner column
+holds the recall (share of the class's samples predicted as that class, 0–1).
+<code>confused_with</code> gives up to two classes the reference learner put them in, most frequent
+first; the reference learner has the highest mean recall, the first learner column on a
+tie (here both have 0.799). Rows run from the reference learner's best class to its
+worst; the last row is the mean of the recalls, with <code>n</code> = all samples.</p>
+<p>The mean row is the pooled balanced accuracy of <code>oof_metrics.csv</code>, not the fold mean of
+<code>benchmark_metrics.csv</code>. The two agree for certain only when every fold holds the same
+number of samples of each class; when and why they differ:
+<a href="../../workflow/evaluation/#what-gets-reported">What gets reported</a>.</p>
+<p>A recall of 0.000 does not mean the model never emits that class: check
+<code>oof_predictions.csv</code> before describing a class as unused.</p>
+<h2 id="reusing-a-saved-model">Reusing a saved model<a class="headerlink" href="#reusing-a-saved-model" title="Permanent link">&para;</a></h2>
+<p>The simplest way to score new samples is an external test set (<code>input.test_*</code>,
+<a href="../../getting-started/your-data/#the-external-test-set">The external test set</a>): step 18
+aligns and normalises them as below, predicts them with the final models, and applies the
+decision rule and Platt scaling. To use a saved model directly, in R:</p>
+<div class="highlight"><pre><span></span><code><span class="nf">library</span><span class="p">(</span><span class="n">mlr3</span><span class="p">)</span>
+<span class="nf">library</span><span class="p">(</span><span class="n">mlr3pipelines</span><span class="p">)</span>
+<span class="nf">library</span><span class="p">(</span><span class="n">mlr3learners</span><span class="p">)</span>
+<span class="nf">library</span><span class="p">(</span><span class="n">mlr3fselect</span><span class="p">)</span><span class="w">      </span><span class="c1"># the saved model's task needs it</span>
+<span class="c1"># library(mlr3fairness)   # only for a run with dataset.pta</span>
+<span class="n">learner</span><span class="w"> </span><span class="o">&lt;-</span><span class="w"> </span><span class="nf">readRDS</span><span class="p">(</span><span class="s">"&lt;run folder&gt;/ranger_tuned_learner.rds"</span><span class="p">)</span>
+<span class="n">pred</span><span class="w"> </span><span class="o">&lt;-</span><span class="w"> </span><span class="n">learner</span><span class="o">$</span><span class="nf">predict_newdata</span><span class="p">(</span><span class="n">new_table</span><span class="p">)</span>
+<span class="n">pred</span><span class="o">$</span><span class="n">prob</span>
+</code></pre></div>
+<ul>
+<li><strong>Columns.</strong> Rename the taxa with <code>feature_name_map.csv</code> (<code>feature_original</code> to
+  <code>feature_model</code>), add every missing taxon of <code>reference_features.csv</code> as 0 reads, and
+  normalise over all reference taxa with the settings in <code>normalization.json</code>
+  (<a href="../../workflow/data-preparation/#depth-normalisation">Depth normalisation</a>). Extra
+  columns are ignored.</li>
+<li><strong>Labels.</strong> <code>predict_newdata()</code> gives the largest-probability label; TabFlux's tables
+  use the default decision rule (<code>evaluation.prior_correction: true</code>,
+  <a href="../../workflow/evaluation/#which-category-is-predicted">Which category is predicted</a>).
+  Platt scaling for the best learner: Table 5.</li>
+<li><strong>Learners.</strong> <code>mlp</code> is saved packed: call <code>learner$unmarshal()</code> first. A saved TabPFN
+  holds no fitted model and must be refitted on the training samples, as step 15 does.
+  Run it in the image for the same package versions.</li>
+</ul>
+<h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Fawcett T (2006). An introduction to ROC analysis. <em>Pattern Recognition Letters</em>
+   27(8):861–874. <a href="https://doi.org/10.1016/j.patrec.2005.10.010">https://doi.org/10.1016/j.patrec.2005.10.010</a></li>
+<li>Saito T, Rehmsmeier M (2015). The precision-recall plot is more informative than the
+   ROC plot when evaluating binary classifiers on imbalanced datasets. <em>PLOS ONE</em>
+   10(3):e0118432. <a href="https://doi.org/10.1371/journal.pone.0118432">https://doi.org/10.1371/journal.pone.0118432</a></li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.indexes", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

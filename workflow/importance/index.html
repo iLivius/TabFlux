@@ -1,0 +1,2197 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Machine-learning classification of microbial community profiles — grouped and nested evaluation, TabPFN and random forests, container-first">
+      
+      
+        <meta name="author" content="Livio Antonielli">
+      
+      
+        <link rel="canonical" href="https://ilivius.github.io/TabFlux/workflow/importance/">
+      
+      
+        <link rel="prev" href="../grouping/">
+      
+      
+        <link rel="next" href="../../reference/configuration/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Explaining a model - TabFlux</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#explaining-a-model" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="TabFlux" class="md-header__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            TabFlux
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Explaining a model
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="TabFlux" class="md-nav__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../../assets/favicon.svg" alt="logo">
+
+    </a>
+    TabFlux
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rationale/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rationale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/your-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/interactive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step by step
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it works
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How it works
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data-preparation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From table to features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learners/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learners and tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../grouping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grouping and fold size
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explaining a model
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explaining a model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-the-method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing the method
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SHAP
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SHAP">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#same-values-on-every-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Same values on every run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-per-class-figure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The per-class figure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cost-and-how-to-bound-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cost, and how to bound it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#permutation-importance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Permutation importance
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-values-do-not-say" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the values do not say
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-the-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the result
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../cfmd/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case study — cFMD
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Case study — cFMD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/running/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparing learners
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    About
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new in 1.7.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/citation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Citation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-the-method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing the method
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SHAP
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SHAP">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#same-values-on-every-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Same values on every run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-per-class-figure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The per-class figure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cost-and-how-to-bound-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cost, and how to bound it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#permutation-importance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Permutation importance
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-values-do-not-say" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the values do not say
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-the-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the result
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/iLivius/TabFlux/edit/main/docs/workflow/importance.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="explaining-a-model">Explaining a model<a class="headerlink" href="#explaining-a-model" title="Permanent link">&para;</a></h1>
+<p><strong>What this page covers.</strong> Step 19 (Feature Importance): which taxa the final model of
+the best learner relies on and, with SHAP, for which class and in which direction; how
+to read the output, what it cannot tell, and what the step costs.</p>
+<p><strong>The problem.</strong> A balanced accuracy says how well a model separates the classes, not
+which taxa it uses. TabPFN and tuned forests give no readable rule, and a forest's own
+impurity importance is unsigned and biased towards features with many distinct values
+(<a href="https://doi.org/10.1186/1471-2105-8-25">Strobl et al. 2007</a>). Shapley values avoid
+both limits but are costly: exact values need every subset of the taxa, so they are
+estimated by sampling, with thousands of
+predictions per explained sample (<a href="https://doi.org/10.1007/s10115-013-0679-x">Štrumbelj and Kononenko
+2014</a>).</p>
+<p><strong>How TabFlux handles it.</strong> Step 19 explains the best learner's final model (<a href="../evaluation/#the-model-you-ship">The model
+you ship</a>) with the iml package (<a href="https://doi.org/10.21105/joss.00786">Molnar et al.
+2018</a>): SHAP values per sample, taxon and class by
+default, or permutation importance (<a href="#choosing-the-method">Choosing the method</a>). Per
+class it reports strength and direction as separate numbers (<a href="#the-per-class-figure">The per-class
+figure</a>). Every draw is seeded, and caps on the explained samples
+and the draws bound the cost (<a href="#same-values-on-every-run">Same values on every run</a>;
+<a href="#cost-and-how-to-bound-it">Cost, and how to bound it</a>).</p>
+<h2 id="choosing-the-method">Choosing the method<a class="headerlink" href="#choosing-the-method" title="Permanent link">&para;</a></h2>
+<p><code>importance.method</code> takes <code>shap</code> (the default), <code>perm</code> (permutation importance) or
+<code>none</code> (skip the step). The wrapper (<code>scripts/run_multi_tax_levels.R</code>) runs every level
+that <code>importance.levels</code> leaves out with <code>none</code>, with a note in that level's report; the
+list applies to every wrapper run, one-level runs included (for a single level, set <code>[]</code>
+or list it). The step is also skipped, with a warning and a record <code>importance</code> in the
+run folder's <code>stand_in.csv</code>, when the majority-class stand-in answers for the best
+model's failed fit: it ignores the taxa, so there is nothing to explain (<a href="../learners/#when-a-fit-or-a-prediction-fails">When a fit or
+a prediction fails</a>).</p>
+<p><strong>Table 1.</strong> What the two methods measure and how.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>SHAP (<code>shap</code>, the default)</th>
+<th>permutation importance (<code>perm</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>what it measures</td>
+<td>how far each taxon moved one sample's predicted probability of each class from the average prediction</td>
+<td>how much the classification error on the training samples rises when one taxon's values are shuffled</td>
+</tr>
+<tr>
+<td>unit and range</td>
+<td>probability, -1 to 1 (0.05 = five percentage points)</td>
+<td>share of misclassified samples; 0 = no reliance, negative = shuffling did not hurt</td>
+</tr>
+<tr>
+<td>per sample, per class, with a direction</td>
+<td>yes, yes, yes</td>
+<td>no: one value per taxon, without direction</td>
+</tr>
+<tr>
+<td>samples used</td>
+<td>up to <code>shap_max_rows</code> training samples, drawn with the run seed (TabPFN: also at most <code>tabpfn_shap_max_rows</code>)</td>
+<td>all training samples</td>
+</tr>
+<tr>
+<td>random draws</td>
+<td><code>shap_sample_size</code> per value (<code>tabpfn_shap_sample_size</code> for TabPFN)</td>
+<td>100 shuffles per taxon; median, with 5th and 95th percentiles</td>
+</tr>
+<tr>
+<td>decision behind it</td>
+<td>none: probabilities</td>
+<td>the most probable class, without the default rule</td>
+</tr>
+<tr>
+<td>learners</td>
+<td>all seven</td>
+<td>the R learners; for <code>mlp</code> and <code>tabpfn</code> step 19 computes SHAP instead, with a warning</td>
+</tr>
+<tr>
+<td>output</td>
+<td>three CSV files in <code>metrics/</code>; figures <code>importance_shap</code>, <code>importance_by_class</code></td>
+<td><code>metrics/permutation_importance.csv</code>; figure <code>importance_perm</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="shap">SHAP<a class="headerlink" href="#shap" title="Permanent link">&para;</a></h2>
+<p>For every explained sample, a SHAP value gives each taxon a share of the difference
+between the model's predicted probability of a class for that sample and the average
+prediction over all training samples (the background): positive when the taxon pushed
+the sample towards the class, negative when away. The value comes from game theory
+(<a href="https://doi.org/10.1515/9781400881970-018">Shapley 1953</a>); SHAP is the name under
+which such values, here estimated by sampling, explain model predictions (<a href="https://doi.org/10.48550/arXiv.1705.07874">Lundberg and
+Lee 2017</a>).</p>
+<p>Only the final model's taxa get values: amplicon demo (PRJNA562911, genus), TabFlux
+1.7.0, 100 of the 906 genera, with feature selection on. The final model never saw a
+test set. For TabPFN, step 19 explains a copy of the final model, refit on the same
+training samples with the same seed and memory-saving settings; if that copy's fit
+fails, nothing is explained.</p>
+<figure><button class="tf-open" popovertarget="large-figure-1"><img alt="Diagram: four boxes from final model to the SHAP table; below, a bar chart of the four strongest genera and a scatter plot of one genus's SHAP values against its abundance, falling from left to right." loading="lazy" src="../../assets/diagrams/shap-per-class.svg" width="720" />
+</button><br />
+<figcaption>Figure 1. From SHAP values to the two summaries. Top: the final TabPFN
+  model and 30 of the 144 training samples, drawn at random; for each, 2 × 25 draws × 100
+  taxa = 5,000 made-up samples, predicted in one model call, give one SHAP value per
+  taxon and class (shap_values.csv). Bottom left: mean |SHAP value| per taxon
+  (shap_importance.csv). Bottom right: Stenotrophomonas and the class Diseased, one point
+  per explained sample; strength = mean |SHAP value| (bar length), direction = sign of
+  the Spearman correlation between the genus's value and its SHAP value (bar colour).
+  Amplicon demo (PRJNA562911, genus), TabFlux 1.7.0. The signed mean of Stenotrophomonas
+  is slightly positive (+0.012) although more of it lowers P(Diseased).</figcaption>
+</figure><div class="tf-full" id="large-figure-1" popover="auto" data-search-exclude><button class="tf-close" popovertarget="large-figure-1" autofocus>✕ Close</button><img alt="Diagram: four boxes from final model to the SHAP table; below, a bar chart of the four strongest genera and a scatter plot of one genus's SHAP values against its abundance, falling from left to right." loading="lazy" src="../../assets/diagrams/shap-per-class.svg" />
+</div>
+<p>The three SHAP tables in <code>metrics/</code> are <code>shap_values.csv</code> (Table 2),
+<code>shap_importance.csv</code> (the global ranking: mean |SHAP| over the explained samples and
+classes; <a href="https://doi.org/10.1038/s42256-019-0138-9">Lundberg et al. 2020</a>) and <code>shap_class_contributions.csv</code>
+(one row per taxon and class, Table 4); columns: <a href="../../reference/output/#metrics">Output files:
+Metrics</a>. The figure <code>importance_shap</code> shows at most the
+30 strongest taxa, with a subtitle naming the full ranking file when taxa are left out.
+Class labels are kept as written, spaces and hyphens included.</p>
+<p><strong>Table 2.</strong> One row of <code>metrics/shap_values.csv</code>: genus Achromobacter, class Diseased,
+in sample SRR10043900. Amplicon demo (PRJNA562911, genus), TabFlux 1.7.0.</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>value</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>feature</code></td>
+<td>Achromobacter</td>
+<td>the taxon (model name)</td>
+</tr>
+<tr>
+<td><code>class</code></td>
+<td>Diseased</td>
+<td>the class whose probability is explained</td>
+</tr>
+<tr>
+<td><code>phi</code></td>
+<td>0.0013</td>
+<td>the SHAP value</td>
+</tr>
+<tr>
+<td><code>phi.var</code></td>
+<td>1.5e-5</td>
+<td>variance of the draws; √(<code>phi.var</code> / draws) is the standard error of <code>phi</code></td>
+</tr>
+<tr>
+<td><code>feature.value</code></td>
+<td>Achromobacter=-6</td>
+<td>iml's label: taxon and the value the model saw</td>
+</tr>
+<tr>
+<td><code>sample_id</code>, <code>row_id</code>, <code>Sample</code></td>
+<td>3, 3, SRR10043900</td>
+<td>position among the training samples, task row, sample name</td>
+</tr>
+<tr>
+<td><code>raw_count</code>, <code>proportion</code></td>
+<td>0, 0</td>
+<td>reads of the taxon in the sample, and their share of its reads at this level</td>
+</tr>
+<tr>
+<td><code>value_model</code></td>
+<td>-6</td>
+<td>the value the model saw: log10(0 + 10⁻⁶) under <code>tss_log</code></td>
+</tr>
+</tbody>
+</table>
+<p>A taxon absent from a sample still gets a SHAP value, because its absence moves the
+prediction. With 25 draws the standard error of this value is about 0.00077
+(√(1.5e-5 / 25)).</p>
+<p>The figures show each taxon under its original name; at ASV level (amplicon sequence
+variant: one exact sequence) they add the last two ranks its taxonomy names, e.g.
+<code>ASV_a0b1f105f827 (f__Comamonadaceae; g__Variovorax)</code>. The CSV files keep the model's
+column names; <code>feature_name_map.csv</code> links model name, original name and figure label.</p>
+<h3 id="same-values-on-every-run">Same values on every run<a class="headerlink" href="#same-values-on-every-run" title="Permanent link">&para;</a></h3>
+<p><strong>Table 3.</strong> What step 19 draws at random, and the seed each draw starts from.</p>
+<table>
+<thead>
+<tr>
+<th>what is drawn</th>
+<th>seed</th>
+<th>consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the samples explained (only when there are more training samples than the cap)</td>
+<td>the run seed</td>
+<td>the same samples on every run</td>
+</tr>
+<tr>
+<td>the refit of the final model, when step 19 refits it (a model read from its <code>.rds</code> file; the TabPFN copy for SHAP)</td>
+<td>the learner's refit seed, derived from run seed + 200, as in step 14</td>
+<td>the same model as the benchmark's</td>
+</tr>
+<tr>
+<td>the draws for one explained sample</td>
+<td>run seed + 400 + the sample's row id</td>
+<td>a value depends only on the model, the data and that sample: not on the other samples, their order or the worker process (a separate R process, Table 5)</td>
+</tr>
+<tr>
+<td>the shuffles of permutation importance</td>
+<td>run seed + 400, then one random stream per taxon</td>
+<td>the scores do not depend on the number of workers</td>
+</tr>
+</tbody>
+</table>
+<p>The raw values are saved in the run folder as <code>&lt;method&gt;_shap_values.rds</code>, with what they
+depend on: training samples and classes, samples explained, draws per value, seed, iml
+version, the model's settings and the versions of the R packages it is built with, and
+its probabilities on the
+training samples (to within 1e-6). A rerun into the same run folder that finds all of
+these unchanged reads the values back, saving TabPFN about one model call per explained
+sample; otherwise, after a retune for instance, they are computed anew. The report says
+which. TabPFN's own code (Python) is not among the versions, so a changed TabPFN shows
+in its probabilities; on a GPU its values repeat only as far as the GPU repeats its
+arithmetic (<a href="../learners/#random-numbers">Random numbers</a>).</p>
+<p>If the majority-class stand-in answered any prediction that SHAP or permutation
+importance made, also in a worker, the report warns and a record <code>importance</code> goes to
+the run folder's <code>stand_in.csv</code> (and so into <code>metrics/stand_in_log.csv</code>); SHAP values
+are then not saved, so the next run computes them again.</p>
+<h3 id="the-per-class-figure">The per-class figure<a class="headerlink" href="#the-per-class-figure" title="Permanent link">&para;</a></h3>
+<p>A SHAP value is measured against the average prediction, so over the explained samples a
+taxon's pushes towards a class and away from it partly cancel: the signed mean
+(<code>mean_phi</code>) is not a direction, and ranking by it hides the strongest taxa. The figure
+and the class table separate strength from direction:</p>
+<ul>
+<li><strong>strength</strong>, <code>mean_abs_phi</code> (bar length): the mean absolute SHAP value, how far the
+  taxon moves the class probability on average, up or down.</li>
+<li><strong>direction</strong>, <code>direction_rho</code> (bar colour): the Spearman correlation (<a href="https://doi.org/10.2307/1412159">Spearman
+  1904</a>), over the explained samples, between the
+  taxon's value as the model saw it (<code>value_model</code>) and its SHAP value for that class.
+  Blue: "more of it: higher P(class)" (ρ ≥ 0); red: "more of it: lower P(class)"
+  (ρ &lt; 0); grey: "no variation", ρ undefined because the taxon's value or its SHAP value
+  is the same in every explained sample, or the taxon has no reads in any.</li>
+</ul>
+<figure><button class="tf-open" popovertarget="large-figure-2"><img alt="Bar chart: ten genera by mean absolute SHAP value for Diseased, red bars for genera whose abundance lowers the probability and blue for those that raise it." loading="lazy" src="../../assets/figures/amplicon_shap_by_class.png" width="720" />
+</button><br />
+<figcaption>Figure 2. The ten genera that move the final TabPFN model's P(Diseased)
+  most. Bar length: mean |SHAP value| over the 30 explained training samples
+  (probability units, up or down). Colour: blue, more of the genus raises P(Diseased);
+  red, it lowers it (sign of the Spearman correlation between the genus's value as the
+  model saw it and its SHAP value). Healthy mirrors this panel and is not drawn.
+  Amplicon demo (PRJNA562911, genus), TabFlux 1.7.0. Stenotrophomonas, the strongest
+  (0.043), lowers P(Diseased) as it becomes more abundant (ρ = -0.81).</figcaption>
+</figure><div class="tf-full" id="large-figure-2" popover="auto" data-search-exclude><button class="tf-close" popovertarget="large-figure-2" autofocus>✕ Close</button><img alt="Bar chart: ten genera by mean absolute SHAP value for Diseased, red bars for genera whose abundance lowers the probability and blue for those that raise it." loading="lazy" src="../../assets/figures/amplicon_shap_by_class.png" />
+</div>
+<p><strong>Table 4.</strong> Strength, direction and signed mean of the five strongest genera for
+Diseased: final TabPFN model, amplicon demo (PRJNA562911, genus), TabFlux 1.7.0
+(<code>metrics/shap_class_contributions.csv</code>).</p>
+<table>
+<thead>
+<tr>
+<th>genus</th>
+<th style="text-align: right;">strength (<code>mean_abs_phi</code>)</th>
+<th style="text-align: right;"><code>direction_rho</code></th>
+<th>direction</th>
+<th style="text-align: right;">signed mean (<code>mean_phi</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stenotrophomonas</td>
+<td style="text-align: right;">0.043</td>
+<td style="text-align: right;">-0.81</td>
+<td>lower</td>
+<td style="text-align: right;">+0.012</td>
+</tr>
+<tr>
+<td>Taibaiella</td>
+<td style="text-align: right;">0.032</td>
+<td style="text-align: right;">0.94</td>
+<td>higher</td>
+<td style="text-align: right;">+0.014</td>
+</tr>
+<tr>
+<td>Variovorax</td>
+<td style="text-align: right;">0.029</td>
+<td style="text-align: right;">-0.94</td>
+<td>lower</td>
+<td style="text-align: right;">+0.011</td>
+</tr>
+<tr>
+<td>Pseudorhodoferax</td>
+<td style="text-align: right;">0.027</td>
+<td style="text-align: right;">-0.93</td>
+<td>lower</td>
+<td style="text-align: right;">+0.0086</td>
+</tr>
+<tr>
+<td>Duganella--other</td>
+<td style="text-align: right;">0.021</td>
+<td style="text-align: right;">-0.93</td>
+<td>lower</td>
+<td style="text-align: right;">+0.0017</td>
+</tr>
+</tbody>
+</table>
+<p>Columns: the value the model saw is here log10 relative abundance; "lower" / "higher" =
+more of the genus lowers / raises P(Diseased). The CSV files write Duganella--other as
+<code>Duganella.other</code> (<code>feature_name_map.csv</code>).</p>
+<p>The signed mean is positive even for genera whose direction is "lower". The 30 explained
+samples hold 20 Diseased and 10 Healthy; their SHAP values for Diseased add up to about
+their predicted P(Diseased) minus the training average, +0.17 on average. So 9 of the
+ten strongest genera have a positive signed mean, whatever their direction.</p>
+<p>On a binary target the class table holds both classes as mirror rows (same
+<code>mean_abs_phi</code>, opposite <code>direction_rho</code>), and the figure draws one panel with the ten
+strongest taxa of the positive class (<code>dataset.positive_class</code>); when that is empty, the
+smaller class, and with balanced classes the alphabetically first. On a multi-class
+target the figure has one panel per class with its five strongest taxa, on a shared x
+axis, so bar lengths compare across panels.</p>
+<h3 id="cost-and-how-to-bound-it">Cost, and how to bound it<a class="headerlink" href="#cost-and-how-to-bound-it" title="Permanent link">&para;</a></h3>
+<p><strong>Table 5.</strong> Where step 19 does its work, by learner and <code>execution.num_threads</code>.</p>
+<table>
+<thead>
+<tr>
+<th>learner and setting</th>
+<th>SHAP</th>
+<th>permutation importance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R learners (<code>ranger</code>, <code>xgboost</code>, <code>glmnet</code>, <code>svm</code>, <code>kknn</code>), <code>num_threads</code> above 1</td>
+<td>min(<code>num_threads</code>, cores, explained samples) worker processes, one thread each; the main R process instead, with a note, when each worker would receive too much</td>
+<td>min(<code>num_threads</code>, cores) worker processes; stops with a message naming <code>execution.future_globals_max_gb</code> when each would receive too much</td>
+</tr>
+<tr>
+<td>R learners, <code>num_threads: 1</code> or one core</td>
+<td>the main R process, one sample after another</td>
+<td>one worker process</td>
+</tr>
+<tr>
+<td><code>mlp</code></td>
+<td>the main R process, with <code>importance.shap_*</code></td>
+<td>SHAP instead, with a warning</td>
+</tr>
+<tr>
+<td><code>tabpfn</code></td>
+<td>the main R process, with <code>importance.tabpfn_shap_*</code>; one model call per explained sample plus one, about 14 s each in the amplicon demo and 19 s in the case study on the GPU (NVIDIA RTX 4090) of the TabFlux 1.7.0 runs; slower on a CPU</td>
+<td>SHAP instead, with a warning</td>
+</tr>
+</tbody>
+</table>
+<p>Columns: cores are what this R process may use (<code>parallelly::availableCores()</code>;
+<a href="../learners/#parallelism">Parallelism</a>). TabPFN call times are step 19's time divided by
+its calls, the refit of the copy included.</p>
+<p>Workers make SHAP up to <code>num_threads</code> times faster with the same values (Table 3). Each
+runs one thread, so together they use no more threads than there are cores; the main R
+process keeps its threads.</p>
+<p><strong>Table 6.</strong> What the model is asked to predict, per method, with the amplicon demo
+(PRJNA562911, genus), TabFlux 1.7.0, as example: 100 genera, 144 training samples, 30
+explained.</p>
+<table>
+<thead>
+<tr>
+<th>method</th>
+<th>rows predicted</th>
+<th>model calls</th>
+<th>amplicon demo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SHAP, R learners</td>
+<td>explained samples × 2 × <code>shap_sample_size</code> × taxa</td>
+<td>explained samples + 1</td>
+<td>random forest: 30 × 2 × 100 × 100 = 600,000 rows in 31 calls (computed, not run)</td>
+</tr>
+<tr>
+<td>SHAP, TabPFN</td>
+<td>explained samples × 2 × <code>tabpfn_shap_sample_size</code> × taxa</td>
+<td>explained samples + 1</td>
+<td>30 × 2 × 25 × 100 = 150,000 rows in 31 calls (the run reports 31)</td>
+</tr>
+<tr>
+<td>permutation importance</td>
+<td>taxa × 100 × training samples</td>
+<td>many; not one per sample</td>
+<td>100 × 100 × 144 = 1,440,000 rows (computed, not run)</td>
+</tr>
+</tbody>
+</table>
+<p>Columns: "rows predicted" counts the made-up samples the model classifies; classes
+multiply only the rows of <code>shap_values.csv</code>, since one prediction returns every class's
+probability. The "+ 1" is one stored prediction on the training samples that answers
+every repeated request. For TabPFN the time depends on the number of calls (each starts
+a new R process) and on the number of taxa: in the amplicon demo SHAP took 7.1 min with
+100 genera and 61.4 min with all 906 (feature selection off), 31 calls each. Total run
+time: <a href="../../getting-started/quick-start/#the-two-demos-at-a-glance">Quick start</a>.</p>
+<p><strong>Table 7.</strong> The settings that bound the cost, in the template and the three shipped
+configurations (<code>config_metaflux_demo.yaml</code>, <code>config_cfmd_demo.yaml</code>,
+<code>config_cfmd_category.yaml</code>); built-in defaults are in
+<a href="../../reference/configuration/#importance">Configuration</a>.</p>
+<table>
+<thead>
+<tr>
+<th>setting</th>
+<th>what it bounds</th>
+<th style="text-align: right;"><code>config.yaml</code></th>
+<th style="text-align: right;">amplicon demo</th>
+<th style="text-align: right;">cFMD demo</th>
+<th style="text-align: right;">cFMD case study</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>importance.levels</code></td>
+<td>the taxonomic levels that run step 19 at all; empty = every level</td>
+<td style="text-align: right;"><code>[family, genus]</code></td>
+<td style="text-align: right;"><code>[]</code></td>
+<td style="text-align: right;"><code>[]</code></td>
+<td style="text-align: right;"><code>[]</code></td>
+</tr>
+<tr>
+<td><code>importance.shap_sample_size</code></td>
+<td>draws per SHAP value, all learners but TabPFN: more draws, less noise, proportionally more time</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">100</td>
+</tr>
+<tr>
+<td><code>importance.shap_max_rows</code></td>
+<td>training samples explained, any learner</td>
+<td style="text-align: right;">300</td>
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">300</td>
+</tr>
+<tr>
+<td><code>importance.tabpfn_shap_sample_size</code></td>
+<td>draws per SHAP value for TabPFN (replaces <code>shap_sample_size</code>)</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">25</td>
+</tr>
+<tr>
+<td><code>importance.tabpfn_shap_max_rows</code></td>
+<td>training samples explained for TabPFN, applied after <code>shap_max_rows</code></td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">100</td>
+</tr>
+<tr>
+<td><code>execution.num_threads</code></td>
+<td>worker processes (Table 5)</td>
+<td style="text-align: right;">auto</td>
+<td style="text-align: right;">auto</td>
+<td style="text-align: right;">auto</td>
+<td style="text-align: right;">auto</td>
+</tr>
+<tr>
+<td><code>execution.future_globals_max_gb</code></td>
+<td>size limit, in GB, for what one worker receives</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">4</td>
+</tr>
+</tbody>
+</table>
+<p>TabPFN explains at most the smaller of <code>shap_max_rows</code> and <code>tabpfn_shap_max_rows</code>, so
+raising <code>tabpfn_shap_max_rows</code> alone above <code>shap_max_rows</code> has no effect.</p>
+<p>Each worker loads every package of the run and holds a copy of the model and the
+training table; while it explains a sample it needs iml's table of 2 ×
+<code>shap_sample_size</code> × taxa rows, one column per taxon. Memory grows with
+<code>shap_sample_size</code> and with the square of the taxa explained: small with feature
+selection (<code>preprocessing.selecting: true</code>, as shipped), large without (906 genera in
+the amplicon demo). Selection can also keep many taxa: with 904 taxa in the final model
+(random forest, SGB level, three cFMD v1.3.2 datasets) and four workers, a run needed more
+than 16 GB at 20 draws and 7 GB at 5. Where memory is short, lower <code>num_threads</code>,
+<code>shap_sample_size</code> or the number of taxa.</p>
+<p>SHAP's data count twice against <code>execution.future_globals_max_gb</code>, so step 19 uses
+workers only when the limit exceeds twice their size plus 1 MB; otherwise it falls back
+to the main R process (Table 5), with a note giving the value to raise the setting to.
+Permutation importance stops instead.</p>
+<h2 id="permutation-importance">Permutation importance<a class="headerlink" href="#permutation-importance" title="Permanent link">&para;</a></h2>
+<p><code>perm</code> shuffles one taxon's values at a time and records the rise in classification
+error, the share of the final model's training samples it misclassifies (<a href="https://doi.org/10.1023/A:1010933404324">Breiman
+2001</a>). The class called is the most probable
+one, so this is not balanced accuracy. Each taxon is shuffled 100 times; its score is
+the median rise, with the 5th and 95th percentiles; a negative score is noise.
+Classification error barely moves for a taxon that matters only to a rare class.</p>
+<p>On N training samples the scores move in steps of 1/N, or half a step, so ties are
+common, above all with a model that fits its training samples perfectly, such as a
+random forest. The report line: <code>Permutation importance: rise in classification error on
+the &lt;N&gt; training samples of the final model, in steps of 1/&lt;N&gt; = … (or half a step); &lt;k&gt;
+of &lt;n&gt; taxa share their score with another taxon, and their order among themselves means
+nothing.</code> Taxa are listed by score, then by their 95th percentile, then by name; SHAP
+gives a finer ranking. The figure <code>importance_perm</code> shows at most the 30 strongest taxa
+with their percentile range. Seeds and workers: Tables 3 and 5.</p>
+<p><code>mlp</code> and <code>tabpfn</code> cannot be explained this way: their fitted model lives outside R (the
+network in torch, TabPFN in Python), so it cannot be copied into worker processes, and
+TabPFN already uses the GPU or several cores. Step 19 then computes SHAP (Table 1) and
+writes the <a href="#shap">SHAP files</a> instead of <code>permutation_importance.csv</code>. With <code>perm</code> and
+<code>mlp</code> or <code>tabpfn</code> in <code>methods.pick</code>, the report says at the start of the run (step 03)
+that this can happen.</p>
+<h2 id="what-the-values-do-not-say">What the values do not say<a class="headerlink" href="#what-the-values-do-not-say" title="Permanent link">&para;</a></h2>
+<ul>
+<li>They explain the model, not the biology. A high rank is not a cause, and a taxon can
+  stand in for a study or a batch the model learned (<a href="https://doi.org/10.1007/978-3-031-04083-2_4">Molnar et al.
+  2022</a>).</li>
+<li>Correlated or compositional taxa share or split the credit, and shuffling one taxon,
+  or swapping it in from another sample, builds communities that never occur (<a href="https://doi.org/10.1007/s11222-021-10057-z">Hooker et
+  al. 2021</a>; <a href="https://doi.org/10.1016/j.artint.2021.103502">Aas et al.
+  2021</a>; <a href="https://doi.org/10.1186/1471-2105-9-307">Strobl et al.
+  2008</a>; <a href="https://doi.org/10.3389/fmicb.2017.02224">Gloor et al.
+  2017</a>).</li>
+<li>With feature selection on (the default), only the taxa kept for the final model are
+  ranked; a dropped taxon may still carry signal, and the kept taxa change with the
+  outer fold and the seed (<a href="../data-preparation/#how-much-the-selection-changes-the-result">How much the selection changes the
+  result</a>).</li>
+<li>The values are computed on the training samples the model was fitted on; how well it
+  does on new samples is the estimate's job (<a href="../evaluation/">Evaluation design</a>).</li>
+<li>Each value carries draw noise. Amplicon demo (PRJNA562911, genus), TabFlux 1.7.0: with
+  25 draws, one Stenotrophomonas value has a median standard error of 0.013, against a
+  mean |SHAP| of 0.043. The weakest genera (mean |SHAP| about 0.0025, standard error
+  about 0.0023) are within their noise, so their order means little.</li>
+</ul>
+<h2 id="reading-the-result">Reading the result<a class="headerlink" href="#reading-the-result" title="Permanent link">&para;</a></h2>
+<p>The global ranking says which taxa the model uses; the class table and figure say for
+which class and in which direction. The case study reads them on seven food categories
+(<a href="../../cfmd/results/#which-taxa">Which taxa</a>) and gives what step 19 cost there (<a href="../../cfmd/results/#what-the-run-cost">What
+the run cost</a>).</p>
+<h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Aas K, Jullum M, Løland A (2021). Explaining individual predictions when features
+   are dependent: more accurate approximations to Shapley values. <em>Artificial
+   Intelligence</em> 298:103502. <a href="https://doi.org/10.1016/j.artint.2021.103502">https://doi.org/10.1016/j.artint.2021.103502</a></li>
+<li>Breiman L (2001). Random forests. <em>Machine Learning</em> 45:5–32.
+   <a href="https://doi.org/10.1023/A:1010933404324">https://doi.org/10.1023/A:1010933404324</a></li>
+<li>Gloor GB, Macklaim JM, Pawlowsky-Glahn V, Egozcue JJ (2017). Microbiome datasets are
+   compositional: and this is not optional. <em>Frontiers in Microbiology</em> 8:2224.
+   <a href="https://doi.org/10.3389/fmicb.2017.02224">https://doi.org/10.3389/fmicb.2017.02224</a></li>
+<li>Hooker G, Mentch L, Zhou S (2021). Unrestricted permutation forces extrapolation:
+   variable importance requires at least one more model, or there is no free variable
+   importance. <em>Statistics and Computing</em> 31:82.
+   <a href="https://doi.org/10.1007/s11222-021-10057-z">https://doi.org/10.1007/s11222-021-10057-z</a></li>
+<li>Lundberg SM, Erion G, Chen H, et al. (2020). From local explanations to global
+   understanding with explainable AI for trees. <em>Nature Machine Intelligence</em> 2:56–67.
+   <a href="https://doi.org/10.1038/s42256-019-0138-9">https://doi.org/10.1038/s42256-019-0138-9</a></li>
+<li>Lundberg SM, Lee S-I (2017). A unified approach to interpreting model predictions.
+   <em>Advances in Neural Information Processing Systems</em> 30.
+   <a href="https://doi.org/10.48550/arXiv.1705.07874">https://doi.org/10.48550/arXiv.1705.07874</a></li>
+<li>Molnar C, Bischl B, Casalicchio G (2018). iml: an R package for interpretable machine
+   learning. <em>Journal of Open Source Software</em> 3:786.
+   <a href="https://doi.org/10.21105/joss.00786">https://doi.org/10.21105/joss.00786</a></li>
+<li>Molnar C, König G, Herbinger J, et al. (2022). General pitfalls of model-agnostic
+   interpretation methods for machine learning models. In: <em>xxAI – Beyond Explainable
+   AI</em>, Lecture Notes in Computer Science 13200:39–68.
+   <a href="https://doi.org/10.1007/978-3-031-04083-2_4">https://doi.org/10.1007/978-3-031-04083-2_4</a></li>
+<li>Shapley LS (1953). A value for n-person games. In: <em>Contributions to the Theory of
+   Games II</em>, Annals of Mathematics Studies 28, 307–318.
+   <a href="https://doi.org/10.1515/9781400881970-018">https://doi.org/10.1515/9781400881970-018</a></li>
+<li>Spearman C (1904). The proof and measurement of association between two things.
+    <em>The American Journal of Psychology</em> 15:72–101. <a href="https://doi.org/10.2307/1412159">https://doi.org/10.2307/1412159</a></li>
+<li>Strobl C, Boulesteix A-L, Zeileis A, Hothorn T (2007). Bias in random forest
+    variable importance measures: illustrations, sources and a solution. <em>BMC
+    Bioinformatics</em> 8:25. <a href="https://doi.org/10.1186/1471-2105-8-25">https://doi.org/10.1186/1471-2105-8-25</a></li>
+<li>Strobl C, Boulesteix A-L, Kneib T, Augustin T, Zeileis A (2008). Conditional
+    variable importance for random forests. <em>BMC Bioinformatics</em> 9:307.
+    <a href="https://doi.org/10.1186/1471-2105-9-307">https://doi.org/10.1186/1471-2105-9-307</a></li>
+<li>Štrumbelj E, Kononenko I (2014). Explaining prediction models and individual
+    predictions with feature contributions. <em>Knowledge and Information Systems</em>
+    41:647–665. <a href="https://doi.org/10.1007/s10115-013-0679-x">https://doi.org/10.1007/s10115-013-0679-x</a></li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.indexes", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

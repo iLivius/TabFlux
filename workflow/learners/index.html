@@ -1,0 +1,2309 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Machine-learning classification of microbial community profiles — grouped and nested evaluation, TabPFN and random forests, container-first">
+      
+      
+        <meta name="author" content="Livio Antonielli">
+      
+      
+        <link rel="canonical" href="https://ilivius.github.io/TabFlux/workflow/learners/">
+      
+      
+        <link rel="prev" href="../data-preparation/">
+      
+      
+        <link rel="next" href="../evaluation/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Learners and tuning - TabFlux</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#learners-and-tuning" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="TabFlux" class="md-header__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            TabFlux
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Learners and tuning
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="TabFlux" class="md-nav__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../../assets/favicon.svg" alt="logo">
+
+    </a>
+    TabFlux
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rationale/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rationale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/your-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/interactive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step by step
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it works
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How it works
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data-preparation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From table to features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learners and tuning
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learners and tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-graph-every-learner-sits-behind" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The graph every learner sits behind
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-seven-learners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The seven learners
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tuning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tuning
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Tuning">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#two-measures-and-one-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two measures and one rule
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-resampling-inside-the-tuning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The resampling inside the tuning
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#parallelism" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parallelism
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-cached-and-how-to-retune" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is cached, and how to retune
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What is cached, and how to retune">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#random-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Random numbers
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-a-fit-or-a-prediction-fails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When a fit or a prediction fails
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../grouping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grouping and fold size
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../importance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explaining a model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../cfmd/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case study — cFMD
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Case study — cFMD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/running/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparing learners
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    About
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new in 1.7.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/citation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Citation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-graph-every-learner-sits-behind" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The graph every learner sits behind
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-seven-learners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The seven learners
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tuning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tuning
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Tuning">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#two-measures-and-one-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two measures and one rule
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-resampling-inside-the-tuning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The resampling inside the tuning
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#parallelism" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parallelism
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-cached-and-how-to-retune" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is cached, and how to retune
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What is cached, and how to retune">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#random-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Random numbers
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-a-fit-or-a-prediction-fails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When a fit or a prediction fails
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/iLivius/TabFlux/edit/main/docs/workflow/learners.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="learners-and-tuning">Learners and tuning<a class="headerlink" href="#learners-and-tuning" title="Permanent link">&para;</a></h1>
+<p><strong>What this page covers.</strong> The seven learners TabFlux offers, the graph each one is
+fitted with, how their settings are searched, chosen and refitted as the final model,
+how the work is spread over cores, how random numbers are seeded, and what happens when
+a fit or a prediction fails.</p>
+<p><strong>The problem.</strong> Most learners have settings that must be fixed before training, such
+as the number of trees or the strength of a penalty, and the best values depend on the
+data. Picking the best of many settings is itself a fit: the winning score overstates
+how that setting does on new samples
+(<a href="https://doi.org/10.1186/1471-2105-7-91">Varma and Simon 2006</a>;
+<a href="https://www.jmlr.org/papers/v11/cawley10a.html">Cawley and Talbot 2010</a>). The search
+is costly, since every candidate is fitted once per inner fold, in every outer fold of a
+nested run (amplicon demo: about 8,500 random-forest fits), and with a few dozen samples
+per class two settings' inner scores often differ by less than their spread across
+folds.</p>
+<p><strong>How TabFlux handles it.</strong> Each learner is fitted together with its preprocessing as
+one graph, tuned and refitted on training samples only
+(<a href="#the-graph-every-learner-sits-behind">The graph every learner sits behind</a>). The
+search follows the learner's cost: a grid for glmnet, kknn and the SVM, or successive
+halving on large data; Hyperband for the random forest; random search for XGBoost and the
+MLP; one fixed setting for TabPFN (<a href="#tuning">Tuning</a>). By default the refitted setting
+is the one with the lowest log-loss among those whose balanced accuracy the inner folds
+cannot tell apart from the best (<a href="#two-measures-and-one-rule">Two measures and one rule</a>).
+Each learner draws random numbers from its own seed, so its results do not depend on the
+other learners in the run (<a href="#random-numbers">Random numbers</a>).</p>
+<h2 id="the-graph-every-learner-sits-behind">The graph every learner sits behind<a class="headerlink" href="#the-graph-every-learner-sits-behind" title="Permanent link">&para;</a></h2>
+<p>Each learner picked in <code>methods.pick</code> gets its own mlr3 graph, a chain of preprocessing
+steps with the learner at its end. In order:</p>
+<ol>
+<li>robustify, which fills missing values, encodes factors and drops constant columns;</li>
+<li>the filter of <code>preprocessing.filtering</code>, only with <code>varcor</code> or <code>infogain</code> and only
+   with <code>selecting</code> off (the default <code>minimal</code> adds none);</li>
+<li>conversion of every taxon to a decimal number;</li>
+<li>scaling of every taxon to mean 0 and SD 1;</li>
+<li>class balancing, where step 10 turns it on (the group role is dropped first);</li>
+<li>under <code>fast_tuning</code>, for glmnet, kknn and the SVM only, a class-stratified sample of
+   the rows, whose size is the tuning budget;</li>
+<li>the learner.</li>
+</ol>
+<p>With <code>filtering: false</code> and <code>selecting: false</code>, steps 1 to 4 are left out; with
+<code>selecting: true</code>, step 10 sets <code>filtering</code> to <code>minimal</code>. With
+<code>preprocessing.learner_fallback: true</code> the majority-class stand-in sits behind the whole
+graph (<a href="#when-a-fit-or-a-prediction-fails">When a fit or a prediction fails</a>). The whole
+graph is tuned together (the filter shares, SMOTE K and <code>dup_size</code> join the learner's
+search space) and fitted inside every resampling fold, so no preprocessing step ever sees
+a test sample. <a href="../data-preparation/">From table to features</a> shows where the graph sits
+(Figure 1) and explains the filters and balancing
+(<a href="../data-preparation/#filtering-and-feature-selection">Filtering and feature selection</a>,
+<a href="../data-preparation/#class-balancing">Class balancing</a>).</p>
+<h2 id="the-seven-learners">The seven learners<a class="headerlink" href="#the-seven-learners" title="Permanent link">&para;</a></h2>
+<p><strong>Table 1.</strong> The seven learners <code>methods.pick</code> can name, the R package that fits each,
+and the publication that describes the method.</p>
+<table>
+<thead>
+<tr>
+<th>learner</th>
+<th>what it is</th>
+<th>R package</th>
+<th>reference</th>
+<th>needs, limits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ranger</code></td>
+<td>random forest: an ensemble of decision trees, each grown on a bootstrap sample of the training samples, trying a random subset of taxa at each split</td>
+<td>ranger</td>
+<td><a href="https://doi.org/10.1023/A:1010933404324">Breiman 2001</a>; <a href="https://doi.org/10.18637/jss.v077.i01">Wright and Ziegler 2017</a></td>
+<td>–</td>
+</tr>
+<tr>
+<td><code>xgboost</code></td>
+<td>gradient-boosted trees</td>
+<td>xgboost</td>
+<td><a href="https://doi.org/10.1145/2939672.2939785">Chen and Guestrin 2016</a></td>
+<td>–</td>
+</tr>
+<tr>
+<td><code>glmnet</code></td>
+<td>penalised logistic regression (elastic net: lasso, ridge or a mix)</td>
+<td>glmnet</td>
+<td><a href="https://doi.org/10.18637/jss.v033.i01">Friedman et al. 2010</a>; <a href="https://doi.org/10.1111/j.1467-9868.2005.00503.x">Zou and Hastie 2005</a></td>
+<td>a fit that does not converge for the weakest penalties keeps the stronger ones; glmnet's own warnings are not printed; a note counts them (<a href="../../troubleshooting/">Troubleshooting</a>)</td>
+</tr>
+<tr>
+<td><code>svm</code></td>
+<td>support vector machine</td>
+<td>e1071 (LIBSVM)</td>
+<td><a href="https://doi.org/10.1007/BF00994018">Cortes and Vapnik 1995</a>; <a href="https://doi.org/10.1145/1961189.1961199">Chang and Lin 2011</a></td>
+<td>e1071's own scaling is off; the graph scales the taxa (none with <code>filtering: false</code> and <code>selecting: false</code>)</td>
+</tr>
+<tr>
+<td><code>kknn</code></td>
+<td>weighted k-nearest neighbours</td>
+<td>kknn</td>
+<td><a href="https://doi.org/10.5282/ubm/epub.1769">Hechenbichler and Schliep 2004</a></td>
+<td>–</td>
+</tr>
+<tr>
+<td><code>mlp</code></td>
+<td>a small feed-forward network</td>
+<td>mlr3torch (R torch)</td>
+<td>–</td>
+<td>CPU only; cannot share a run with <code>tabpfn</code> (both load a libtorch runtime, and one R session holds one). The container has the CPU backend; on the conda route: <code>CUDA=cpu Rscript -e 'torch::install_torch()'</code></td>
+</tr>
+<tr>
+<td><code>tabpfn</code></td>
+<td>a transformer pre-trained on synthetic tables; the training table is passed as context at prediction time, and its weights are not updated</td>
+<td>mlr3extralearners, with the Python package tabpfn</td>
+<td><a href="https://doi.org/10.1038/s41586-024-08328-6">Hollmann et al. 2025</a>; <a href="https://doi.org/10.48550/arXiv.2609.17895">Jäger et al. 2026</a> for TabPFN-3.5, the default model</td>
+<td>the Python environment and the model weights (<a href="../../getting-started/installation/#tabpfn-weights">TabPFN weights</a>); a GPU for reasonable run times (a CPU works, much more slowly)</td>
+</tr>
+</tbody>
+</table>
+<p>The template <code>config.yaml</code>, the
+<a href="../../getting-started/quick-start/#the-amplicon-demo">amplicon demo</a>
+(<code>config_metaflux_demo.yaml</code>) and the cFMD demo (<code>config_cfmd_demo.yaml</code>) pick <code>tabpfn</code>
+and <code>ranger</code>; the cFMD case study (<code>config_cfmd_category.yaml</code>) adds <code>xgboost</code>. Package
+versions are on <a href="../../about/citation/">Citation</a>.</p>
+<div class="admonition note">
+<p class="admonition-title">Why there is no LDA or naive Bayes</p>
+<p>Linear discriminant analysis (LDA) pools one covariance matrix of the taxa over the
+classes, which cannot be inverted with more taxa than samples
+(<a href="https://doi.org/10.1007/978-0-387-84858-7">Hastie et al. 2009</a>, section 4.3).
+Naive Bayes assumes the features are independent given the class, but relative
+abundances sum to a constant and are negatively correlated by construction
+(<a href="https://doi.org/10.3389/fmicb.2017.02224">Gloor et al. 2017</a>), and its Gaussian
+density fits taxa absent from most samples badly. Both run only when constrained
+until little is left.</p>
+</div>
+<h2 id="tuning">Tuning<a class="headerlink" href="#tuning" title="Permanent link">&para;</a></h2>
+<p>Each picked learner is tuned for the final models (step 13, on all training samples)
+and, in a nested run, again in every outer fold (step 14, on its training part). The
+inner scores only rank settings; the estimate comes from the outer folds
+(<a href="../evaluation/#3-nested-or-not">Evaluation design</a>). The methods are reviewed in
+<a href="https://doi.org/10.1002/widm.1484">Bischl et al. 2023</a>.</p>
+<p><strong>Table 2.</strong> The settings each learner's tuning searches, with their ranges, and the
+settings that stay fixed.</p>
+<table>
+<thead>
+<tr>
+<th>learner</th>
+<th>settings searched (range; scale)</th>
+<th>fixed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>glmnet</code></td>
+<td><code>s</code> (penalty) 1e-4 to 1, log; <code>alpha</code> 0 to 1 (0 ridge, 1 lasso)</td>
+<td>–</td>
+</tr>
+<tr>
+<td><code>kknn</code></td>
+<td><code>k</code> 1 to min(50, rarest class - 1, 60 % of training rows - 1), log; under <code>fast_tuning</code> the rarest class and the training rows are first multiplied by 0.1</td>
+<td>–</td>
+</tr>
+<tr>
+<td><code>svm</code></td>
+<td>kernel polynomial, radial or sigmoid; <code>cost</code> 0.01 to 1,000, log; <code>gamma</code> 1e-5 to 0.1, log (polynomial, radial); <code>degree</code> 1 to 5 (polynomial)</td>
+<td>C-classification</td>
+</tr>
+<tr>
+<td><code>ranger</code></td>
+<td><code>num.trees</code> 100 to 1,000 (the budget); <code>mtry.ratio</code> 0.1 to 1 (share of taxa tried per split); <code>sample.fraction</code> 0.1 to 1 (share of samples per tree)</td>
+<td>–</td>
+</tr>
+<tr>
+<td><code>xgboost</code></td>
+<td><code>eta</code> 0.01 to 1, log; <code>max_depth</code> 1 to 20; <code>subsample</code>, <code>colsample_bytree</code>, <code>colsample_bylevel</code> 0.1 to 1; <code>lambda</code>, <code>alpha</code> 0.001 to 1,000, log</td>
+<td>tree booster; rounds by early stopping (up to 1,000, patience 10)</td>
+</tr>
+<tr>
+<td><code>mlp</code></td>
+<td>width 32 to 512, log (<code>fast_tuning</code>: 32 to 256); depth 1 to 3 (<code>fast_tuning</code>: 1 to 2); dropout 0.1 to 0.5; learning rate 1e-4 to 0.01, log</td>
+<td>batch size 32; weight decay 0.01; epochs by early stopping (up to 200, patience 10)</td>
+</tr>
+<tr>
+<td><code>tabpfn</code></td>
+<td>nothing: 8 estimators for 3.x; 4 estimators and softmax temperature 0.9 for 2.x</td>
+<td>one setting</td>
+</tr>
+</tbody>
+</table>
+<p>Columns: log means the range is searched on a log scale, so its values are spread evenly
+in ratio terms. Under <code>fast_tuning</code>, glmnet, kknn and the SVM also tune the share of rows
+they are fitted on, 0.1 to 1, as their budget. The preprocessing ranges of Tables 6 and
+10 on <a href="../data-preparation/">From table to features</a> join every learner's space; with
+them, TabPFN is tuned on inner folds too.</p>
+<p><strong>Table 3.</strong> How each learner is tuned and refitted: the tuner, how many settings it
+scores, when it stops, and how the final model is fitted.</p>
+<table>
+<thead>
+<tr>
+<th>learner</th>
+<th>tuner, default / <code>fast_tuning</code></th>
+<th>evaluations, default / <code>fast_tuning</code></th>
+<th>stops when</th>
+<th>final model</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>glmnet</code></td>
+<td>grid, 5 values per setting / successive halving, 3 repetitions</td>
+<td>25 / 90</td>
+<td>grid or schedule done</td>
+<td>chosen setting on all rows</td>
+</tr>
+<tr>
+<td><code>kknn</code></td>
+<td>same</td>
+<td>up to 5 / 90</td>
+<td>grid or schedule done</td>
+<td>chosen setting on all rows</td>
+</tr>
+<tr>
+<td><code>svm</code></td>
+<td>same</td>
+<td>155 / 90</td>
+<td><code>term_min</code> (default 20 min) or done</td>
+<td>chosen setting on all rows</td>
+</tr>
+<tr>
+<td><code>ranger</code></td>
+<td>Hyperband, 3 repetitions / 1</td>
+<td>105 / 35</td>
+<td>schedule done</td>
+<td>chosen setting with 1,000 trees</td>
+</tr>
+<tr>
+<td><code>xgboost</code></td>
+<td>random search</td>
+<td>80 / 40</td>
+<td>that number reached</td>
+<td>rounds = mean of the inner folds' early-stopping rounds</td>
+</tr>
+<tr>
+<td><code>mlp</code></td>
+<td>random search</td>
+<td>80 / 40</td>
+<td>that number reached</td>
+<td>epochs = mean of the inner folds' early-stopping epochs</td>
+</tr>
+<tr>
+<td><code>tabpfn</code></td>
+<td>one setting</td>
+<td>1</td>
+<td>–</td>
+<td>one fit on all training rows</td>
+</tr>
+</tbody>
+</table>
+<p>Columns: an evaluation is one setting at one budget, scored on every inner fold;
+preprocessing ranges multiply the grid counts. Successive halving scores 16, 8, 4 and 2
+settings on 10, 20, 40 and 80 % of the rows (30 per repetition).</p>
+<p>The chosen setting is refitted at the top of its budget. The final random forest always
+has 1,000 trees: more trees do not hurt a forest, so their number is a budget, not a
+setting to tune (<a href="https://doi.org/10.1002/widm.1301">Probst et al. 2019</a>), and its
+setting is chosen among scores at 1,000 trees, so no refit line appears for it. The
+fast-mode glmnet, kknn and SVM models are chosen on at most 0.8 of the rows and refitted
+on all of them, with the line
+<code>Refit at the top budget: &lt;parameter&gt; = &lt;top&gt; (tuned at &lt;value&gt;)</code>.</p>
+<p><strong>Hyperband</strong> trains many settings cheaply on a small budget, keeps the better half,
+doubles their budget, and repeats (<a href="https://jmlr.org/papers/v18/16-558.html">Li et al. 2018</a>);
+each bracket is one run of successive halving
+(<a href="https://proceedings.mlr.press/v51/jamieson16.html">Jamieson and Talwalkar 2016</a>). For
+the random forest the budget is the number of trees. The schedule always runs to the end:
+a cap that stops inside the first bracket would leave every forest at the smallest budget.</p>
+<p><strong>Table 4.</strong> One repetition of the random forest's Hyperband schedule: four brackets;
+each step keeps the better half of the settings, rounded down, and doubles their trees.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">bracket</th>
+<th style="text-align: right;">settings started</th>
+<th style="text-align: right;">trees at the start</th>
+<th>steps (settings × trees)</th>
+<th style="text-align: right;">evaluations</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">125</td>
+<td>8 × 125, 4 × 250, 2 × 500, 1 × 1,000</td>
+<td style="text-align: right;">15</td>
+</tr>
+<tr>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">250</td>
+<td>6 × 250, 3 × 500, 1 × 1,000</td>
+<td style="text-align: right;">10</td>
+</tr>
+<tr>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">500</td>
+<td>4 × 500, 2 × 1,000</td>
+<td style="text-align: right;">6</td>
+</tr>
+<tr>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">1,000</td>
+<td>4 × 1,000</td>
+<td style="text-align: right;">4</td>
+</tr>
+</tbody>
+</table>
+<p>One repetition starts 22 settings and runs 35 evaluations; the default runs three
+repetitions (105 evaluations), <code>fast_tuning</code> one. In the amplicon demo, the final model's
+tuning holds 24, 30, 27 and 24 evaluations at 125, 250, 500 and 1,000 trees, each scored
+on the 9 leave-one-field-out inner folds.</p>
+<p><strong>XGBoost and the MLP</strong> are tuned by random search
+(<a href="https://jmlr.org/papers/v13/bergstra12a.html">Bergstra and Bengio 2012</a>) over the
+ranges of Table 2 (MLP dropout:
+<a href="https://jmlr.org/papers/v15/srivastava14a.html">Srivastava et al. 2014</a>); every MLP is a
+stack of equal-width layers. Neither searches its number of boosting rounds or epochs:
+each fit early-stops on log-loss over a 20 % validation slice (whole groups when
+<code>dataset.group</code> is set; <a href="https://doi.org/10.1007/3-540-49430-8_3">Prechelt 1998</a>), and
+the final model is refitted on every row for the mean of the inner folds' stopping
+points. XGBoost's <code>eta</code> range starts at 0.01: below that, 1,000 rounds cannot move the
+model far from its starting score; a log-scale range down to 1e-4 would spend half the
+draws there.</p>
+<p><strong>TabPFN</strong> has nothing to search, so its single setting is fitted once on the training
+rows, only to check that TabPFN runs (a failure stops the run unless
+<code>preprocessing.learner_fallback</code> is on), not once per inner fold for a score nothing
+uses. If the preprocessing adds ranges of its own, the inner folds are used as for every
+other learner. The setting follows <code>runtime.tabpfn.model_version</code> (Table 2): for 3.x the
+8 estimators are the count stored in the 3.5 checkpoint, and the softmax temperature is
+left unset, so the library reads it from the checkpoint (1.0 for 3.5).</p>
+<p><code>preprocessing.fast_tuning</code> (Table 3) is decided once per run, in step 09, from the
+training samples and taxa before feature selection, and is off below 500 samples or 25
+taxa, with a note: off in the amplicon demo (144 samples), on in the cFMD demo (891
+samples, 3,953 taxa) and in the cFMD case study (3,680 samples, 7,285 taxa), although
+the case study's final model keeps 175 taxa.</p>
+<h3 id="two-measures-and-one-rule">Two measures and one rule<a class="headerlink" href="#two-measures-and-one-rule" title="Permanent link">&para;</a></h3>
+<p>Candidates are scored on balanced accuracy and log-loss at the same time. Under
+<code>evaluation.prior_correction: true</code> (the default) the balanced accuracy is that of the
+prior-corrected decision, the rule the outer folds are scored with
+(<a href="../evaluation/#which-category-is-predicted">Which category is predicted</a>). Balanced
+accuracy weights every class equally
+(<a href="https://doi.org/10.1109/ICPR.2010.764">Brodersen et al. 2010</a>); log-loss is a
+strictly proper scoring rule, so it rewards probabilities that match the observed
+frequencies (<a href="https://doi.org/10.1198/016214506000001437">Gneiting and Raftery 2007</a>).
+The tuning returns the Pareto front, the settings that no other setting beats on both
+counts; under Hyperband and successive halving only the evaluations at the highest budget
+reached compete. <code>execution.tuning_selection</code> picks one setting of the front:</p>
+<ul>
+<li><code>one_se</code> (default): among the settings whose balanced accuracy is within one paired
+  standard error of the best, the one with the lowest log-loss. Paired: the differences
+  to the best setting are taken fold by fold on the same inner folds, and a setting is
+  within when their mean is at most their standard error. The one-standard-error rule
+  goes back to Breiman et al. (1984) and is described in
+  <a href="https://doi.org/10.1007/978-0-387-84858-7">Hastie et al. 2009</a>.</li>
+<li><code>max_bacc</code>: the highest balanced accuracy outright, log-loss breaking ties.</li>
+</ul>
+<p><strong>Table 5.</strong> The three settings on the Pareto front of the random forest's tuning for
+the amplicon demo's final model, all scored with 1,000 trees on the 9
+leave-one-field-out inner folds; Amplicon demo (PRJNA562911, genus), TabFlux 1.7.0.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">mtry.ratio</th>
+<th style="text-align: right;">sample.fraction</th>
+<th style="text-align: right;">balanced accuracy</th>
+<th style="text-align: right;">log-loss</th>
+<th style="text-align: right;">gap to the best (paired SE)</th>
+<th>outcome</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">0.11</td>
+<td style="text-align: right;">0.66</td>
+<td style="text-align: right;">0.840</td>
+<td style="text-align: right;">0.450</td>
+<td style="text-align: right;">best</td>
+<td><code>max_bacc</code> picks it</td>
+</tr>
+<tr>
+<td style="text-align: right;">0.13</td>
+<td style="text-align: right;">0.78</td>
+<td style="text-align: right;">0.833</td>
+<td style="text-align: right;">0.444</td>
+<td style="text-align: right;">0.007 (0.016)</td>
+<td>within; lower log-loss than the best: <code>one_se</code> picks it</td>
+</tr>
+<tr>
+<td style="text-align: right;">0.22</td>
+<td style="text-align: right;">0.98</td>
+<td style="text-align: right;">0.819</td>
+<td style="text-align: right;">0.438</td>
+<td style="text-align: right;">0.021 (0.018)</td>
+<td>outside: lowest log-loss of the three, but more than one SE below the best</td>
+</tr>
+</tbody>
+</table>
+<p>Columns: balanced accuracy (prior-corrected), mean over the inner folds, higher is
+better, chance 1/2 = 0.500; log-loss, lower is better. Gap: the mean of the nine
+fold-by-fold differences to the best setting; paired SE: their standard error.</p>
+<p>Step 13 prints the summary:
+<code>Pareto front: 3 setting(s). One-SE rule (paired): best bacc 0.840 (at classif.ranger.num.trees = 1000), 2 within one SE; refitting bacc 0.833 / logloss 0.444 (at classif.ranger.num.trees = 1000)</code>.
+The tuning archive behind it is <code>ranger_tuned_instance.rds</code> in the run folder.</p>
+<figure><button class="tf-open" popovertarget="large-figure-1"><img alt="Scatter plot of 105 random-forest tuning evaluations, log-loss against balanced accuracy, shaded by number of trees, with the Pareto front of the 1,000-tree evaluations, the best and the chosen setting ringed, and a side panel of fold-by-fold differences." loading="lazy" src="../../assets/diagrams/tuning-pareto-one-se.svg" width="720" />
+</button><br />
+<figcaption>Figure 1. How the random forest's final setting was chosen in the amplicon demo. Each point is one tuning evaluation on the 9 leave-one-field-out inner folds: x, log-loss (lower is better); y, prior-corrected balanced accuracy (higher is better); shade, the number of trees, from light grey (125) to dark (1,000). Dark line: the Pareto front of the 24 evaluations at 1,000 trees, the only ones that compete, so the higher point at 500 trees is left out. Dark ring: the highest balanced accuracy, the pick of <code>max_bacc</code>; violet ring: the pick of <code>one_se</code> (the default), the lowest log-loss among the settings tied with the best by the fold-by-fold differences in the right panel. Amplicon demo (PRJNA562911, genus), TabFlux 1.7.0.</figcaption>
+</figure><div class="tf-full" id="large-figure-1" popover="auto" data-search-exclude><button class="tf-close" popovertarget="large-figure-1" autofocus>✕ Close</button><img alt="Scatter plot of 105 random-forest tuning evaluations, log-loss against balanced accuracy, shaded by number of trees, with the Pareto front of the 1,000-tree evaluations, the best and the chosen setting ringed, and a side panel of fold-by-fold differences." loading="lazy" src="../../assets/diagrams/tuning-pareto-one-se.svg" />
+</div>
+<p>TabPFN's single setting leaves nothing to choose. Feature selection uses a different
+one-SE rule (<a href="../data-preparation/#filtering-and-feature-selection">Filtering and feature selection</a>).
+How the decision rule changes the case study's scores is on
+<a href="../../cfmd/comparison/#the-decision-rule">Comparing learners</a>.</p>
+<h3 id="the-resampling-inside-the-tuning">The resampling inside the tuning<a class="headerlink" href="#the-resampling-inside-the-tuning" title="Permanent link">&para;</a></h3>
+<p><code>evaluation.inner</code> names the scheme that scores candidate settings, inside the outer
+folds and for the final models alike: <code>auto</code> picks one per learner; <code>cv</code>, <code>repeated_cv</code>
+or <code>loo</code> force it for every learner with settings to compare. Which scheme <code>auto</code> picks,
+what <code>loo</code> costs and what to delete before a rerun after changing the scheme are on
+<a href="../evaluation/#4-the-inner-loop">The inner loop</a>.</p>
+<h3 id="parallelism">Parallelism<a class="headerlink" href="#parallelism" title="Permanent link">&para;</a></h3>
+<p><code>execution.num_threads</code> is the number of cores the run may use; <code>execution.num_jobs</code> is
+how many R worker processes tune in parallel. Each random-forest or XGBoost fit gets
+<code>num_threads / num_jobs</code> threads, rounded up; glmnet, kknn and the SVM use one thread, the
+MLP one torch thread. TabPFN always runs in one process, on the GPU when one is visible;
+the R learners of the same run still use <code>num_jobs</code> workers. Feature selection gives its
+random forest and its XGBoost a fifth of <code>num_threads</code> each, rounded up. In step 19,
+<code>num_threads</code> is also the most worker processes permutation importance and SHAP start for
+the R learners, one thread each
+(<a href="../importance/#cost-and-how-to-bound-it">Explaining a model</a>).</p>
+<p><code>num_jobs: auto</code> starts one worker per inner fold, or per group when <code>dataset.group</code> is
+set (also when the inner resampling has fewer folds, since the tuners score several
+settings at a time, each on every inner fold), capped by <code>num_threads</code>. In the shipped
+runs that is 9 workers in the amplicon demo (9 fields), 18 in the cFMD demo (18
+datasets) and 32 in the cFMD case study on a 32-thread machine (57 datasets).</p>
+<p><code>num_threads: auto</code> is the number of cores the R process may use as
+<code>parallelly::availableCores()</code> counts them: every core of the machine, unless a container
+CPU limit (<code>docker run --cpus=8</code>), a job scheduler's allocation (Slurm, PBS, SGE, LSF),
+CPU pinning (<code>taskset</code>, <code>docker run --cpuset-cpus</code>) or the R option <code>mc.cores</code> allows
+fewer. A number is used as it is (<a href="../../reference/configuration/#execution">Configuration</a>).
+The future package starts the workers through the parallelly package, which warns when
+there are more of them than cores and allows at most three per core; a setting that would
+start more stops the run in step 09 (Define Task), before any selection or tuning. A run with TabPFN alone starts no
+workers and is not checked.</p>
+<h2 id="what-is-cached-and-how-to-retune">What is cached, and how to retune<a class="headerlink" href="#what-is-cached-and-how-to-retune" title="Permanent link">&para;</a></h2>
+<p>A rerun into the same run folder reuses each learner's saved tuning archive and final
+model, and skips an outer fold whose predictions of every picked learner are saved. To
+retune from scratch, change <code>dataset.version</code>, or delete <code>&lt;method&gt;_tuned_instance.rds</code> and
+<code>&lt;method&gt;_tuned_learner.rds</code> together with the <code>outer_fold_*/</code> folders. Deleting only
+<code>&lt;method&gt;_tuned_learner.rds</code> refits the chosen setting from the saved archive, without a
+new search.</p>
+<p>A change to a setting the rerun does not check, such as <code>fast_tuning</code>,
+<code>tuning_selection</code>, <code>term_min</code>, <code>learner_fallback</code>, <code>importance.*</code> or the <code>methods.*</code>
+settings other than adding a learner, goes unnoticed: the saved tunings and models are
+reused without a word. Give every test run its own <code>dataset.version</code>, or a later full run
+that differs only in such a setting will reuse the cheap models
+(<a href="../../getting-started/quick-start/#smaller-and-faster">Smaller and faster</a>).
+<a href="../../reference/output/#what-a-rerun-reuses">What a rerun reuses</a> lists what a rerun
+reuses and checks, file by file; <a href="../../troubleshooting/#caching-and-reruns">Troubleshooting</a>
+quotes the messages.</p>
+<h3 id="random-numbers">Random numbers<a class="headerlink" href="#random-numbers" title="Permanent link">&para;</a></h3>
+<p>Tuning and fitting draw random numbers: the inner folds, the settings a tuner tries, the
+trees of a forest. Every stage that draws them starts from its own seed, derived from
+<code>execution.seed</code>: the split into outer folds, the feature selection, the tuning and refits
+inside each outer fold, the final models, the samples SHAP explains. In each outer fold and for the final
+models, every learner has its own seed too, tied to its name, one for its tuning and one for its
+refit. So a learner's results do not depend on the other learners in <code>methods.pick</code>, on
+their order, or on whether they ran at all (the random forest scores the same alone as
+next to TabPFN), and a rerun that reuses the run folder gives the same numbers, final
+models and SHAP values included.</p>
+<p>How 1.6.0 drew its random numbers is on
+<a href="../../about/whats-new/#random-numbers">What's new in 1.7.0</a>. Do not resume a run folder
+written by 1.6.0 or earlier; use a new one (change <code>dataset.version</code>). A rerun stops
+after a change that moves samples between the folds (the seed, the fold settings, the
+grouping, samples added or removed), and when a saved fit was made on other data
+(<a href="../../reference/output/#what-a-rerun-reuses">What a rerun reuses</a>).</p>
+<p>The same numbers need the same settings and the same machine set-up. Seeds cannot fix:</p>
+<ul>
+<li><strong>The number of cores.</strong> Random search (mlp, xgboost) and grid search (glmnet, kknn and
+  svm when <code>fast_tuning</code> is off) score their settings in batches, and the batch size
+  changes the random draws. Random search uses the largest of 1, 2, 4, 5, 8, 10, 20 and
+  40 that is not above <code>num_jobs</code>: with 32 workers, XGBoost's 40 settings run in two
+  batches of 20 (cFMD case study). Grid search uses <code>num_threads</code> divided by <code>num_jobs</code>,
+  rounded down, at least 1. XGBoost's probabilities can also differ in the last digits
+  with the number of threads per fit, again <code>num_threads / num_jobs</code>. Under <code>auto</code> both
+  follow the cores the run may use (<a href="#parallelism">Parallelism</a>): pin both to a number to
+  repeat such a run on another machine. Where a pinned setting means more than three
+  workers per core there, the run stops in step 09;
+  <code>docker run -e R_PARALLELLY_MAXWORKERS_LOCALHOST=1,32</code> raises that limit to 32 per core
+  (an example: <a href="../../cfmd/results/#reproducing-it">Reproducing it</a>). Hyperband (ranger)
+  and successive halving (the fast-mode tuner of glmnet, kknn and svm) do not depend on
+  the batch size.</li>
+<li><strong>The SVM time limit.</strong> <code>term_min</code> stops the SVM search after a number of minutes, so
+  a faster or busier machine tries a different number of settings.</li>
+<li><strong>Ties without the prior correction.</strong> With <code>evaluation.prior_correction: false</code>, a
+  sample whose class probabilities tie is labelled at random; probabilities and
+  log-loss are unaffected.</li>
+<li><strong>Versions and hardware.</strong> Other package versions or another TabPFN model can change
+  the numbers; the container fixes the versions. The GPU and its driver come from the
+  host: on a GPU, TabPFN computes in half precision (16-bit numbers, which keep fewer
+  digits), so another GPU, or one nearly full with other jobs, can change its
+  probabilities slightly; on the CPU it uses another precision, and its probabilities can
+  move a little more, sometimes in the second decimal. A sample close to the boundary
+  between two classes can occasionally change its predicted class.</li>
+</ul>
+<h2 id="when-a-fit-or-a-prediction-fails">When a fit or a prediction fails<a class="headerlink" href="#when-a-fit-or-a-prediction-fails" title="Permanent link">&para;</a></h2>
+<p>By default (<code>preprocessing.learner_fallback: false</code>) the first fit or prediction that
+fails stops the run with the learner's own error; for TabPFN the error starts with
+<code>TabPFN failed (train)</code> or <code>TabPFN failed (predict)</code>, and samples TabPFN returns without
+probabilities stop it too.</p>
+<p>With <code>preprocessing.learner_fallback: true</code> every learner, TabPFN included, has a
+<strong>majority-class stand-in</strong> behind its whole graph: mlr3's <code>classif.featureless</code>, which
+ignores the taxa and gives every sample the class frequencies of the samples it was
+fitted on. It answers for every sample of a failed fit's predictions or of a failed
+prediction, and for the samples a learner returns without probabilities (for TabPFN,
+every sample of that prediction), so one bad setting does not cost hours of tuning. Its
+label is the majority class; with <code>evaluation.prior_correction</code> (the default) every class
+ties after the correction and the label is the first class (for a two-class target, the
+positive class), as long as every class was among the samples the stand-in was fitted on:
+a class missing there is never named. When the test part holds every class the stand-in
+can name, its balanced accuracy is at chance (1 / number of classes) and its AUC 0.5; its
+plain accuracy can look good on an unbalanced target. None of these scores are the
+learner's.</p>
+<p>The stand-in cannot answer for a crash in a learner's compiled code (C, C++, Fortran),
+which raises no R error and ends the run. TabPFN is the exception: it runs in an R
+process of its own, so a crash there reaches the run as an ordinary error
+(<code>TabPFN failed (train)</code> or <code>TabPFN failed (predict)</code>), which the stand-in answers.</p>
+<p>During tuning, the stand-in's answers score the settings whose fits failed, so a broken
+setting looks like a chance-level one rather than stopping the run. A learner whose final
+model is the stand-in is still benchmarked and scored on the test sets, with a warning,
+and feature importance is not computed for it (<a href="../importance/">Explaining a model</a>).
+Every answer is reported where it happens, also in the worker processes of step 19, for
+example <code>tabpfn, outer fold 2, test part: the majority-class stand-in answered for all 12
+samples, because the fit failed: …</code>.</p>
+<p><strong>Table 6.</strong> Where the answers of the majority-class stand-in are recorded.</p>
+<table>
+<thead>
+<tr>
+<th>record</th>
+<th>where</th>
+<th>what it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>warning in the report</td>
+<td>the step where the answer is given</td>
+<td>learner, result, what was answered for, and why (example above)</td>
+</tr>
+<tr>
+<td><code>stand_in.csv</code></td>
+<td>each folder that saves a result: the run folder and each <code>outer_fold_NN/</code></td>
+<td>that folder's answers, one row per learner and result</td>
+</tr>
+<tr>
+<td><code>metrics/stand_in_log.csv</code></td>
+<td>run folder</td>
+<td>every answer of the run in one table: <code>method</code>, <code>where</code>, <code>answered</code>, <code>cause</code></td>
+</tr>
+<tr>
+<td>column <code>stand_in</code> of <code>metrics/fold_metrics.csv</code></td>
+<td>one row per learner and outer fold</td>
+<td>whether the stand-in answered for that fold's test part</td>
+</tr>
+<tr>
+<td>column <code>stand_in_folds</code> of <code>metrics/benchmark_metrics.csv</code></td>
+<td>one row per learner</td>
+<td>in how many outer folds the stand-in answered for the test part; above 0, the learner's scores are partly the stand-in's. Answers during a nested fold's tuning are only in <code>stand_in_log.csv</code></td>
+</tr>
+</tbody>
+</table>
+<p>The values of each column are on <a href="../../reference/output/#metrics">Output files</a>, the
+warnings on <a href="../../troubleshooting/#the-majority-class-stand-in">Troubleshooting</a>. A rerun
+into the same run folder reuses the saved tunings and fold predictions, with the
+stand-in's answers in them, and reports those answers again, also after
+<code>learner_fallback</code> is set to <code>false</code>
+(<a href="../../troubleshooting/#caching-and-reruns">Caching and reruns</a>).</p>
+<h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Bergstra J, Bengio Y (2012). Random search for hyper-parameter optimization.
+   <em>Journal of Machine Learning Research</em> 13:281–305.
+   <a href="https://jmlr.org/papers/v13/bergstra12a.html">https://jmlr.org/papers/v13/bergstra12a.html</a></li>
+<li>Bischl B, Binder M, Lang M, et al. (2023). Hyperparameter optimization: foundations,
+   algorithms, best practices, and open challenges. <em>WIREs Data Mining and Knowledge
+   Discovery</em> 13(2):e1484. <a href="https://doi.org/10.1002/widm.1484">https://doi.org/10.1002/widm.1484</a></li>
+<li>Breiman L (2001). Random forests. <em>Machine Learning</em> 45:5–32.
+   <a href="https://doi.org/10.1023/A:1010933404324">https://doi.org/10.1023/A:1010933404324</a></li>
+<li>Breiman L, Friedman JH, Olshen RA, Stone CJ (1984). <em>Classification and Regression
+   Trees.</em> Wadsworth.</li>
+<li>Brodersen KH, Ong CS, Stephan KE, Buhmann JM (2010). The balanced accuracy and its
+   posterior distribution. <em>20th International Conference on Pattern Recognition</em>,
+   3121–3124. <a href="https://doi.org/10.1109/ICPR.2010.764">https://doi.org/10.1109/ICPR.2010.764</a></li>
+<li>Cawley GC, Talbot NLC (2010). On over-fitting in model selection and subsequent
+   selection bias in performance evaluation. <em>Journal of Machine Learning Research</em>
+   11:2079–2107. <a href="https://www.jmlr.org/papers/v11/cawley10a.html">https://www.jmlr.org/papers/v11/cawley10a.html</a></li>
+<li>Chang C-C, Lin C-J (2011). LIBSVM: a library for support vector machines. <em>ACM
+   Transactions on Intelligent Systems and Technology</em> 2(3):27.
+   <a href="https://doi.org/10.1145/1961189.1961199">https://doi.org/10.1145/1961189.1961199</a></li>
+<li>Chen T, Guestrin C (2016). XGBoost: a scalable tree boosting system. <em>KDD 2016</em>,
+   785–794. <a href="https://doi.org/10.1145/2939672.2939785">https://doi.org/10.1145/2939672.2939785</a></li>
+<li>Cortes C, Vapnik V (1995). Support-vector networks. <em>Machine Learning</em>
+   20(3):273–297. <a href="https://doi.org/10.1007/BF00994018">https://doi.org/10.1007/BF00994018</a></li>
+<li>Friedman J, Hastie T, Tibshirani R (2010). Regularization paths for generalized
+    linear models via coordinate descent. <em>Journal of Statistical Software</em>
+    33(1):1–22. <a href="https://doi.org/10.18637/jss.v033.i01">https://doi.org/10.18637/jss.v033.i01</a></li>
+<li>Gloor GB, Macklaim JM, Pawlowsky-Glahn V, Egozcue JJ (2017). Microbiome datasets
+    are compositional: and this is not optional. <em>Frontiers in Microbiology</em> 8:2224.
+    <a href="https://doi.org/10.3389/fmicb.2017.02224">https://doi.org/10.3389/fmicb.2017.02224</a></li>
+<li>Gneiting T, Raftery AE (2007). Strictly proper scoring rules, prediction, and
+    estimation. <em>Journal of the American Statistical Association</em> 102(477):359–378.
+    <a href="https://doi.org/10.1198/016214506000001437">https://doi.org/10.1198/016214506000001437</a></li>
+<li>Hastie T, Tibshirani R, Friedman J (2009). <em>The Elements of Statistical Learning</em>.
+    Springer Series in Statistics. <a href="https://doi.org/10.1007/978-0-387-84858-7">https://doi.org/10.1007/978-0-387-84858-7</a></li>
+<li>Hechenbichler K, Schliep K (2004). Weighted k-nearest-neighbor techniques and
+    ordinal classification. Discussion Paper 399, SFB 386, Ludwig-Maximilians-Universität
+    München. <a href="https://doi.org/10.5282/ubm/epub.1769">https://doi.org/10.5282/ubm/epub.1769</a></li>
+<li>Hollmann N, Müller S, Purucker L, Krishnakumar A, Körfer M, Hoo SB, Schirrmeister RT,
+    Hutter F (2025). Accurate predictions on small data with a tabular foundation
+    model. <em>Nature</em> 637:319–326. <a href="https://doi.org/10.1038/s41586-024-08328-6">https://doi.org/10.1038/s41586-024-08328-6</a></li>
+<li>Jäger B, et al. (2026). TabPFN-3.5: technical report. arXiv:2609.17895.
+    <a href="https://doi.org/10.48550/arXiv.2609.17895">https://doi.org/10.48550/arXiv.2609.17895</a></li>
+<li>Jamieson K, Talwalkar A (2016). Non-stochastic best arm identification and
+    hyperparameter optimization. <em>AISTATS 2016</em>, PMLR 51:240–248.
+    <a href="https://proceedings.mlr.press/v51/jamieson16.html">https://proceedings.mlr.press/v51/jamieson16.html</a></li>
+<li>Li L, Jamieson K, DeSalvo G, Rostamizadeh A, Talwalkar A (2018). Hyperband: a novel
+    bandit-based approach to hyperparameter optimization. <em>Journal of Machine Learning
+    Research</em> 18(185):1–52. <a href="https://jmlr.org/papers/v18/16-558.html">https://jmlr.org/papers/v18/16-558.html</a></li>
+<li>Prechelt L (1998). Early stopping – but when? In <em>Neural Networks: Tricks of the
+    Trade</em>, Lecture Notes in Computer Science, 55–69.
+    <a href="https://doi.org/10.1007/3-540-49430-8_3">https://doi.org/10.1007/3-540-49430-8_3</a></li>
+<li>Probst P, Wright MN, Boulesteix A-L (2019). Hyperparameters and tuning strategies
+    for random forest. <em>WIREs Data Mining and Knowledge Discovery</em> 9(3):e1301.
+    <a href="https://doi.org/10.1002/widm.1301">https://doi.org/10.1002/widm.1301</a></li>
+<li>Srivastava N, Hinton G, Krizhevsky A, Sutskever I, Salakhutdinov R (2014). Dropout:
+    a simple way to prevent neural networks from overfitting. <em>Journal of Machine
+    Learning Research</em> 15:1929–1958. <a href="https://jmlr.org/papers/v15/srivastava14a.html">https://jmlr.org/papers/v15/srivastava14a.html</a></li>
+<li>Varma S, Simon R (2006). Bias in error estimation when using cross-validation for
+    model selection. <em>BMC Bioinformatics</em> 7:91. <a href="https://doi.org/10.1186/1471-2105-7-91">https://doi.org/10.1186/1471-2105-7-91</a></li>
+<li>Wright MN, Ziegler A (2017). ranger: a fast implementation of random forests for
+    high dimensional data in C++ and R. <em>Journal of Statistical Software</em> 77(1):1–17.
+    <a href="https://doi.org/10.18637/jss.v077.i01">https://doi.org/10.18637/jss.v077.i01</a></li>
+<li>Zou H, Hastie T (2005). Regularization and variable selection via the elastic net.
+    <em>Journal of the Royal Statistical Society Series B</em> 67(2):301–320.
+    <a href="https://doi.org/10.1111/j.1467-9868.2005.00503.x">https://doi.org/10.1111/j.1467-9868.2005.00503.x</a></li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.indexes", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,1978 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Machine-learning classification of microbial community profiles — grouped and nested evaluation, TabPFN and random forests, container-first">
+      
+      
+        <meta name="author" content="Livio Antonielli">
+      
+      
+        <link rel="canonical" href="https://ilivius.github.io/TabFlux/cfmd/database/">
+      
+      
+        <link rel="prev" href="../">
+      
+      
+        <link rel="next" href="../running/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>The database - TabFlux</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#the-database" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="TabFlux" class="md-header__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            TabFlux
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              The database
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="TabFlux" class="md-nav__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../../assets/favicon.svg" alt="logo">
+
+    </a>
+    TabFlux
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rationale/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rationale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/your-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/interactive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step by step
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it works
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How it works
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/data-preparation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From table to features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/learners/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learners and tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/grouping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grouping and fold size
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/importance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explaining a model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case study — cFMD
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Case study — cFMD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The database
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-cfmd-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What cFMD is
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-sample-carries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a sample carries
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-the-categories-are-distributed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How the categories are distributed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#releases-and-why-the-tag-is-pinned" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Releases, and why the tag is pinned
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-tabflux-reads-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How TabFlux reads it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../running/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparing learners
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    About
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new in 1.7.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/citation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Citation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-cfmd-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What cFMD is
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-sample-carries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a sample carries
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-the-categories-are-distributed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How the categories are distributed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#releases-and-why-the-tag-is-pinned" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Releases, and why the tag is pinned
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-tabflux-reads-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How TabFlux reads it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/iLivius/TabFlux/edit/main/docs/cfmd/database.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="the-database">The database<a class="headerlink" href="#the-database" title="Permanent link">&para;</a></h1>
+<p><strong>What this page covers.</strong> The curated Food Metagenomic Data (cFMD), the public food
+metagenomes behind the case study
+(<a href="https://doi.org/10.1016/j.cell.2024.07.039">Carlino et al. 2024</a>): what a sample
+carries, how the food categories spread over studies, how releases differ, and how
+TabFlux turns a release into a run's three input files.</p>
+<p><strong>The problem.</strong> A cFMD study usually brings one food category, one laboratory protocol
+and one sequencing platform: 96 of the 109 datasets hold a single category, 105 a single
+platform. Protocol steps such as DNA extraction change the reported composition
+(<a href="https://doi.org/10.1038/nbt.3960">Costea et al. 2017</a>), so a model can score well by
+recognising the study instead of the food
+(<a href="https://doi.org/10.1186/s13059-021-02306-1">Wirbel et al. 2021</a>). The file format also
+changed between releases.</p>
+<p><strong>How TabFlux handles it.</strong> The cFMD module downloads one pinned release, reads all its
+format variants, drops samples with an incomplete profile and datasets too small to hold
+out, and writes the same three input files as a user's own data
+(<a href="#how-tabflux-reads-it">How TabFlux reads it</a>). <code>dataset</code> becomes the grouping column, so
+no study is split (<a href="../running/#the-full-run">Running it</a>); categories under 50 samples are
+dropped (<a href="#how-the-categories-are-distributed">How the categories are distributed</a>).</p>
+<h2 id="what-cfmd-is">What cFMD is<a class="headerlink" href="#what-cfmd-is" title="Permanent link">&para;</a></h2>
+<p>Release v1.3.2 lists 109 datasets and 4,125 samples: one tab-separated profile per
+dataset plus <code>cFMD_metadata.tsv</code>, under a versioned tag of the GitHub repository
+SegataLab/cFMD (<a href="https://github.com/SegataLab/cFMD">SegataLab 2026a</a>). MetaPhlAn 4 maps
+the reads to marker genes and reports a relative abundance per species-level genome bin
+(SGB): its species unit, a cluster of genomes from isolates and metagenome assemblies,
+many without a species name
+(<a href="https://doi.org/10.1038/s41587-023-01688-w">Blanco-Míguez et al. 2023</a>).
+<code>KawaiT_2012</code> and <code>RippF_2014</code> have metadata but no profile, so
+<code>input.cfmd.datasets: []</code> reads 107 datasets; naming either stops the run
+(<a href="../../troubleshooting/#the-cfmd-module">The cFMD module</a>).</p>
+<h2 id="what-a-sample-carries">What a sample carries<a class="headerlink" href="#what-a-sample-carries" title="Permanent link">&para;</a></h2>
+<p><strong>Table 1.</strong> The main columns of the metadata file TabFlux writes (34 in all: <code>sample</code>,
+the 32 cFMD columns and <code>fermented</code>; <code>/</code> in a column name becomes <code>_</code>).</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>content in v1.3.2</th>
+<th>used by TabFlux as</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sample</code> (added)</td>
+<td><code>&lt;dataset&gt;__&lt;sample_id&gt;</code>, e.g. <code>PasolliE_2020__SRS6525485</code></td>
+<td>key joining counts and metadata</td>
+</tr>
+<tr>
+<td><code>dataset</code> (cFMD <code>dataset_name</code>)</td>
+<td>the study (109 values)</td>
+<td><code>dataset.group</code></td>
+</tr>
+<tr>
+<td><code>category</code></td>
+<td>food category (15 values)</td>
+<td><code>dataset.target</code> in both cFMD configurations</td>
+</tr>
+<tr>
+<td><code>type</code>, <code>subtype</code></td>
+<td>finer levels, e.g. <code>dairy</code> → <code>cheese</code> → <code>raw_milk_cheese</code></td>
+<td>possible targets</td>
+</tr>
+<tr>
+<td><code>fermented_non-fermented</code></td>
+<td>curated fermentation flag: <code>F</code> 3,293, <code>NF</code> 832</td>
+<td>kept as it is</td>
+</tr>
+<tr>
+<td><code>fermented</code> (added)</td>
+<td>the flag as <code>fermented</code> / <code>non_fermented</code>; of the seven case-study categories only dairy has both (2,280 / 187)</td>
+<td>binary target</td>
+</tr>
+<tr>
+<td><code>country</code></td>
+<td>three-letter code (54 values, e.g. <code>ITA</code>)</td>
+<td>possible target</td>
+</tr>
+<tr>
+<td><code>sample_accession</code>, <code>run_accession</code>, …</td>
+<td>archive accessions</td>
+<td>provenance</td>
+</tr>
+<tr>
+<td><code>sequencing_platform</code>, <code>DNA_extraction_kit</code>, <code>library_layout</code>, read counts and lengths</td>
+<td>how the sample was sequenced; one kit in 99 of the 100 datasets that record it</td>
+<td>not in the models; the reason to group by dataset</td>
+</tr>
+<tr>
+<td><code>n_contigs</code>, <code>n_MAGs_*</code></td>
+<td>cFMD's own assembly and binning (MAGs: metagenome-assembled genomes), not the source of the profiles</td>
+<td>not used</td>
+</tr>
+</tbody>
+</table>
+<p>A profile row is one taxon, named by its lineage
+(<code>k__Bacteria|...|s__Lactococcus_lactis|t__SGB7985</code>), in per cent; each sample sums to 100
+up to rounding
+(<a href="../../workflow/data-preparation/#depth-normalisation">what that means for normalisation</a>).
+The 65 datasets kept for the case study carry 7,847 taxa: 7,777 SGBs (7,653 bacterial, 124
+archaeal) and 70 eukaryotic taxa with <code>EUK</code> ids, such as <em>Saccharomyces cerevisiae</em>
+(<code>EUK4932</code>). Step 06 drops the 562 taxa no case-study sample holds, leaving 7,285 (56
+eukaryotic). A case-study sample holds a median of 19 taxa (1 to 629), so 99.5 % of the
+table is zeros.</p>
+<p><strong>Table 2.</strong> How TabFlux names a taxon: the finest MetaPhlAn name joined to its SGB or
+<code>EUK</code> code, readable and unique.</p>
+<table>
+<thead>
+<tr>
+<th>what MetaPhlAn names</th>
+<th>end of the lineage</th>
+<th>feature id</th>
+<th style="text-align: right;">taxa (of 7,847)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>genus and species</td>
+<td><code>g__Lactococcus&#124;s__Lactococcus_lactis&#124;t__SGB7985</code></td>
+<td><code>Lactococcus_lactis__SGB7985</code></td>
+<td style="text-align: right;">5,799</td>
+</tr>
+<tr>
+<td>genus only; the species is a bin code</td>
+<td><code>g__Natronomonas&#124;s__Natronomonas_SGB86044&#124;t__SGB86044</code></td>
+<td><code>Natronomonas_SGB86044__SGB86044</code></td>
+<td style="text-align: right;">417</td>
+</tr>
+<tr>
+<td>neither: an unnamed genus-level bin (GGB)</td>
+<td><code>g__GGB63712&#124;s__GGB63712_SGB86065&#124;t__SGB86065</code></td>
+<td><code>GGB63712_SGB86065__SGB86065</code></td>
+<td style="text-align: right;">1,561</td>
+</tr>
+<tr>
+<td>a eukaryote</td>
+<td><code>g__Aspergillus&#124;s__Aspergillus_glaucus&#124;t__EUK41413</code></td>
+<td><code>Aspergillus_glaucus__EUK41413</code></td>
+<td style="text-align: right;">70</td>
+</tr>
+</tbody>
+</table>
+<p>Metrics, SHAP and selected-feature files use model-safe names
+(<code>Lactococcus.lactis.SGB7985</code>); <code>feature_name_map.csv</code> in the run folder maps them back
+(<a href="../../reference/output/#the-run-folder">Output files</a>).</p>
+<h2 id="how-the-categories-are-distributed">How the categories are distributed<a class="headerlink" href="#how-the-categories-are-distributed" title="Permanent link">&para;</a></h2>
+<p><strong>Table 3.</strong> The food categories of the 65 datasets with at least ten samples (3,886
+samples); the first seven, with at least 50 samples (step 06,
+<a href="../../workflow/data-preparation/#class-filter-and-subsampling"><code>preprocessing.min_samples_per_class</code></a>),
+are the case study's classes.</p>
+<table>
+<thead>
+<tr>
+<th>category</th>
+<th style="text-align: right;">samples</th>
+<th style="text-align: right;">datasets</th>
+<th style="text-align: right;">largest dataset</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dairy</code></td>
+<td style="text-align: right;">2,467</td>
+<td style="text-align: right;">38</td>
+<td style="text-align: right;">262</td>
+</tr>
+<tr>
+<td><code>fermented_beverages</code></td>
+<td style="text-align: right;">422</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">375</td>
+</tr>
+<tr>
+<td><code>fruits_and_vegetables</code></td>
+<td style="text-align: right;">224</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">50</td>
+</tr>
+<tr>
+<td><code>meat</code></td>
+<td style="text-align: right;">197</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">59</td>
+</tr>
+<tr>
+<td><code>fermented_meat</code></td>
+<td style="text-align: right;">154</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">50</td>
+</tr>
+<tr>
+<td><code>fish</code></td>
+<td style="text-align: right;">141</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">79</td>
+</tr>
+<tr>
+<td><code>fermented_grains</code></td>
+<td style="text-align: right;">75</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">40</td>
+</tr>
+<tr>
+<td><code>fermented_fruits_and_vegetables</code></td>
+<td style="text-align: right;">48</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">20</td>
+</tr>
+<tr>
+<td><code>fermented_seeds</code></td>
+<td style="text-align: right;">47</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">20</td>
+</tr>
+<tr>
+<td><code>alcohol</code></td>
+<td style="text-align: right;">37</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">20</td>
+</tr>
+<tr>
+<td><code>fermented_tubers_and_roots</code></td>
+<td style="text-align: right;">24</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">20</td>
+</tr>
+<tr>
+<td><code>fermented_fish</code></td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20</td>
+</tr>
+<tr>
+<td><code>other</code></td>
+<td style="text-align: right;">14</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">11</td>
+</tr>
+<tr>
+<td><code>probiotics</code></td>
+<td style="text-align: right;">14</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">10</td>
+</tr>
+<tr>
+<td><code>fermented_legumes</code></td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2</td>
+</tr>
+</tbody>
+</table>
+<p>Columns: <em>largest dataset</em>: the category's samples in the dataset that holds most of them.</p>
+<figure><button class="tf-open" popovertarget="large-figure-1"><img alt="Seven horizontal bars, one per food category, each split into its datasets; dairy into many small segments, fermented_beverages almost one segment." loading="lazy" src="../../assets/diagrams/cfmd-categories-by-dataset.svg" width="720" />
+</button><br />
+<figcaption>Figure 1. Each case-study category as one bar (100 % of
+  its samples), split into its datasets, largest first; the dark segment is the largest,
+  labelled with its sample count; the right-hand columns give samples and datasets. cFMD
+  case study (cFMD v1.3.2, SGB), TabFlux 1.7.0. Dairy spreads over 38 datasets;
+  375 of 422 fermented_beverages samples come from one, fish and fermented_grains mostly
+  from two (136 of 141, 70 of 75).</figcaption>
+</figure><div class="tf-full" id="large-figure-1" popover="auto" data-search-exclude><button class="tf-close" popovertarget="large-figure-1" autofocus>✕ Close</button><img alt="Seven horizontal bars, one per food category, each split into its datasets; dairy into many small segments, fermented_beverages almost one segment." loading="lazy" src="../../assets/diagrams/cfmd-categories-by-dataset.svg" />
+</div>
+<p>The seven categories hold 3,680 samples in 57 datasets: 46 datasets hold one of them, 6
+hold two and 5 hold three. <code>fermented_beverages</code>, <code>fish</code> and <code>fermented_grains</code> live in
+three or four datasets each: a category found in three studies can lose all three to one
+test fold and is then missing from that fold's training data
+(<a href="../results/#per-category">how they score</a>).</p>
+<h2 id="releases-and-why-the-tag-is-pinned">Releases, and why the tag is pinned<a class="headerlink" href="#releases-and-why-the-tag-is-pinned" title="Permanent link">&para;</a></h2>
+<p><strong>Table 4.</strong> Format changes in the last three releases, all read by TabFlux
+(<a href="https://github.com/SegataLab/cFMD/releases">SegataLab 2026b</a>).</p>
+<table>
+<thead>
+<tr>
+<th>release</th>
+<th>what changed in the files</th>
+<th>how TabFlux copes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.3.0</td>
+<td>re-profiled with the MetaPhlAn database vJan25 (vMar22 before), so taxon names changed; a stray line above the header</td>
+<td>one tag pinned (<code>input.cfmd.ref</code>); a first line starting with an empty cell is skipped</td>
+</tr>
+<tr>
+<td>v1.3.1</td>
+<td>metadata rows in the profiles removed, except in <code>HeilCS_2018</code> (six rows, still in v1.3.2); two cheese datasets added</td>
+<td>labels only from <code>cFMD_metadata.tsv</code>; rows not starting with <code>k__</code> dropped, with a report note</td>
+</tr>
+<tr>
+<td>v1.3.2</td>
+<td>681 samples from 22 studies added, first column <code>clade_name</code> (other 85 profiles: <code>sample</code>)</td>
+<td>first column read by position</td>
+</tr>
+</tbody>
+</table>
+<p>Never mix releases: SGB names depend on the MetaPhlAn database version.</p>
+<h2 id="how-tabflux-reads-it">How TabFlux reads it<a class="headerlink" href="#how-tabflux-reads-it" title="Permanent link">&para;</a></h2>
+<figure><button class="tf-open" popovertarget="large-figure-2"><img alt="Flow chart from the cFMD v1.3.2 release (109 datasets) to the case study's table (57 datasets, 3,680 samples, 7,285 taxa) and the demo's (18 datasets, 891 samples, 3,953 taxa)." loading="lazy" src="../../assets/diagrams/cfmd-release-to-table.svg" width="720" />
+</button><br />
+<figcaption>Figure 2. cFMD v1.3.2 from the release (top) through the
+  module's filters (step 03) and the class filter (step 06) to the model input. Boxes:
+  what is left; grey notes: what was removed. Main lane: the case study
+  (<code>config_cfmd_category.yaml</code>); dashed box: the demo (<code>config_cfmd_demo.yaml</code>). cFMD
+  case study and cFMD demo (cFMD v1.3.2, SGB), TabFlux 1.7.0. The sample checks remove
+  nothing; the ten-sample rule removes 42 datasets (181 samples), the class filter 8
+  categories (206 samples).</figcaption>
+</figure><div class="tf-full" id="large-figure-2" popover="auto" data-search-exclude><button class="tf-close" popovertarget="large-figure-2" autofocus>✕ Close</button><img alt="Flow chart from the cFMD v1.3.2 release (109 datasets) to the case study's table (57 datasets, 3,680 samples, 7,285 taxa) and the demo's (18 datasets, 891 samples, 3,953 taxa)." loading="lazy" src="../../assets/diagrams/cfmd-release-to-table.svg" />
+</div>
+<p><strong>Table 5.</strong> What the cFMD module does, in order, in step 03 (Set Parameters), with the
+case study's counts (the demo's: Figure 2).</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">#</th>
+<th>what happens</th>
+<th>setting (default)</th>
+<th>case study</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">1</td>
+<td>list the release (one GitHub API call, with each file's hash); pick the profiles in <code>input.cfmd.datasets</code> (<code>[]</code> = all with a profile)</td>
+<td><code>input.cfmd.ref</code> (<code>v1.3.2</code>); <code>GITHUB_TOKEN</code> (optional environment variable)</td>
+<td>107 profiles</td>
+</tr>
+<tr>
+<td style="text-align: right;">2</td>
+<td>download the metadata and profiles to <code>&lt;cache_dir&gt;/&lt;ref&gt;/</code> (their hashes in <code>manifest.rds</code>), reusing a cached copy only if its hash matches</td>
+<td><code>input.cfmd.cache_dir</code> (<code>input/cfmd_cache</code>; <code>/work/out/cfmd_cache</code> in both cFMD configurations)</td>
+<td>107 profiles</td>
+</tr>
+<tr>
+<td style="text-align: right;">3</td>
+<td>read each profile: first column by position, only rows starting with <code>k__</code></td>
+<td>-</td>
+<td><code>HeilCS_2018</code>: 6 metadata rows dropped</td>
+</tr>
+<tr>
+<td style="text-align: right;">4</td>
+<td>merge on the lineage; a taxon absent from a dataset is 0 there</td>
+<td>-</td>
+<td>4,067 samples</td>
+</tr>
+<tr>
+<td style="text-align: right;">5</td>
+<td>drop samples summing below the threshold, in per cent (within 0.001 counts as reaching it); a report warning counts them per dataset</td>
+<td><code>input.cfmd.completeness_threshold</code> (99)</td>
+<td>none</td>
+</tr>
+<tr>
+<td style="text-align: right;">6</td>
+<td>drop samples without a metadata row</td>
+<td>-</td>
+<td>none</td>
+</tr>
+<tr>
+<td style="text-align: right;">7</td>
+<td>drop datasets below the minimum size</td>
+<td><code>input.cfmd.min_samples_per_dataset</code> (10)</td>
+<td>42 datasets, 181 samples</td>
+</tr>
+<tr>
+<td style="text-align: right;">8</td>
+<td>drop taxa absent from every kept sample; write the three files</td>
+<td>-</td>
+<td>65 datasets, 3,886 samples, 7,847 taxa</td>
+</tr>
+</tbody>
+</table>
+<p>The report's Set Parameters section prints rows 1, 3, 7 and 8; the sample counts of rows 4
+and 7 were counted from the downloaded profiles.</p>
+<p><strong>Table 6.</strong> The files written for each selection of datasets and thresholds, in
+<code>&lt;cache_dir&gt;/&lt;ref&gt;/subsets/&lt;key&gt;/</code> (<code>&lt;key&gt;</code>: a short hash, named in the report).</p>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cfmd_v1.3.2_counts.csv.gz</code></td>
+<td><code>feature_id</code>, then one column per sample (per cent)</td>
+</tr>
+<tr>
+<td><code>cfmd_v1.3.2_taxa.csv.gz</code></td>
+<td><code>feature_id</code>, <code>Kingdom</code> … <code>Species</code> (without the genus name, e.g. <code>lactis</code>), <code>taxonomy</code> (the seven ranks joined by <code>;</code>)</td>
+</tr>
+<tr>
+<td><code>cfmd_v1.3.2_meta.csv</code></td>
+<td>one row per sample, the columns of Table 1</td>
+</tr>
+<tr>
+<td><code>selection.txt</code></td>
+<td>the dataset list, the two thresholds, when the folder was written</td>
+</tr>
+</tbody>
+</table>
+<p>Every run checks each cached file against GitHub's hash and downloads a damaged or changed
+copy again; an interrupted download resumes where it stopped. When the release cannot be
+listed (offline, or GitHub refusing), the run uses only the cached files and the report
+says so; with nothing cached, or a named dataset not cached, it stops and names the cause
+(cases and messages: <a href="../../troubleshooting/#the-cfmd-module">The cFMD module</a>). To work
+offline, run the configuration once online first
+(<a href="../running/#practicalities">Practicalities</a>). <code>input.cfmd.*</code> keys:
+<a href="../../reference/configuration/#input">Configuration</a>.</p>
+<h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Blanco-Míguez A, Beghini F, Cumbo F, et al. (2023). Extending and improving
+   metagenomic taxonomic profiling with uncharacterized species using MetaPhlAn 4.
+   <em>Nature Biotechnology</em> 41(11):1633–1644. <a href="https://doi.org/10.1038/s41587-023-01688-w">https://doi.org/10.1038/s41587-023-01688-w</a></li>
+<li>Carlino N, Blanco-Míguez A, Punčochář M, et al. (2024). Unexplored microbial diversity
+   from 2,500 food metagenomes and links with the human microbiome. <em>Cell</em>
+   187(20):5775–5795. <a href="https://doi.org/10.1016/j.cell.2024.07.039">https://doi.org/10.1016/j.cell.2024.07.039</a></li>
+<li>Costea PI, Zeller G, Sunagawa S, et al. (2017). Towards standards for human fecal
+   sample processing in metagenomic studies. <em>Nature Biotechnology</em> 35(11):1069–1076.
+   <a href="https://doi.org/10.1038/nbt.3960">https://doi.org/10.1038/nbt.3960</a></li>
+<li>SegataLab (2026a). curatedFoodMetagenomicData (cFMD): repository and README.
+   <a href="https://github.com/SegataLab/cFMD">https://github.com/SegataLab/cFMD</a>, accessed 12 December 2026.</li>
+<li>SegataLab (2026b). cFMD release notes, v1.3.0 to v1.3.2.
+   <a href="https://github.com/SegataLab/cFMD/releases">https://github.com/SegataLab/cFMD/releases</a>, accessed 12 December 2026.</li>
+<li>Wirbel J, Zych K, Essex M, et al. (2021). Microbiome meta-analysis and cross-disease
+   comparison enabled by the SIAMCAT machine learning toolbox. <em>Genome Biology</em> 22:93.
+   <a href="https://doi.org/10.1186/s13059-021-02306-1">https://doi.org/10.1186/s13059-021-02306-1</a></li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.indexes", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,1868 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Machine-learning classification of microbial community profiles — grouped and nested evaluation, TabPFN and random forests, container-first">
+      
+      
+        <meta name="author" content="Livio Antonielli">
+      
+      
+        <link rel="canonical" href="https://ilivius.github.io/TabFlux/rationale/">
+      
+      
+        <link rel="prev" href="../introduction/">
+      
+      
+        <link rel="next" href="../getting-started/installation/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Rationale - TabFlux</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#rationale" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="TabFlux" class="md-header__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            TabFlux
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Rationale
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="TabFlux" class="md-nav__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    TabFlux
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rationale
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rationale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-honest-estimate-is-the-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The honest estimate is the default
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#per-sample-depth-normalisation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-sample depth normalisation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tabpfn-and-a-random-forest-one-decision-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TabPFN and a random forest, one decision rule
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-failure-stops-the-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A failure stops the run
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plain-r-steps-one-configuration-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plain R steps, one configuration file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#container-and-seeds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Container and seeds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#only-public-data-in-the-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Only public data in the repository
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-tabflux-is-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What TabFlux is not
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/your-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/interactive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step by step
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it works
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How it works
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow/structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow/data-preparation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From table to features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow/learners/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learners and tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow/evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow/grouping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grouping and fold size
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow/importance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explaining a model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../cfmd/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case study — cFMD
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Case study — cFMD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cfmd/database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cfmd/running/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cfmd/results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cfmd/comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparing learners
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    About
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../about/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new in 1.7.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../about/citation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Citation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../about/licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-honest-estimate-is-the-default" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The honest estimate is the default
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#per-sample-depth-normalisation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-sample depth normalisation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tabpfn-and-a-random-forest-one-decision-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TabPFN and a random forest, one decision rule
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-failure-stops-the-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A failure stops the run
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plain-r-steps-one-configuration-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plain R steps, one configuration file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#container-and-seeds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Container and seeds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#only-public-data-in-the-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Only public data in the repository
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-tabflux-is-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What TabFlux is not
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/iLivius/TabFlux/edit/main/docs/rationale.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="rationale">Rationale<a class="headerlink" href="#rationale" title="Permanent link">&para;</a></h1>
+<p><strong>What this page covers.</strong> Why TabFlux is built the way it is. Each section states a
+decision, the problem it answers and the page that describes how it works; Table 1 lists
+the decisions together.</p>
+<p><strong>The problem.</strong> A classifier of microbial profiles is easy to overrate. Samples from one
+study share a protocol, a sequencing depth and a sampling design
+(<a href="https://doi.org/10.1038/nbt.3981">Sinha et al. 2017</a>), so under random cross-validation
+a model can score well by recognising the study rather than the biology
+(<a href="https://doi.org/10.1186/s13059-021-02306-1">Wirbel et al. 2021</a>;
+<a href="https://doi.org/10.1111/ecog.02881">Roberts et al. 2017</a>), and taxa or settings chosen on
+all samples have already seen the test samples
+(<a href="https://doi.org/10.1073/pnas.102102699">Ambroise and McLachlan 2002</a>;
+<a href="https://doi.org/10.1186/1471-2105-7-91">Varma and Simon 2006</a>; background:
+<a href="../introduction/">Introduction</a>). A score is also worth reporting only if it can be
+produced again, from a run that combines R and Python and draws random numbers at many
+points.</p>
+<p><strong>How TabFlux handles it.</strong> Once a grouping column is named, every split keeps whole
+groups together, and by default feature selection and tuning are repeated inside every
+outer fold (<a href="#the-honest-estimate-is-the-default">the honest estimate</a>). Depth is
+normalised <a href="#per-sample-depth-normalisation">sample by sample</a>, every learner is scored
+on the same folds under <a href="#tabpfn-and-a-random-forest-one-decision-rule">one decision rule</a>,
+and <a href="#a-failure-stops-the-run">a failed fit stops the run</a>. The run is made of
+<a href="#plain-r-steps-one-configuration-file">step files</a> in a
+<a href="#container-and-seeds">container image</a> with fixed package versions, and each stage has
+its own seed.</p>
+<p><strong>Table 1.</strong> Each design decision, the problem it answers, the setting that controls it
+(its value in the template <code>config.yaml</code>; "fixed": no setting changes it) and the page
+that describes it.</p>
+<table>
+<thead>
+<tr>
+<th>Decision</th>
+<th>Problem it answers</th>
+<th>Setting (template value)</th>
+<th>Described in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Whole groups on one side of every split</td>
+<td>a model scored on groups it trained on can recognise the group</td>
+<td><code>dataset.group</code> (<code>study</code>)</td>
+<td><a href="../workflow/grouping/">Grouping and fold size</a></td>
+</tr>
+<tr>
+<td>Selection and tuning inside every outer fold</td>
+<td>taxa and settings chosen on all samples have seen the test samples</td>
+<td><code>evaluation.nested</code> (<code>true</code>)</td>
+<td><a href="../workflow/evaluation/#3-nested-or-not">3. Nested, or not</a></td>
+</tr>
+<tr>
+<td>A fold design that fits the groups</td>
+<td>a fold made of one single-class group scores one class only</td>
+<td><code>evaluation.outer</code> (<code>lodo</code>)</td>
+<td><a href="../workflow/grouping/#when-it-does-not-work-and-what-to-do-instead">When it does not work</a></td>
+</tr>
+<tr>
+<td>Depth normalised per sample</td>
+<td>read depth differs between samples and groups</td>
+<td><code>preprocessing.normalization</code> (<code>tss_log</code>), <code>preprocessing.pseudocount</code> (<code>1e-6</code>)</td>
+<td><a href="../workflow/data-preparation/#depth-normalisation">Depth normalisation</a></td>
+</tr>
+<tr>
+<td>One decision rule for every learner</td>
+<td>learners picking classes by different rules are not compared fairly</td>
+<td><code>evaluation.prior_correction</code> (<code>true</code>)</td>
+<td><a href="../workflow/evaluation/#which-category-is-predicted">Which category is predicted</a></td>
+</tr>
+<tr>
+<td>Balanced accuracy as the headline score</td>
+<td>plain accuracy rewards naming the largest class</td>
+<td>fixed</td>
+<td><a href="../workflow/evaluation/#what-gets-reported">What gets reported</a></td>
+</tr>
+<tr>
+<td>A failed fit stops the run</td>
+<td>a stand-in's scores reported under a learner's name</td>
+<td><code>preprocessing.learner_fallback</code> (<code>false</code>)</td>
+<td><a href="../workflow/learners/#when-a-fit-or-a-prediction-fails">When a fit or a prediction fails</a></td>
+</tr>
+<tr>
+<td>Step files with saved output</td>
+<td>a failed run must say where it stopped; a report should be rebuilt without computing</td>
+<td>fixed</td>
+<td><a href="../workflow/structure/">Code structure</a>, <a href="../getting-started/interactive/">Run it step by step</a></td>
+</tr>
+<tr>
+<td>An own seed per stage and learner</td>
+<td>one learner's results changing when another is added</td>
+<td><code>execution.seed</code> (<code>42</code>)</td>
+<td><a href="../workflow/learners/#random-numbers">Random numbers</a></td>
+</tr>
+<tr>
+<td>One container image</td>
+<td>a rebuild that installs other package versions</td>
+<td>fixed (image <code>ghcr.io/ilivius/tabflux:1.7.0</code>)</td>
+<td><a href="../getting-started/installation/">Installation</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-honest-estimate-is-the-default">The honest estimate is the default<a class="headerlink" href="#the-honest-estimate-is-the-default" title="Permanent link">&para;</a></h2>
+<p>With a grouping column in <code>dataset.group</code>, as in every shipped configuration, every split
+keeps whole groups, whatever <code>evaluation.outer</code> asks for; without one, the folds are
+random and stratified by class (<a href="../workflow/evaluation/">Evaluation design</a>, whose
+Figure 1 shows the nested, grouped design).</p>
+<p>Grouped is not the same as leave-one-dataset-out. Both cFMD configurations group by
+dataset and split by k-fold cross-validation over those groups, because most cFMD
+datasets hold a single food category. A leave-one-dataset-out fold made of one such
+dataset tests one class only: its balanced accuracy reduces to the share of that class's
+samples predicted correctly, and AUC (the area under the ROC curve) is undefined
+(<a href="../workflow/grouping/#when-it-does-not-work-and-what-to-do-instead">When it does not work</a>).
+Leave-one-dataset-out is the right choice when the groups are internally mixed, as the
+amplicon demo's nine fields are, and one option among several otherwise
+(<a href="../workflow/evaluation/#choosing-between-them">Choosing between them</a> lists the shipped
+designs).</p>
+<p>Nesting is what costs: selection and tuning run once per outer fold instead of once per
+run (<a href="../workflow/evaluation/#3-nested-or-not">3. Nested, or not</a>). The inner loop inside
+each fold only ranks candidate settings, keeps whole groups as well, and its scores are
+never part of the estimate (<a href="../workflow/evaluation/#4-the-inner-loop">4. The inner loop</a>).</p>
+<h2 id="per-sample-depth-normalisation">Per-sample depth normalisation<a class="headerlink" href="#per-sample-depth-normalisation" title="Permanent link">&para;</a></h2>
+<p>Read depth differs between samples and groups (Table 1 of the
+<a href="../introduction/#from-a-microbial-community-to-a-feature-table">Introduction</a>), and the
+total of a sequencing run says nothing about the community
+(<a href="https://doi.org/10.3389/fmicb.2017.02224">Gloor et al. 2017</a>). Every option of
+<code>preprocessing.normalization</code> works on each sample alone: the default, <code>tss_log</code>, divides
+each count by that sample's total and takes a log
+(<a href="../workflow/data-preparation/#depth-normalisation">Depth normalisation</a>). An external
+sample is therefore normalised exactly as a training sample, and no test sample can shape
+the training data through this step.</p>
+<p>The steps that do learn from the data are refitted on the training part of every fold.
+In each learner's graph: robustify (fills missing values, encodes factors, drops constant
+columns) and z-score scaling (each taxon to mean 0 and standard deviation 1), both left
+out only with <code>preprocessing.filtering: false</code> and selection off; the optional taxon
+filter; class balancing when it is on
+(<a href="../workflow/learners/#the-graph-every-learner-sits-behind">The graph every learner sits behind</a>).
+Outside the graph: feature selection, when the evaluation is nested. The diagram at the
+top of <a href="../workflow/data-preparation/">From table to features</a> shows which step works per
+sample and which per fold.</p>
+<h2 id="tabpfn-and-a-random-forest-one-decision-rule">TabPFN and a random forest, one decision rule<a class="headerlink" href="#tabpfn-and-a-random-forest-one-decision-rule" title="Permanent link">&para;</a></h2>
+<p>Every shipped configuration picks TabPFN and the random forest; the cFMD case study adds
+XGBoost (<a href="../workflow/learners/">Learners and tuning</a>). The random forest
+(<a href="https://doi.org/10.1023/A:1010933404324">Breiman 2001</a>) is the usual reference learner
+for microbiome tables (<a href="https://doi.org/10.1371/journal.pcbi.1004977">Pasolli et al. 2016</a>;
+<a href="../introduction/#learners-in-use">Learners in use</a>). TabPFN
+(<a href="https://doi.org/10.1038/s41586-024-08328-6">Hollmann et al. 2025</a>) has one fixed setting
+instead of a search space, so its cost falls at prediction time rather than in tuning
+(<a href="../introduction/#where-tabpfn-fits">Where TabPFN fits</a>).</p>
+<p>A comparison is fair only if every learner turns probabilities into a class the same way.
+By default, every learner predicts the class whose probability, divided by that class's
+share of the training samples, is largest (<code>evaluation.prior_correction: true</code>), a rule
+that suits balanced accuracy (<a href="https://doi.org/10.1109/ICPR.2010.764">Brodersen et al. 2010</a>).
+TabPFN's own version of this correction (<code>balance_probabilities</code>) is switched off, so
+TabPFN gets no adjustment the other learners lack
+(<a href="../workflow/evaluation/#which-category-is-predicted">Which category is predicted</a>). Had
+TabPFN kept it on while the random forest and XGBoost decided by the largest probability,
+about half of TabPFN's lead over the forest in the cFMD case study, and about three
+quarters of its lead over XGBoost, would have come from the rule, not the learner
+(<a href="../cfmd/comparison/#the-decision-rule">The decision rule</a>). Under one rule, which
+datasets are held out moves the case study's score more than which learner is used
+(<a href="../cfmd/comparison/#per-fold">Per fold</a>).</p>
+<h2 id="a-failure-stops-the-run">A failure stops the run<a class="headerlink" href="#a-failure-stops-the-run" title="Permanent link">&para;</a></h2>
+<p>By default (<code>preprocessing.learner_fallback: false</code>) the first fit or prediction that
+fails stops the run with the learner's own error; a stand-in that answered silently would
+put scores made without any taxon under the learner's name. With <code>learner_fallback: true</code>
+the majority-class stand-in (it ignores the taxa and predicts from the class frequencies
+alone) answers for the failed fit, and every such answer is warned about and recorded
+(<a href="../workflow/learners/#when-a-fit-or-a-prediction-fails">When a fit or a prediction fails</a>).
+What this changed from 1.6.0:
+<a href="../about/whats-new/#wrong-numbers-without-a-warning">Wrong numbers without a warning</a>.</p>
+<h2 id="plain-r-steps-one-configuration-file">Plain R steps, one configuration file<a class="headerlink" href="#plain-r-steps-one-configuration-file" title="Permanent link">&para;</a></h2>
+<p>The analysis is 19 step files in <code>scripts/steps/</code>, driven by one plain-text <code>config.yaml</code>;
+the report template, <code>analysis/tabflux.qmd</code>, computes nothing. This gives:</p>
+<ul>
+<li>a header in each step file that says what it takes in, what it does and produces, and
+  which steps must run before it;</li>
+<li>a failure that names its step and, once step 03 has made the run folder, keeps that
+  step's output, error included, in <code>report_parts/&lt;step&gt;/output.txt</code>;</li>
+<li>a report laid out from the saved output, so it can be rebuilt without computing again
+  (<a href="../getting-started/interactive/#rebuild-the-report">Rebuild the report</a>);
+  <code>tests/test_runner_fidelity.R</code> checks that test steps printing and drawing every kind of
+  report output give byte-identical HTML through the step runner and as a Quarto notebook;</li>
+<li>any step run by hand in RStudio, Positron or VS Code, after the steps its header names
+  (<a href="../getting-started/interactive/">Run it step by step</a>).</li>
+</ul>
+<p>How the wrapper, the step runner and the report template work together:
+<a href="../workflow/structure/#how-a-run-flows">How a run flows</a>. Up to 1.6.0 the same code sat in
+one Quarto notebook (<a href="../about/whats-new/#how-a-run-is-executed">What's new in 1.7.0</a>).</p>
+<h2 id="container-and-seeds">Container and seeds<a class="headerlink" href="#container-and-seeds" title="Permanent link">&para;</a></h2>
+<p>An R workflow that calls Python through <code>reticulate</code> (the R package that runs a Python
+interpreter from R) has two runtimes to reproduce, and a rebuild a year later must install
+the same versions (<a href="https://doi.org/10.1371/journal.pcbi.1008316">Nüst et al. 2020</a>). The
+image pins both: R packages from a dated CRAN snapshot; <code>mlr3extralearners</code> (which holds
+the TabPFN learner) and seven packages it needs, none of them on CRAN, at fixed GitHub
+commits; and every Python package at a fixed version
+(<a href="../getting-started/installation/#what-the-image-pins">What the image pins</a>).</p>
+<p>On every push to <code>main</code>, pull request and version tag, continuous integration builds the
+image from scratch on a clean runner (a fresh cloud machine per job), runs the unit tests
+inside it and a CPU run of a three-dataset cut of the cFMD demo (346 samples, three
+categories) with the random forest. Only a version tag publishes the image, and only
+after both checks pass on that commit. A clean runner has no TabPFN licence token, so
+these checks never fit TabPFN.</p>
+<p>Every stage that draws random numbers, and every learner within it, starts from its own
+seed derived from <code>execution.seed</code>. A learner's results therefore do not depend on which
+other learners run, and a rerun that reuses the run folder gives the same numbers
+(<a href="../workflow/learners/#random-numbers">Random numbers</a>, which also lists what seeds cannot
+fix).</p>
+<h2 id="only-public-data-in-the-repository">Only public data in the repository<a class="headerlink" href="#only-public-data-in-the-repository" title="Permanent link">&para;</a></h2>
+<p>TabFlux ships code; the configurations of the cFMD demo and case study, whose MetaPhlAn
+profiles are downloaded at run time from a pinned cFMD release (v1.3.2;
+<a href="../cfmd/database/">The database</a>); and the input tables of
+<a href="../getting-started/quick-start/#the-amplicon-demo">the amplicon demo</a>
+(<code>config_metaflux_demo.yaml</code>), made from public reads (BioProject PRJNA562911). TabFlux is
+developed and shown on these public data; every run in this documentation uses one of
+them.</p>
+<h2 id="what-tabflux-is-not">What TabFlux is not<a class="headerlink" href="#what-tabflux-is-not" title="Permanent link">&para;</a></h2>
+<p>It does not assign taxonomy: it starts from a table that already has one. It is not an
+AutoML service (a tool that chooses learners and their settings by itself): the learners
+and their search spaces are fixed and documented. It does not promise that a microbiome
+predicts your outcome. And it does not remove study or batch effects from the data:
+grouped evaluation measures how well a model transfers despite them.</p>
+<h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Ambroise C, McLachlan GJ (2002). Selection bias in gene extraction on the basis of
+   microarray gene-expression data. <em>PNAS</em> 99(10):6562–6566.
+   <a href="https://doi.org/10.1073/pnas.102102699">https://doi.org/10.1073/pnas.102102699</a></li>
+<li>Breiman L (2001). Random forests. <em>Machine Learning</em> 45:5–32.
+   <a href="https://doi.org/10.1023/A:1010933404324">https://doi.org/10.1023/A:1010933404324</a></li>
+<li>Brodersen KH, Ong CS, Stephan KE, Buhmann JM (2010). The balanced accuracy and its
+   posterior distribution. <em>20th International Conference on Pattern Recognition</em>,
+   3121–3124. <a href="https://doi.org/10.1109/ICPR.2010.764">https://doi.org/10.1109/ICPR.2010.764</a></li>
+<li>Gloor GB, Macklaim JM, Pawlowsky-Glahn V, Egozcue JJ (2017). Microbiome datasets are
+   compositional: and this is not optional. <em>Frontiers in Microbiology</em> 8:2224.
+   <a href="https://doi.org/10.3389/fmicb.2017.02224">https://doi.org/10.3389/fmicb.2017.02224</a></li>
+<li>Hollmann N, Müller S, Purucker L, et al. (2025). Accurate predictions on small data
+   with a tabular foundation model. <em>Nature</em> 637:319–326.
+   <a href="https://doi.org/10.1038/s41586-024-08328-6">https://doi.org/10.1038/s41586-024-08328-6</a></li>
+<li>Nüst D, Sochat V, Marwick B, Eglen SJ, et al. (2020). Ten simple rules for writing
+   Dockerfiles for reproducible data science. <em>PLOS Computational Biology</em>
+   16(11):e1008316. <a href="https://doi.org/10.1371/journal.pcbi.1008316">https://doi.org/10.1371/journal.pcbi.1008316</a></li>
+<li>Pasolli E, Truong DT, Malik F, Waldron L, Segata N (2016). Machine learning
+   meta-analysis of large metagenomic datasets: tools and biological insights. <em>PLOS
+   Computational Biology</em> 12(7):e1004977. <a href="https://doi.org/10.1371/journal.pcbi.1004977">https://doi.org/10.1371/journal.pcbi.1004977</a></li>
+<li>Roberts DR, Bahn V, Ciuti S, et al. (2017). Cross-validation strategies for data with
+   temporal, spatial, hierarchical, or phylogenetic structure. <em>Ecography</em> 40(8):913–929.
+   <a href="https://doi.org/10.1111/ecog.02881">https://doi.org/10.1111/ecog.02881</a></li>
+<li>Sinha R, Abu-Ali G, Vogtmann E, et al. (2017). Assessment of variation in microbial
+   community amplicon sequencing by the Microbiome Quality Control (MBQC) project
+   consortium. <em>Nature Biotechnology</em> 35:1077–1086. <a href="https://doi.org/10.1038/nbt.3981">https://doi.org/10.1038/nbt.3981</a></li>
+<li>Varma S, Simon R (2006). Bias in error estimation when using cross-validation for model
+    selection. <em>BMC Bioinformatics</em> 7:91. <a href="https://doi.org/10.1186/1471-2105-7-91">https://doi.org/10.1186/1471-2105-7-91</a></li>
+<li>Wirbel J, Zych K, Essex M, et al. (2021). Microbiome meta-analysis and cross-disease
+    comparison enabled by the SIAMCAT machine learning toolbox. <em>Genome Biology</em> 22:93.
+    <a href="https://doi.org/10.1186/s13059-021-02306-1">https://doi.org/10.1186/s13059-021-02306-1</a></li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.indexes", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

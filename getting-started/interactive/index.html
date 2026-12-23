@@ -1,0 +1,2537 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Machine-learning classification of microbial community profiles — grouped and nested evaluation, TabPFN and random forests, container-first">
+      
+      
+        <meta name="author" content="Livio Antonielli">
+      
+      
+        <link rel="canonical" href="https://ilivius.github.io/TabFlux/getting-started/interactive/">
+      
+      
+        <link rel="prev" href="../your-data/">
+      
+      
+        <link rel="next" href="../../workflow/structure/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Step by step - TabFlux</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#run-it-step-by-step" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="TabFlux" class="md-header__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            TabFlux
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Step by step
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="TabFlux" class="md-nav__button md-logo" aria-label="TabFlux" data-md-component="logo">
+      
+  <img src="../../assets/favicon.svg" alt="logo">
+
+    </a>
+    TabFlux
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/iLivius/TabFlux" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    iLivius/TabFlux
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rationale/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rationale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../your-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step by step
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step by step
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The steps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#by-hand-and-scripted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        By hand and scripted
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules-for-any-editor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules for any editor
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Rules for any editor">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#figures-each-step-draws" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Figures each step draws
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#check-each-step" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check each step
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#vs-code-in-the-container" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VS Code, in the container
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="VS Code, in the container">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-you-need-for-the-dev-container" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you need for the dev container
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#open-the-repository-in-the-container" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open the repository in the container
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#run-the-cfmd-demo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run the cFMD demo
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#your-own-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Your own data
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tabpfn-35-weights" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TabPFN-3.5 weights
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rstudio-rstudio-server-positron" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RStudio, RStudio Server, Positron
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="RStudio, RStudio Server, Positron">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-you-need-without-the-container" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you need without the container
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#render-the-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Render the report
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Render the report">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#with-the-wrapper" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        With the wrapper
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rebuild-the-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rebuild the report
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-something-goes-wrong" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When something goes wrong
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it works
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How it works
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/data-preparation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From table to features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/learners/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learners and tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/grouping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grouping and fold size
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../workflow/importance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explaining a model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../cfmd/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case study — cFMD
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Case study — cFMD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/running/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cfmd/comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparing learners
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    About
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new in 1.7.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/citation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Citation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The steps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#by-hand-and-scripted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        By hand and scripted
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules-for-any-editor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules for any editor
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Rules for any editor">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#figures-each-step-draws" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Figures each step draws
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#check-each-step" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check each step
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#vs-code-in-the-container" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VS Code, in the container
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="VS Code, in the container">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-you-need-for-the-dev-container" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you need for the dev container
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#open-the-repository-in-the-container" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open the repository in the container
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#run-the-cfmd-demo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run the cFMD demo
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#your-own-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Your own data
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tabpfn-35-weights" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TabPFN-3.5 weights
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rstudio-rstudio-server-positron" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RStudio, RStudio Server, Positron
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="RStudio, RStudio Server, Positron">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-you-need-without-the-container" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you need without the container
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#render-the-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Render the report
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Render the report">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#with-the-wrapper" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        With the wrapper
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rebuild-the-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rebuild the report
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-something-goes-wrong" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When something goes wrong
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/iLivius/TabFlux/edit/main/docs/getting-started/interactive.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="run-it-step-by-step">Run it step by step<a class="headerlink" href="#run-it-step-by-step" title="Permanent link">&para;</a></h1>
+<p><strong>What this page covers.</strong> How to run the 19 step files (<code>scripts/steps/</code>) by hand in an
+editor's R console, keeping every object they make: in the TabFlux image as a VS Code dev
+container, or with your own R on a workstation; then how to get the report and rebuild one
+from a run folder. A normal run (<a href="../quick-start/">Quick start</a>) needs none of this: the
+wrapper, <code>scripts/run_multi_tax_levels.R</code>, runs every step and writes the report.</p>
+<p><strong>The problem.</strong> The wrapper runs each taxonomic level in a fresh R process that ends with the
+level: only the run folder remains, not the objects you need to look inside a step, test a
+change or find why a step stops. Code run by hand is easily run differently from the script
+(steps out of order or twice, objects or a Python left from an earlier run, other package
+versions), which can stop the run or silently change its numbers, a known reason why analyses
+cannot be repeated
+(<a href="https://doi.org/10.1371/journal.pcbi.1003285">Sandve et al. 2013</a>;
+<a href="https://doi.org/10.1109/MSR.2019.00077">Pimentel et al. 2019</a>).</p>
+<p><strong>How TabFlux handles it.</strong> The step files are the code the wrapper runs, not a copy. A short
+list of <a href="#rules-for-any-editor">rules</a> keeps a run by hand equal to a scripted one: a fresh R,
+one taxonomic level, the steps in order. The <a href="#vs-code-in-the-container">dev container</a> runs
+them on the image's pinned software (<a href="https://doi.org/10.1145/2723872.2723882">Boettiger 2015</a>);
+the <a href="#rstudio-rstudio-server-positron">workstation route</a> uses your own R. A run by hand writes
+the wrapper's run folder, so the wrapper can <a href="#render-the-report">make the report</a> afterwards,
+reusing what the run saved.</p>
+<p><strong>Table 1.</strong> The two routes: the same steps, with R, packages and TabPFN from different places.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>in the container (recommended)</th>
+<th>on the workstation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R and packages</td>
+<td>the image's: R 4.5.3 and pinned package versions (<a href="../installation/#what-the-image-pins">What the image pins</a>)</td>
+<td>your R with TabFlux's packages: the conda environment <code>tabflux-r</code>, or a system R for RStudio Server</td>
+</tr>
+<tr>
+<td>TabPFN</td>
+<td>in the image (Python in <code>/opt/venv</code>); the GPU when the host has one</td>
+<td>the conda environment <code>tabflux-tabpfn35-gpu</code></td>
+</tr>
+<tr>
+<td>editor</td>
+<td>VS Code with the repository's dev container; Positron's dev-container support is experimental (setting <code>dev.containers.enable</code>)</td>
+<td>RStudio, RStudio Server, Positron or VS Code</td>
+</tr>
+<tr>
+<td>numbers compared with a <code>docker run</code></td>
+<td>the same software</td>
+<td>can differ slightly: package versions of the day you installed</td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-steps">The steps<a class="headerlink" href="#the-steps" title="Permanent link">&para;</a></h2>
+<p>The steps are <code>01_project_setup.R</code> to <code>19_feature_importance.R</code> in <code>scripts/steps/</code>, run in the
+order of their numbers. Each opens with a header, a block of comments saying what the step
+takes in, does and produces, and which steps must run before it. The report has one section
+per step, in the same order (step 04 writes the title block, so it has no heading):
+<a href="../../workflow/structure/#the-19-steps">the 19 steps</a>.</p>
+<p>To change the analysis, edit the step files in your checkout and run them from there, by hand
+or with the wrapper; a <code>docker run</code> of the image runs the copy built into it. A change made to
+the TabFlux 1.6.0 notebook goes into the step file of the same number (its header names the
+chunk). Never give that notebook to the wrapper as its report template: it computes, so the
+analysis would run twice
+(<a href="../../about/whats-new/#what-to-change-when-upgrading">What to change when upgrading</a>).</p>
+<h2 id="by-hand-and-scripted">By hand and scripted<a class="headerlink" href="#by-hand-and-scripted" title="Permanent link">&para;</a></h2>
+<p><strong>Table 2.</strong> Steps run by hand compared with the wrapper.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>by hand in an editor</th>
+<th>the wrapper (step runner + report)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R process</td>
+<td>the editor's; every object stays there</td>
+<td>a fresh one per taxonomic level, ending with its steps</td>
+</tr>
+<tr>
+<td>working folder</td>
+<td>the project folder (<a href="#rules-for-any-editor">rule 1</a>)</td>
+<td><code>analysis/</code>, for every step</td>
+</tr>
+<tr>
+<td>TabFlux's notes and warnings (e.g. <code>Config source: …</code>)</td>
+<td>R messages and warnings, in the console</td>
+<td>printed text: in the report, the console and the step's <code>output.txt</code></td>
+</tr>
+<tr>
+<td>other messages and warnings (e.g. from R packages)</td>
+<td>the console</td>
+<td>the console and the step's <code>output.txt</code>, not the report (one exception below)</td>
+</tr>
+<tr>
+<td>figures</td>
+<td>the editor's plot pane or tab (<a href="#rules-for-any-editor">rule 6</a>)</td>
+<td>PNG files of 10 × 7 inches at 300 dpi in <code>report_parts/&lt;step&gt;/</code>, shown in the report</td>
+</tr>
+<tr>
+<td>run-folder files</td>
+<td>models, per-fold results, <code>metrics/</code>, <code>figures/</code></td>
+<td>the same, plus <code>report_parts/</code></td>
+</tr>
+<tr>
+<td>report</td>
+<td>none: run the <a href="#with-the-wrapper">wrapper</a> afterwards; it reuses what the run folder holds</td>
+<td>one HTML file per taxonomic level</td>
+</tr>
+</tbody>
+</table>
+<p>The exception: with <code>execution.log_threshold</code> at <code>info</code> or <code>debug</code>, mlr3's log lines from the
+worker processes (tuning, importance) also reach <code>output.txt</code> and the report, which can grow
+very long; those of the main R process reach only the console.</p>
+<p>Run by hand, R holds back the warnings of a <code>source()</code> call until the step (or the catch-up
+loop of <a href="#rules-for-any-editor">rule 6</a>) has finished, and above ten only counts them:
+<code>warnings()</code> lists them. The environment variables a run by hand reads:
+<a href="../../reference/configuration/#environment-variables">environment variables</a>. No step reads
+<code>TABFLUX_RUN_DIR</code>; it serves only to <a href="#rebuild-the-report">rebuild a report</a>.</p>
+<p>To run one level's steps from a shell, without an editor or a report:
+<code>TABFLUX_CONFIG=&lt;config file&gt; Rscript scripts/tabflux_run_level.R</code>, from the project folder.
+The step runner takes no arguments (one given stops it) and reads its config from
+<code>TABFLUX_CONFIG</code> only.</p>
+<h2 id="rules-for-any-editor">Rules for any editor<a class="headerlink" href="#rules-for-any-editor" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Work from the project folder</strong>, the one that holds <code>config.yaml</code>, <code>R/</code>, <code>input/</code> and
+   <code>scripts/</code>. Paths on this page start there; step 01 looks for the project there.</li>
+<li>
+<p><strong>Choose the configuration first.</strong> In the R console, before the first step:</p>
+<div class="highlight"><pre><span></span><code><span class="nf">Sys.setenv</span><span class="p">(</span><span class="n">TABFLUX_CONFIG</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"config_cfmd_demo.yaml"</span><span class="p">)</span>
+</code></pre></div>
+<p>A relative path is taken from the project folder. Without the variable, step 02 reads
+<code>config.yaml</code>, the template for your own data.</p>
+</li>
+<li>
+<p><strong>One taxonomic level.</strong> With several in <code>dataset.tax_level</code>, step 03 stops ("Multiple
+   taxonomic levels detected") and points to the wrapper, which runs them one at a time.</p>
+</li>
+<li><strong>Restart R first.</strong> Step 02 connects R to TabPFN's Python, which works only if nothing in
+   this R process has started another Python. A fresh R also holds no object of an earlier run
+   for a step to pick up when a step before it was skipped (step 19, for example, takes the
+   final models from <code>learners_best</code> when it exists). Restart R after a run with TabPFN too:
+   step 02 points <code>R_ENVIRON_USER</code> at an empty file, so an R process started later from this
+   R session skips <code>~/.Renviron</code>.</li>
+<li><strong>In order, 01 to 19, without restarting R.</strong> Every step uses objects the steps before it
+   made. Steps 06, 07 and 08 cannot be run again on their own (06 changes the table it reads,
+   08 overwrites it with normalised values, 07 would draw a different t-SNE map): start again
+   from step 03. Step 12, run again alone, also draws a different t-SNE map, having no seed of
+   its own; start again from step 11 to redraw it as in the report.</li>
+<li>
+<p><strong>Run a whole step with <code>print.eval = TRUE</code></strong>, so that its figures appear:</p>
+<div class="highlight"><pre><span></span><code><span class="nf">source</span><span class="p">(</span><span class="s">"scripts/steps/01_project_setup.R"</span><span class="p">,</span><span class="w"> </span><span class="n">print.eval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">TRUE</span><span class="p">)</span>
+</code></pre></div>
+<p>It prints what a line leaves visible (a plot, or a value not stored in a variable), as the
+console does for a typed line; a plain <code>source()</code> skips the figures Table 3 marks. Or run
+the step file's lines one by one in the editor. To catch up after a restart, set
+<code>TABFLUX_CONFIG</code> again and run the steps before the one you want, in order:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># The 19 step files, in run order: list.files() sorts them by name.</span>
+<span class="n">step_files</span><span class="w"> </span><span class="o">&lt;-</span><span class="w"> </span><span class="nf">list.files</span><span class="p">(</span><span class="s">"scripts/steps"</span><span class="p">,</span><span class="w"> </span><span class="n">pattern</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"[.]R$"</span><span class="p">,</span><span class="w"> </span><span class="n">full.names</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">TRUE</span><span class="p">)</span>
+<span class="c1"># Run steps 01 to 12, to continue with step 13 (Train models);</span>
+<span class="c1"># change 12 to the number of the last step to run.</span>
+<span class="kr">for</span><span class="w"> </span><span class="p">(</span><span class="n">step_file</span><span class="w"> </span><span class="kr">in</span><span class="w"> </span><span class="n">step_files</span><span class="p">[</span><span class="m">1</span><span class="o">:</span><span class="m">12</span><span class="p">])</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nf">source</span><span class="p">(</span><span class="n">step_file</span><span class="p">,</span><span class="w"> </span><span class="n">print.eval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">TRUE</span><span class="p">)</span>
+<span class="p">}</span>
+</code></pre></div>
+<p><code>list.files()</code> takes every <code>.R</code> file in <code>scripts/steps/</code>, so a copy kept there (for
+example <code>14_benchmark_test.R</code>) shifts the <code>[1:12]</code> range: keep copies elsewhere.</p>
+</li>
+<li>
+<p><strong>Check each step</strong> against Table 4, before the long steps 13, 14 and 19.</p>
+</li>
+<li><strong>Results</strong> go to the run folder in <code>output.dir</code> that the wrapper uses on the same day with
+   the same configuration. A step run again reuses the tuned models and per-fold results saved
+   there (and step 19's SHAP values, when nothing they depend on changed); to start over,
+   delete the run folder or change <code>dataset.version</code>. What else a rerun reuses, and when it
+   stops instead: <a href="../../reference/output/#what-a-rerun-reuses">What a rerun reuses</a>
+   (messages: <a href="../../troubleshooting/#caching-and-reruns">Caching and reruns</a>).</li>
+<li><strong><code>analysis/tabflux.qmd</code> is the report template, not the analysis.</strong> It only lays out what
+   the step runner saved in a run folder; running its chunks, Preview or Render computes
+   nothing, and without <code>TABFLUX_RUN_DIR</code> the render stops.</li>
+</ol>
+<h3 id="figures-each-step-draws">Figures each step draws<a class="headerlink" href="#figures-each-step-draws" title="Permanent link">&para;</a></h3>
+<p><strong>Table 3.</strong> The steps that draw figures, how many (cFMD demo / amplicon demo), what they show,
+and which ones a plain <code>source()</code> skips.</p>
+<table>
+<thead>
+<tr>
+<th>step</th>
+<th style="text-align: right;">figures</th>
+<th>what they show</th>
+<th>shown only with <code>print.eval = TRUE</code></th>
+<th>print copies in <code>figures/</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>07 Inspect Data</td>
+<td style="text-align: right;">5 / 5</td>
+<td>scree plot; PCA by class; the taxa that shape the first components (horizontal bars); elbow plot; t-SNE by class</td>
+<td>all five</td>
+<td>-</td>
+</tr>
+<tr>
+<td>10 Prepare Modeling Inputs</td>
+<td style="text-align: right;">1 / 1</td>
+<td>class distribution</td>
+<td>the class distribution</td>
+<td>-</td>
+</tr>
+<tr>
+<td>12 Inspect Selected Taxa</td>
+<td style="text-align: right;">5 / 5, only with <code>preprocessing.selecting</code></td>
+<td>the five of step 07, for the selected taxa</td>
+<td>none</td>
+<td>-</td>
+</tr>
+<tr>
+<td>14 Benchmark</td>
+<td style="text-align: right;">5 / 7</td>
+<td>balanced accuracy per outer fold and learner, and per held-out group (grouped runs); performance measures (accuracy and balanced accuracy, 0–1); out-of-fold predictions right and wrong by class; prediction overview of the best learner. Two-class targets add ROC curves per fold and the calibration curve</td>
+<td>balanced accuracy per learner, performance measures, prediction overview</td>
+<td><code>per_group_balanced_accuracy</code> (grouped runs), <code>out_of_fold_by_class</code>, <code>calibration_curve</code> (two classes)</td>
+</tr>
+<tr>
+<td>15 Prediction, 16 Performance Comparison</td>
+<td style="text-align: right;">0 / 0: only with <code>evaluation.test_split</code> above 0</td>
+<td>15: internal test predictions right and wrong by class; 16: each benchmark score beside its internal test score, in two layouts</td>
+<td>none</td>
+<td><code>internal_test_by_class</code> (step 15)</td>
+</tr>
+<tr>
+<td>18 External Test Set</td>
+<td style="text-align: right;">0 / 0: only with an external test set</td>
+<td>each benchmark score beside its external test score, in two layouts; with <code>input.test_group</code>, balanced accuracy per group; two-class targets add each sample's probability of the positive class</td>
+<td>none</td>
+<td>-</td>
+</tr>
+<tr>
+<td>19 Feature Importance</td>
+<td style="text-align: right;">2 / 2 with SHAP (1 with <code>perm</code>, none with <code>none</code>)</td>
+<td>the taxon ranking, and with SHAP its split by class</td>
+<td>none</td>
+<td><code>importance_&lt;method&gt;</code>, <code>importance_by_class</code></td>
+</tr>
+</tbody>
+</table>
+<p>"None" in the <code>print.eval</code> column: those figures are printed inside a block or by
+<code>show_and_save_figure()</code> and always appear. The <code>figures/</code> copies (PNG at 300 dpi and SVG) are
+written on both routes.</p>
+<ul>
+<li><strong>Steps 07 and 12.</strong> The top taxa cover the components up to 90 % of the variance, at most
+  10, labelled as in the importance figures (at ASV level, the ID with its taxonomy). Samples
+  with no reads in the plotted taxa are left out of the PCA and t-SNE plots, with a note; the
+  models still use them (cFMD demo: 16 samples in step 07). Step 12 filters taxa by
+  prevalence, and so can leave samples out, only with <code>preprocessing.normalization: "none"</code>.</li>
+<li><strong>Step 14, ROC.</strong> Grey lines only for folds with both classes; the subtitle says how many
+  (<code>N of M outer folds hold both classes and have a curve</code>), and each panel title gives the
+  learner's pooled out-of-fold AUC. The per-group figure of the cFMD case study:
+  <a href="../../cfmd/results/#per-fold">Per fold</a>.</li>
+</ul>
+<h3 id="check-each-step">Check each step<a class="headerlink" href="#check-each-step" title="Permanent link">&para;</a></h3>
+<p><strong>Table 4.</strong> Lines each step prints, with the cFMD demo's values in the container (cFMD
+v1.3.2, SGB; TabFlux 1.7.0, one GPU), written as the console prints them (no thousands
+separators).</p>
+<table>
+<thead>
+<tr>
+<th>step</th>
+<th>line in the console</th>
+<th>cFMD demo</th>
+<th>if it differs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>02</td>
+<td><code>Config source: …</code></td>
+<td><code>config_cfmd_demo.yaml</code>: the file in <code>TABFLUX_CONFIG</code></td>
+<td><code>config.yaml</code> = <code>TABFLUX_CONFIG</code> not set: restart R and set it (<a href="#rules-for-any-editor">rule 2</a>)</td>
+</tr>
+<tr>
+<td>02</td>
+<td><code>TabPFN Python given by …</code></td>
+<td><code>TABPFN_PYTHON</code> (the image's Python)</td>
+<td><code>Using TabPFN env: &lt;name&gt;</code> on the workstation route</td>
+</tr>
+<tr>
+<td>02</td>
+<td><code>Python: …</code>, <code>tabpfn package: …</code>, <code>model version: …</code></td>
+<td><code>3.12.3</code>, <code>9.0.0</code>, <code>ModelVersion.V3_5</code></td>
+<td>another Python = reticulate is bound elsewhere (<a href="#when-something-goes-wrong">Table 8</a>)</td>
+</tr>
+<tr>
+<td>02</td>
+<td><code>TabPFN device: …</code></td>
+<td><code>GPU (1 visible)</code></td>
+<td><code>CPU (…)</code> = TabPFN sees no GPU and runs much slower (<a href="../installation/#gpu">GPU</a>)</td>
+</tr>
+<tr>
+<td>02</td>
+<td><code>TabPFN v3.5 weights: …</code></td>
+<td><code>found in the model cache; no key needed.</code></td>
+<td><code>not in the model cache; …</code> = step 13 downloads them, or step 02 stops without a key (<a href="../installation/#tabpfn-weights">TabPFN weights</a>)</td>
+</tr>
+<tr>
+<td>03</td>
+<td><code>Input source: …</code> (cFMD input only)</td>
+<td><code>cFMD v1.3.2, 1020 samples x 4494 taxa from 18 datasets</code></td>
+<td>other counts = another dataset list</td>
+</tr>
+<tr>
+<td>03</td>
+<td><code>Created new directory: …</code> or <code>Using existing directory: …</code></td>
+<td>the run folder's name</td>
+<td><code>Using existing directory</code> = its saved results are reused, or the run stops after a change to the input files or most data settings (<a href="#rules-for-any-editor">rule 8</a>)</td>
+</tr>
+<tr>
+<td>05</td>
+<td><code>Samples: …, features: …, feature level: …, target: …</code></td>
+<td><code>1020</code>, <code>4494</code>, <code>SGB</code>, <code>category</code></td>
+<td>-</td>
+</tr>
+<tr>
+<td>06</td>
+<td><code>Dropping … class(es) …</code> and <code>Dropping … taxa …</code></td>
+<td>8 classes with fewer than 50 samples; 541 taxa with no reads in the 891 samples kept</td>
+<td>other classes = check <code>preprocessing.min_samples_per_class</code></td>
+</tr>
+<tr>
+<td>06</td>
+<td><code>After filtering: …</code> and <code>Class distribution:</code></td>
+<td><code>891 samples and 3953 features</code>; dairy 447, fermented_meat 154, fruits_and_vegetables 159, meat 131</td>
+<td>-</td>
+</tr>
+<tr>
+<td>09</td>
+<td><code>Evaluation design: …</code></td>
+<td><code>test_split = 0, outer = cv (3 folds), nested = TRUE, inner = auto</code></td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<p>A wrapper run prints the one-level copy of the config as its config source
+(<code>config_cfmd_demo_sgb.yaml</code>).</p>
+<h2 id="vs-code-in-the-container">VS Code, in the container<a class="headerlink" href="#vs-code-in-the-container" title="Permanent link">&para;</a></h2>
+<p>With the repository's development container (<code>.devcontainer/</code>), VS Code reopens the
+repository inside the TabFlux image: the editor runs on your computer; R, its packages, Quarto,
+TabPFN and the GPU in the container.</p>
+<h3 id="what-you-need-for-the-dev-container">What you need for the dev container<a class="headerlink" href="#what-you-need-for-the-dev-container" title="Permanent link">&para;</a></h3>
+<p><strong>Table 5.</strong> What the dev container needs, and where.</p>
+<table>
+<thead>
+<tr>
+<th>where</th>
+<th>what</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>your computer</td>
+<td>VS Code with the <strong>Dev Containers</strong> extension (<code>ms-vscode-remote.remote-containers</code>), installed locally; <strong>Remote - SSH</strong> as well when the repository is on another machine</td>
+</tr>
+<tr>
+<td>the machine that holds the repository</td>
+<td>Docker, a checkout of the repository and, for the GPU, the NVIDIA driver and NVIDIA Container Toolkit</td>
+</tr>
+<tr>
+<td>once</td>
+<td>the TabFlux image. VS Code pulls <code>ghcr.io/ilivius/tabflux:1.7.0</code>; to use an image built from the checkout instead, build it under that name first: <code>docker build -t ghcr.io/ilivius/tabflux:1.7.0 .</code></td>
+</tr>
+<tr>
+<td>once, for TabPFN-3.5</td>
+<td>the weights in <code>~/.cache/tabpfn</code> on the Docker machine, or the means to download them (<a href="#tabpfn-35-weights">TabPFN-3.5 weights</a>)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="open-the-repository-in-the-container">Open the repository in the container<a class="headerlink" href="#open-the-repository-in-the-container" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Repository on another machine: F1 → <strong>Remote-SSH: Connect to Host…</strong>, then
+   <strong>File → Open Folder</strong> on the repository folder itself.</li>
+<li>F1 → <strong>Dev Containers: Reopen in Container</strong>. The current window becomes the container
+   window; to keep working on the host as well, do steps 1–2 in a second window
+   (<strong>File → New Window</strong>).</li>
+<li>The first time takes one to two minutes (VS Code adds a small layer to the image and
+   installs the Quarto and R extensions in the container), longer if the image, several GB,
+   must be downloaded first (<a href="../installation/#downloads-and-disk-space">Downloads and disk space</a>).
+   Later openings take seconds. The status bar then reads <strong>Dev Container: TabFlux</strong>.</li>
+<li>
+<p>Check it in a terminal (<strong>Terminal → New Terminal</strong>; the prompt is in <code>/work</code>):</p>
+<div class="highlight"><pre><span></span><code>R<span class="w"> </span>--version<span class="w"> </span><span class="p">|</span><span class="w"> </span>head<span class="w"> </span>-1<span class="w">    </span><span class="c1"># R 4.5.3</span>
+nvidia-smi<span class="w"> </span>-L<span class="w">            </span><span class="c1"># the GPU, when the host has one</span>
+</code></pre></div>
+</li>
+</ol>
+<p><strong>Table 6.</strong> Three folders inside the container are folders of the Docker machine.</p>
+<table>
+<thead>
+<tr>
+<th>in the container</th>
+<th>on the Docker machine</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/work</code></td>
+<td>the repository checkout; edits apply at once</td>
+</tr>
+<tr>
+<td><code>/work/out</code></td>
+<td><code>out/</code> in the checkout (git-ignored): run folders, the cFMD download</td>
+</tr>
+<tr>
+<td>the container user's <code>~/.cache/tabpfn</code></td>
+<td><code>~/.cache/tabpfn</code>: TabPFN weights and the Prior Labs key file</td>
+</tr>
+</tbody>
+</table>
+<p>The container runs as your user, so its files in the checkout are yours.</p>
+<h3 id="run-the-cfmd-demo">Run the cFMD demo<a class="headerlink" href="#run-the-cfmd-demo" title="Permanent link">&para;</a></h3>
+<ol>
+<li>F1 → <strong>R: Create R Terminal</strong>. It opens an <strong>R Interactive</strong> terminal in <code>/work</code>, the
+   project folder.</li>
+<li>In that terminal: <code>Sys.setenv(TABFLUX_CONFIG = "config_cfmd_demo.yaml")</code>.</li>
+<li>
+<p>Run the steps in order, one line each (<a href="#rules-for-any-editor">rule 6</a>):</p>
+<div class="highlight"><pre><span></span><code><span class="nf">source</span><span class="p">(</span><span class="s">"scripts/steps/01_project_setup.R"</span><span class="p">,</span><span class="w"> </span><span class="n">print.eval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">TRUE</span><span class="p">)</span>
+<span class="nf">source</span><span class="p">(</span><span class="s">"scripts/steps/02_methods_and_libraries.R"</span><span class="p">,</span><span class="w"> </span><span class="n">print.eval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">TRUE</span><span class="p">)</span>
+<span class="nf">source</span><span class="p">(</span><span class="s">"scripts/steps/03_set_parameters.R"</span><span class="p">,</span><span class="w"> </span><span class="n">print.eval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">TRUE</span><span class="p">)</span>
+</code></pre></div>
+<p>and so on, to <code>19_feature_importance.R</code>. Or open a step's file to run its lines one by
+one.</p>
+</li>
+<li>
+<p>For the report, run the wrapper afterwards (<a href="#render-the-report">render the report</a>).</p>
+</li>
+</ol>
+<p>Plots open in a VS Code tab; <code>View(x)</code> shows a data frame as a table. Results
+go to <code>out/&lt;date&gt;_TabFlux_demo_target_category_tax_sgb_saved_learners/</code>. How long each part
+takes: <a href="../quick-start/#smaller-and-faster">Smaller and faster</a>.</p>
+<p>For the amplicon demo, set <code>TABFLUX_CONFIG = "config_metaflux_demo.yaml"</code>: its tables are in
+<code>tests/data/metaflux_PRJNA562911/</code>, nothing is downloaded, and the run folder is
+<code>out/&lt;date&gt;_TabFlux_metaflux_demo_target_health_tax_genus_saved_learners/</code>. The full cFMD run
+uses <code>config_cfmd_category.yaml</code>: 3,680 samples, five folds, three learners
+(<a href="../../cfmd/results/#what-the-run-cost">what the run cost</a>).</p>
+<p><strong>Restart R</strong>: close the R Interactive terminal (bin icon), open a new one, set
+<code>TABFLUX_CONFIG</code> again and catch up with the loop in <a href="#rules-for-any-editor">rule 6</a>.</p>
+<h3 id="your-own-data">Your own data<a class="headerlink" href="#your-own-data" title="Permanent link">&para;</a></h3>
+<p>Put the three files in <code>input/</code> and edit <code>config.yaml</code> (<a href="../your-data/">your own data</a>), with
+one taxonomic level; <code>TABFLUX_CONFIG</code> is then not needed. Run folders go to the repository
+root (git-ignored), or to <code>out/</code> with <code>output.dir: "/work/out"</code>.</p>
+<h3 id="tabpfn-35-weights">TabPFN-3.5 weights<a class="headerlink" href="#tabpfn-35-weights" title="Permanent link">&para;</a></h3>
+<p>With the weights in <code>~/.cache/tabpfn</code>, nothing is needed. The first download needs a one-time
+licence acceptance on a Prior Labs account:</p>
+<ol>
+<li>Log in (or register) at <a href="https://platform.priorlabs.ai">https://platform.priorlabs.ai</a>, accept the TabPFN-3.5 licence
+   under <strong>Licenses</strong> and create a key under <strong>API Keys</strong>. The site shows the key only
+   once, when it is made, and asks when it should expire (default: 30 days).</li>
+<li>
+<p>On the Docker machine, store the key where the package looks for it; the container reads it
+   through the mounted cache. Paste the key into the file in a text editor (in a Linux
+   terminal with Ctrl+Shift+V or the right-click menu, on macOS with Cmd+V):</p>
+<div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>~/.cache/tabpfn
+nano<span class="w"> </span>~/.cache/tabpfn/auth_token<span class="w">       </span><span class="c1"># paste the key; save: Ctrl+O, Enter; quit: Ctrl+X</span>
+chmod<span class="w"> </span><span class="m">600</span><span class="w"> </span>~/.cache/tabpfn/auth_token
+</code></pre></div>
+</li>
+</ol>
+<p>The key file works in the dev container and on a workstation; a plain <code>docker run</code> does not
+read it, so pass <code>-e TABPFN_TOKEN</code> there (<a href="../installation/#tabpfn-weights">TabPFN weights</a>).
+The dev container also passes <code>TABPFN_TOKEN</code>, <code>HF_TOKEN</code> (v2.5 weights) and <code>GITHUB_TOKEN</code>
+from the environment VS Code was started from: export them first, then <strong>Dev Containers:
+Rebuild Container</strong>. The Docker machine's <code>~/.Renviron</code> is not read in the container, but a
+<code>.Renviron</code> in the checkout is: step 02 reads it as <code>/work/.Renviron</code>.</p>
+<h2 id="rstudio-rstudio-server-positron">RStudio, RStudio Server, Positron<a class="headerlink" href="#rstudio-rstudio-server-positron" title="Permanent link">&para;</a></h2>
+<p>Without the container, the steps run on the R the editor starts, with its packages; numbers
+can differ slightly from a container run (<a href="../installation/#conda">installation</a>).</p>
+<h3 id="what-you-need-without-the-container">What you need without the container<a class="headerlink" href="#what-you-need-without-the-container" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>An R with TabFlux's packages</strong>, run by the editor:<ul>
+<li>the conda route of <a href="../installation/#conda">installation</a> installs them into the
+  <code>tabflux-r</code> environment. Start RStudio from a shell where that environment is active; in
+  Positron, select its R as the interpreter; in VS Code, set the R extension's R path to
+  it;</li>
+<li>RStudio Server runs one R for all its users, chosen by the administrator (usually the
+  system R). That R needs the packages of <code>conda/install_r_packages.R</code>; run with it, the
+  script compiles some from CRAN (<a href="../installation/#conda">Conda</a>).</li>
+</ul>
+</li>
+<li><strong>The TabPFN environment</strong> from the conda route (<code>tabflux-tabpfn35-gpu</code>).</li>
+<li>
+<p><strong>A configuration with workstation paths.</strong> The cFMD configurations write to <code>/work/out</code>, a
+  container path. Copy one into <code>input/</code> (git-ignored) and change three entries:</p>
+<div class="highlight"><pre><span></span><code>cp<span class="w"> </span>config_cfmd_demo.yaml<span class="w"> </span>input/demo_workstation.yaml
+</code></pre></div>
+<p><strong>Table 7.</strong> The three entries to change in the copied config.</p>
+<table>
+<thead>
+<tr>
+<th>entry</th>
+<th>value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>output.dir</code></td>
+<td><code>"out"</code>: run folders in <code>out/</code> of the repository</td>
+</tr>
+<tr>
+<td><code>input.cfmd.cache_dir</code></td>
+<td><code>"out/cfmd_cache"</code></td>
+</tr>
+<tr>
+<td><code>runtime.tabpfn.env_name</code></td>
+<td>the TabPFN environment's full path, e.g. <code>"&lt;conda root&gt;/envs/tabflux-tabpfn35-gpu"</code> (<code>conda env list</code> shows it). With a bare name step 02 must find conda itself, which the R of an RStudio Server may not</td>
+</tr>
+</tbody>
+</table>
+<p>The amplicon demo's config needs only <code>output.dir</code> and <code>runtime.tabpfn.env_name</code>: it has no
+cFMD block, and its input paths are relative to the project folder.</p>
+</li>
+</ul>
+<h3 id="run-it">Run it<a class="headerlink" href="#run-it" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Restart R; in VS Code, open a new R terminal.</li>
+<li>Work from the project folder: in Positron and VS Code, open the repository folder itself; in
+   RStudio, type <code>setwd("&lt;full path of the TabFlux folder&gt;")</code> in the console.</li>
+<li>In the console: <code>Sys.setenv(TABFLUX_CONFIG = "input/demo_workstation.yaml")</code>.</li>
+<li>Run the step files in order, 01 to 19 (<a href="#rules-for-any-editor">rule 6</a>).</li>
+</ol>
+<p>Step 01 looks for the project from the file open in the RStudio editor first, then from R's
+working folder. If it stops with "Could not resolve the project root", set
+<code>Sys.setenv(TABFLUX_WORKDIR = "&lt;full path of the TabFlux folder&gt;")</code> before step 01.</p>
+<h2 id="render-the-report">Render the report<a class="headerlink" href="#render-the-report" title="Permanent link">&para;</a></h2>
+<p>A run by hand makes no report: the report is put together from what the step runner saves in
+the run folder, and a run by hand saves nothing for it. Run the wrapper (below), or
+<a href="#rebuild-the-report">rebuild</a> the report of an earlier wrapper run
+(<a href="../../workflow/structure/#how-a-run-flows">How a run flows</a>).</p>
+<h3 id="with-the-wrapper">With the wrapper<a class="headerlink" href="#with-the-wrapper" title="Permanent link">&para;</a></h3>
+<p>From the project folder, in a shell where <code>Rscript</code> finds TabFlux's packages and <code>quarto</code> is on
+the PATH (in the container: a new terminal, not the R terminal):</p>
+<div class="highlight"><pre><span></span><code>Rscript<span class="w"> </span>scripts/run_multi_tax_levels.R<span class="w"> </span>config_cfmd_demo.yaml
+</code></pre></div>
+<p>Name the configuration the steps ran with (on the workstation, for example,
+<code>input/demo_workstation.yaml</code>). The wrapper runs the 19 steps again, in a fresh R process per
+taxonomic level, then renders the report (for the demo, <code>tabflux_demo_sgb.html</code> in <code>out/</code>).
+On the same day and with the same configuration it uses the run folder of your run by hand:
+it computes steps 01 to 12 again, feature selection included, and reads back the tuning, the
+final models, the outer-fold predictions and, when nothing they depend on has changed, the
+SHAP values (step 19 prints <code>SHAP: the values of the &lt;n&gt; explained samples were read back from …</code>).
+To reuse a run by hand from an earlier day, set <code>output.run_date</code> to the date in the folder's
+name, for example <code>"2026-12-04"</code>. If a level stops, the console says why
+(<a href="../../troubleshooting/#a-taxonomic-level-stops">a taxonomic level stops</a>).</p>
+<h3 id="rebuild-the-report">Rebuild the report<a class="headerlink" href="#rebuild-the-report" title="Permanent link">&para;</a></h3>
+<p>The step runner saves what each step printed and drew in the run folder's <code>report_parts/</code>, and
+the report is put together from there. To build it again without computing, for example after
+"Child render failed for taxonomic level …", render the report template from the project
+folder with the run folder's full path in <code>TABFLUX_RUN_DIR</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">TABFLUX_RUN_DIR</span><span class="o">=</span><span class="s2">"&lt;full path of the run folder&gt;"</span><span class="w"> </span>quarto<span class="w"> </span>render<span class="w"> </span>analysis/tabflux.qmd
+</code></pre></div>
+<ul>
+<li>The report is <code>analysis/tabflux.html</code>; copy it elsewhere to keep it, as the next rebuild
+  overwrites it. It shows the day of the rebuild as its date; the run folder's name carries the
+  run date.</li>
+<li>Give a full path: a relative one is read from <code>analysis/</code>, where Quarto starts R.</li>
+<li>A rebuild needs a TabFlux checkout of the version that made the run folder, R with knitr
+  and rmarkdown, and Quarto: no TabPFN Python, no GPU, so it also works on another computer.</li>
+<li>After a failed step ("Child run failed for taxonomic level …"), a rebuild shows the steps that
+  ran, the failed step with its error, and "This step has not been run yet." for the rest; the
+  failed step's <code>report_parts/&lt;step&gt;/output.txt</code> holds its whole log. When a run stops
+  before step 03 has made the run folder, the console is its only record.</li>
+<li>Steps run by hand write nothing to <code>report_parts/</code>: a rebuild shows the last step-runner run
+  in that folder, if any. The render stops, saying why, without <code>TABFLUX_RUN_DIR</code> or when the
+  folder has no <code>report_parts/</code>; the causes, and a template copy kept elsewhere:
+  <a href="../../troubleshooting/#rebuilding-a-report">Rebuilding a report</a>.</li>
+</ul>
+<h2 id="when-something-goes-wrong">When something goes wrong<a class="headerlink" href="#when-something-goes-wrong" title="Permanent link">&para;</a></h2>
+<p><strong>Table 8.</strong> Problems met when running the steps by hand or in the editor, and what to do.</p>
+<table>
+<thead>
+<tr>
+<th>symptom</th>
+<th>cause and fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"Multiple taxonomic levels detected in 'dataset.tax_level'"</td>
+<td><code>TABFLUX_CONFIG</code> was not set (so <code>config.yaml</code> was read), or the configuration lists several levels; restart R, set <code>TABFLUX_CONFIG</code> or keep one level, and start again from step 01</td>
+</tr>
+<tr>
+<td>"reticulate is already initialized to '…' instead of '…'", or "reticulate bound to '…' instead of '…'"</td>
+<td>another Python was started in this R process before step 02 (such as an earlier run with another configuration); restart R and run again from step 01</td>
+</tr>
+<tr>
+<td><code>object '&lt;name&gt;' not found</code></td>
+<td>a step before it did not run in this R process (after a restart, or a skipped step); catch up with the loop in <a href="#rules-for-any-editor">rule 6</a></td>
+</tr>
+<tr>
+<td>step 14: "<code>&lt;method&gt;</code>: no tuned model, neither in memory nor in …"</td>
+<td>step 13 did not run, or a learner was added to <code>methods.pick</code> after it ran; run step 13 first (<a href="../../troubleshooting/#caching-and-reruns">Caching and reruns</a>)</td>
+</tr>
+<tr>
+<td>"TABFLUX_RUN_DIR is not set" or "No report_parts/ folder", from Preview, Render or <code>quarto render</code></td>
+<td>the report template only shows a run the step runner saved: <a href="#rebuild-the-report">rebuild the report</a> with the run folder's full path, or <a href="#with-the-wrapper">run the wrapper</a></td>
+</tr>
+<tr>
+<td>"Cannot write to the output folder", or "Download failed … the cache folder is not writable"</td>
+<td><code>output.dir</code> or the cFMD cache is read-only (a <code>:ro</code> mount; the image's <code>/work</code> when <code>output.dir</code> is empty) or owned by root (for example an <code>out/</code> that Docker created): set a writable <code>output.dir</code>, or see <a href="../../troubleshooting/#container-outputs-are-owned-by-root">Container outputs are owned by root</a></td>
+</tr>
+<tr>
+<td><strong>Reopen in Container</strong> fails to pull <code>ghcr.io/ilivius/tabflux:1.7.0</code></td>
+<td>the image is not on the registry, or not public; build it locally under that name (<a href="#what-you-need-for-the-dev-container">what you need</a>)</td>
+</tr>
+<tr>
+<td>step 02 stops with "TabPFN v3.5 weights are not in the model cache (…) and no TabPFN key is set"</td>
+<td>no weights in <code>~/.cache/tabpfn</code> and no key in the container: store the key file, or export <code>TABPFN_TOKEN</code> before VS Code starts and rebuild the container (<a href="#tabpfn-35-weights">TabPFN-3.5 weights</a>)</td>
+</tr>
+<tr>
+<td>step 13 stops with "TabPFN failed (train): …TabPFNLicenseError…"</td>
+<td>a wrong key, a licence not accepted, or no connection to Prior Labs (<a href="../../troubleshooting/#tabpfn">TabPFN</a>, also for other "TabPFN failed" errors)</td>
+</tr>
+<tr>
+<td>"TabPFN Python not found at '…'" (workstation)</td>
+<td>the message names the setting that chose the path: if <code>runtime.tabpfn.python</code> or <code>TABPFN_PYTHON</code> is set, fix or empty it; otherwise give the environment's full path in <code>runtime.tabpfn.env_name</code></td>
+</tr>
+<tr>
+<td>a step's plots do not appear</td>
+<td>the file ran with a plain <code>source()</code>: add <code>print.eval = TRUE</code> (<a href="#rules-for-any-editor">rule 6</a>). In VS Code, R must also run in the terminal <strong>R: Create R Terminal</strong> opens, not one started by typing <code>R</code></td>
+</tr>
+<tr>
+<td>no autocompletion, no hover help (VS Code, container)</td>
+<td>the image has no <code>languageserver</code> package, so the dev container turns the R extension's language server off</td>
+</tr>
+<tr>
+<td>a change to <code>.devcontainer/</code> or to a host variable has no effect</td>
+<td>F1 → <strong>Dev Containers: Rebuild Container</strong></td>
+</tr>
+</tbody>
+</table>
+<h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Boettiger C (2015). An introduction to Docker for reproducible research. <em>ACM SIGOPS
+   Operating Systems Review</em> 49(1):71–79. <a href="https://doi.org/10.1145/2723872.2723882">https://doi.org/10.1145/2723872.2723882</a></li>
+<li>Pimentel JF, Murta L, Braganholo V, Freire J (2019). A large-scale study about quality
+   and reproducibility of Jupyter notebooks. <em>2019 IEEE/ACM 16th International Conference
+   on Mining Software Repositories (MSR)</em>, 507–517.
+   <a href="https://doi.org/10.1109/MSR.2019.00077">https://doi.org/10.1109/MSR.2019.00077</a></li>
+<li>Sandve GK, Nekrutenko A, Taylor J, Hovig E (2013). Ten simple rules for reproducible
+   computational research. <em>PLoS Computational Biology</em> 9(10):e1003285.
+   <a href="https://doi.org/10.1371/journal.pcbi.1003285">https://doi.org/10.1371/journal.pcbi.1003285</a></li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.indexes", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>
