@@ -77,7 +77,7 @@ Drop `--gpus all` to run on CPU; TabPFN is several times slower there. Building 
 
 ## Citation
 
-> Antonielli, L., & Pucher, L. (2026). *TabFlux: machine-learning classification of microbial community profiles* (v1.6.0). Zenodo. <https://doi.org/10.5281/zenodo.23041258>
+> Antonielli, L., & Pucher, L. (2026). *TabFlux: machine-learning classification of microbial community profiles* (v1.7.0). Zenodo. <https://doi.org/10.5281/zenodo.25566084>
 
 Cite the version you ran: each release has its own DOI, and [10.5281/zenodo.23041257](https://doi.org/10.5281/zenodo.23041257) always resolves to the newest.
 

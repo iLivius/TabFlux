@@ -240,7 +240,7 @@ The fixed TabPFN settings of each generation: [Learners and tuning](../workflow/
 
 | item | size | downloaded or written | stored in | needs |
 |---|---:|---|---|---|
-| the image | 12.3 GB on disk (a local build of 1.7.0) | first `docker run` or `docker pull` | Docker's storage | - |
+| the image | 6.5 GB to download, 12.4 GB on disk | first `docker run` or `docker pull` | Docker's storage | - |
 | TabPFN-3.5 weights | 876 MB | first TabPFN fit | `~/.cache/tabpfn` | the Prior Labs key |
 | TabPFN v2.5 weights (default classifier) | 43 MB | first fit with `model_version: v2.5` | the same folder | `HF_TOKEN` (container: also the Prior Labs key) |
 | cFMD v1.3.2 profiles and metadata | 5.3 MB (cFMD demo, 18 datasets) to 14.3 MB (all 107) | first cFMD run | `out/cfmd_cache/` (`input.cfmd.cache_dir`) | network; one GitHub API call per taxonomic level (60 an hour without `GITHUB_TOKEN`) |
