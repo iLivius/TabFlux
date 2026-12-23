@@ -170,11 +170,12 @@ jobs:
           echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
       # Build the image once more (this runner kept nothing from the other
-      # jobs) and push it under both tags.
+      # jobs), under both tags. load: true keeps it in this runner's Docker,
+      # from where the next step uploads it.
       - uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
+          load: true
           # Record in the image which commit it was built from (the
           # org.opencontainers.image.revision label in the Dockerfile).
           build-args: |
@@ -182,6 +183,23 @@ jobs:
           tags: |
             ghcr.io/${{ steps.names.outputs.owner }}/tabflux:${{ steps.names.outputs.version }}
             ghcr.io/${{ steps.names.outputs.owner }}/tabflux:latest
+      # Upload the image, first as the version, then as latest. After each layer
+      # Docker asks the registry whether it has arrived. GitHub's registry
+      # sometimes answers no although it has, and Docker then stops the whole
+      # upload ("unknown blob") without trying again. So each tag gets up to 30
+      # tries, 10 seconds apart. A new try goes on where the last one stopped:
+      # layers that have arrived are skipped.
+      - name: Upload the image
+        run: |
+          image=ghcr.io/${{ steps.names.outputs.owner }}/tabflux
+          for tag in ${{ steps.names.outputs.version }} latest; do
+            for try in $(seq 1 30); do
+              echo "== $image:$tag, try $try of 30 =="
+              if docker push "$image:$tag"; then break; fi
+              if [ "$try" -eq 30 ]; then exit 1; fi
+              sleep 10
+            done
+          done
       # Print the published name, with a reminder to check the package's
       # visibility once under the repository's Packages.
       - name: Say where it went
