@@ -253,15 +253,14 @@ report's Feature Importance section, shows each category's five strongest taxa
 it).
 
 <figure markdown="span">
-  [![Seven panels, one per food category, each with the five taxa that move its probability most, blue bars raising and red bars lowering it, on one shared axis; Streptococcus thermophilus for dairy is longest, just past 0.05.](../assets/figures/cfmd_category_shap_by_class.png){ width="720" loading=lazy }](../assets/figures/cfmd_category_shap_by_class.png)
+  ![Seven panels, one per food category, each with the five taxa that move its probability most, blue bars raising and red bars lowering it, on one shared axis; Streptococcus thermophilus for dairy is longest, just past 0.05.](../assets/figures/cfmd_category_shap_by_class.png){ width="720" loading=lazy }
   <figcaption>Figure 4. The five taxa that move each category's predicted probability
   most, final TabPFN model. Bar length: mean |SHAP value| for that category, on one shared
   axis. Colour: sign of ρ (Table 5; <code>direction_rho</code> in
   <code>metrics/shap_class_contributions.csv</code>); blue: more of the taxon raises the
   probability, red: it lowers it. cFMD case study (cFMD v1.3.2, SGB), TabFlux 1.7.0.
   <em>S. thermophilus</em> moves P(dairy) by 0.057 on average (ρ = 0.86) and lowers the
-  probability of the five other categories where it appears. Select the figure to open it
-  at full size.</figcaption>
+  probability of the five other categories where it appears.</figcaption>
 </figure>
 
 **Table 6.** For each category, the taxa among its five strongest in Figure 4 whose SHAP

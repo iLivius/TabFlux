@@ -36,15 +36,15 @@ with [Where to go next](#where-to-go-next).
 ## What a run does
 
 <figure markdown="span">
-  [![Metro map of a TabFlux run. Your tables or a cFMD release go through a shared preparation, then split into two paths: the estimate, repeated in every outer fold, and the final model, fitted once on all training data. The final model predicts the test sets and is explained with SHAP; both paths end in the report, and the whole run is repeated for each taxonomic level.](assets/tabflux_metro.svg#only-light)](assets/tabflux_metro.svg)
-  [![Metro map of a TabFlux run. Your tables or a cFMD release go through a shared preparation, then split into two paths: the estimate, repeated in every outer fold, and the final model, fitted once on all training data. The final model predicts the test sets and is explained with SHAP; both paths end in the report, and the whole run is repeated for each taxonomic level.](assets/tabflux_metro_dark.svg#only-dark)](assets/tabflux_metro_dark.svg)
+  ![Metro map of a TabFlux run. Your tables or a cFMD release go through a shared preparation, then split into two paths: the estimate, repeated in every outer fold, and the final model, fitted once on all training data. The final model predicts the test sets and is explained with SHAP; both paths end in the report, and the whole run is repeated for each taxonomic level.](assets/tabflux_metro.svg#only-light)
+  ![Metro map of a TabFlux run. Your tables or a cFMD release go through a shared preparation, then split into two paths: the estimate, repeated in every outer fold, and the final model, fitted once on all training data. The final model predicts the test sets and is explained with SHAP; both paths end in the report, and the whole run is repeated for each taxonomic level.](assets/tabflux_metro_dark.svg#only-dark)
   <figcaption>Figure 1. One TabFlux run, for one taxonomic level, as a metro map:
   stations are steps, lines are paths, and the map's legend names the lines and markers.
   Solid green: the estimate, repeated in every outer fold with feature selection and
   tuning inside the fold. Solid violet: each learner's final model, fitted once on all
   training samples. Dashed green: Platt calibration, binary targets only; dashed violet:
-  test sets, when configured. Schematic, TabFlux 1.7.0. Select the map to open it at full
-  size.</figcaption>
+  test sets, when configured. Schematic, TabFlux 1.7.0. Select this or any other figure
+  on this site to open it larger.</figcaption>
 </figure>
 
 Repeating selection and tuning in every fold is what the honest estimate costs

@@ -37,3 +37,79 @@
   text-decoration-color: var(--tabflux-neon);
   text-decoration-thickness: 2px;
 }
+
+/* ── Figures that open on top of the page ────────────────────────────────────
+ * Many figures show more detail than can be read at their size in the text. In the
+ * page, every picture is a button (tf-open). A second, large copy (tf-full) follows
+ * the figure, hidden by the HTML attribute "popover". The browser itself opens that
+ * copy on top of the page and closes it again: with its Close button, the Esc key or
+ * a click beside it. The page below does not move, so the reader is back at the same
+ * place. This needs no JavaScript. The buttons and the copies are not written in the
+ * pages: docs/hooks/large_figures.py adds them when the site is built.
+ */
+
+/* The picture in the page: in the middle of the column; the mouse pointer turns into a
+   magnifying glass, a sign that it opens. */
+.md-typeset .tf-open {
+  display: block;
+  margin: 0 auto;
+  cursor: zoom-in;
+}
+
+/* The large copy: as large as its picture, but at most the window minus a narrow margin;
+   a larger picture scrolls inside it. The browser puts it in the middle of the window. */
+.md-typeset .tf-full {
+  max-width: calc(100% - 2rem);
+  max-height: calc(100% - 2rem);
+  padding: 0;
+  border: 0;
+  background: var(--md-default-bg-color);
+}
+
+/* Meanwhile the page below goes dark and stays still. It keeps the space of its scroll bar
+   (scrollbar-gutter), so that nothing moves sideways. */
+.tf-full::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+html:has(.tf-full:popover-open) {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+/* The picture in the large copy: 1600 pixels wide, about the size of the result figures
+   (the diagrams are drawn sharp at any size), or as wide as a smaller window, but never
+   less than 1200: better to scroll sideways than to make the labels unreadably small. */
+.md-typeset .tf-full img {
+  width: 1600px;
+  min-width: 1200px;
+}
+
+/* The Close button: a bar that stays at the top while the picture scrolls. */
+.md-typeset .tf-close {
+  display: block;
+  position: sticky;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding: 0.4rem;
+  font-weight: 700;
+  color: var(--md-primary-bg-color);
+  background: var(--md-primary-fg-color);
+  cursor: pointer;
+}
+
+/* Not on paper: a copy left open while printing would cover the text of every page. */
+@media print {
+  .md-typeset .tf-full {
+    display: none;
+  }
+}
+
+/* Browsers from before 2023-2024 do not know "popover" and would show the large copy in
+   the page, below the small picture. Hide it there: their readers keep the small one.
+   The test asks whether the browser knows the name :popover-open, which came with it. */
+@supports not selector(:popover-open) {
+  .md-typeset .tf-full {
+    display: none;
+  }
+}

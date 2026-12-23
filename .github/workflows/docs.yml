@@ -58,7 +58,8 @@ jobs:
       # `mkdocs build --strict` before pushing, and a cosmetic warning should
       # not block a docs update.
       # Everything under docs/ goes online except assets/diagrams/src/ (the
-      # scripts that draw the diagrams; exclude_docs in mkdocs.yml), so any
-      # other file placed there is built and searchable even when the nav
+      # scripts that draw the diagrams) and hooks/ (the script that prepares
+      # the figures while the site is built); see exclude_docs in mkdocs.yml.
+      # Any other file placed there is built and searchable even when the nav
       # omits it.
       - run: mkdocs gh-deploy --force

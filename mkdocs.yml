@@ -8,12 +8,19 @@ site_url: https://ilivius.github.io/TabFlux/
 
 docs_dir: docs
 
-# Diagram sources: kept in the repo, not published. MkDocs copies every file under
-# docs/ to the site, so without this the Python scripts that draw the diagrams in
-# assets/diagrams/ would go online as files. (This comment sits above the key:
-# inside the | block a # would become part of the pattern.)
+# Python scripts: kept in the repo, not published. MkDocs copies every file under
+# docs/ to the site, so without this the scripts that draw the diagrams in
+# assets/diagrams/ and the script under "hooks" below would go online as files.
+# (This comment sits above the key: inside the | block a # would become part of the
+# pattern.)
 exclude_docs: |
   assets/diagrams/src/
+  hooks/
+
+# A script of ours that MkDocs runs on every page while it builds the site: it gives
+# each figure a large copy that opens on top of the page.
+hooks:
+  - docs/hooks/large_figures.py
 
 theme:
   name: material

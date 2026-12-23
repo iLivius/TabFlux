@@ -65,3 +65,6 @@ config_*smoke*.yaml
 
 # The documentation website that `mkdocs build` writes
 site/
+# and the folder where Python then keeps a compiled copy of
+# docs/hooks/large_figures.py
+__pycache__/
