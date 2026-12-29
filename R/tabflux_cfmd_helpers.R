@@ -718,10 +718,14 @@ cfmd_prepare_inputs <- function(repo = "SegataLab/cFMD", ref = "v1.3.2", data_pa
   #   cfmd_<ref>_taxa.csv.gz    feature_id, Kingdom ... Species, taxonomy
   #   cfmd_<ref>_meta.csv       sample, dataset, then the other cFMD columns
   stem <- file.path(subset_dir, paste0("cfmd_", gsub("[^A-Za-z0-9._-]", "_", ref)))
+  # Each is written under a temporary name and renamed once complete
+  # (write_complete_file()), so that another run, or a check, that reads the
+  # same selection at this moment never meets a file cut short.
   counts_path <- paste0(stem, "_counts.csv.gz"); taxa_path <- paste0(stem, "_taxa.csv.gz"); meta_path <- paste0(stem, "_meta.csv")
-  data.table::fwrite(counts, counts_path, compress = "gzip")
-  data.table::fwrite(taxa[, c("feature_id", "Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species", "taxonomy")], taxa_path, compress = "gzip")
-  data.table::fwrite(meta_out, meta_path)
+  taxa_columns <- c("feature_id", "Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species", "taxonomy")
+  write_complete_file(data.table::fwrite, counts, counts_path, compress = "gzip")
+  write_complete_file(data.table::fwrite, taxa[, taxa_columns], taxa_path, compress = "gzip")
+  write_complete_file(data.table::fwrite, meta_out, meta_path)
   # The note names the folder relative to the cache (input.cfmd.cache_dir),
   # "<ref>/subsets/<key>" (basename(ref_dir) is the ref's folder name): the
   # full path would show where the cache sits on this machine, which a

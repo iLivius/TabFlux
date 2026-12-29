@@ -2,6 +2,13 @@
 
 All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 on.
 
+## Unreleased
+
+- **Fixed: a cFMD run could read an input file that another run was still writing.** Step
+  03 writes the three files built from a cFMD release again at every start. Two runs with
+  the same datasets and cache folder could meet there, and one could read a file cut
+  short. Each file is now written under a temporary name and renamed once complete.
+
 ## 1.7.0 — 2026-12-23
 
 - **The analysis now runs as 19 R step files; the move changes no result.** The 19

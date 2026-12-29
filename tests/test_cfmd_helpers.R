@@ -227,6 +227,12 @@ printed_notes <- offline_run$printed
 ok("from a cached release without network, the three input files are written",
    all(file.exists(c(offline$counts_path, offline$taxa_path, offline$meta_path))) &&
      offline$n_samples == 2 && offline$n_features == 2)
+# Each is written under a temporary name and renamed once complete
+# (write_complete_file()), so that a run that reads the same selection at that
+# moment never meets a file cut short. No temporary file may stay behind.
+ok("... and no temporary file is left next to them",
+   setequal(list.files(dirname(offline$counts_path)),
+            c(basename(c(offline$counts_path, offline$taxa_path, offline$meta_path)), "selection.txt")))
 # One note reads "... written to v_test/subsets/<key> in the cFMD cache"
 # (<key>: the first 12 characters of a hash of the datasets and filter
 # settings), and no note contains the cache's full path.
