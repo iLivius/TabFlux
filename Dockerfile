@@ -39,6 +39,10 @@ FROM rocker/r-ver:4.5.3
 # CRAN snapshot date: Posit's repository as it was on that day. The R packages
 # block below makes it R's CRAN repository, so a rebuild at any later date
 # installs the same package versions.
+# The conda environments have the same versions. When one changes here, change
+# it there too: this date and the release day of R in
+# conda/install_r_packages.R; R (above), Quarto, torch and tabpfn (below) in
+# the environment files in conda/.
 ARG CRAN_SNAPSHOT=2026-09-15
 ENV CRAN=https://packagemanager.posit.co/cran/__linux__/noble/${CRAN_SNAPSHOT}
 
@@ -92,16 +96,19 @@ ENV CUDA=cpu INSTALL_R_TORCH=1
 # R packages: conda/install_r_packages.R installs every package the workflow
 # uses. The echo line writes the CRAN snapshot into R's start-up file
 # (Rprofile.site) as R's CRAN repository; Ncpus makes R install packages on
-# all cores in parallel. The install script keeps a repository that is already
-# set, so CRAN packages come as binaries from the snapshot. stopifnot() stops
-# the build unless the echo line took effect: R's CRAN address must contain
+# all cores in parallel. The install script reads the snapshot's address from
+# the variable CRAN set above, so CRAN packages come as binaries. stopifnot()
+# stops the build unless the echo line took effect: R's CRAN address must contain
 # "packagemanager", which rocker's own setting (Posit's p3m.dev address) lacks.
 COPY conda/install_r_packages.R /tmp/install_r_packages.R
 # mlr3extralearners (the package with the TabPFN learner) and seven mlr-org
-# packages it needs are not on CRAN. PIN_MLR3EXTRALEARNERS=1 makes the install
-# script build these eight from their source code on GitHub, each at the fixed
-# commit listed in the script, so they stay as fixed as the CRAN packages.
-ENV PIN_MLR3EXTRALEARNERS=1
+# packages it needs are not on CRAN. The install script builds these eight
+# from their source code on GitHub, each at the fixed commit listed in the
+# script, so they stay as fixed as the CRAN packages.
+# INSTALL_SUGGESTS=1 makes it install the optional packages of the CRAN
+# packages too. TabFlux does not need them; they keep the image's set of
+# packages the same as in earlier releases.
+ENV INSTALL_SUGGESTS=1
 RUN echo "options(repos = c(CRAN = '${CRAN}'), Ncpus = parallel::detectCores())" >> /usr/local/lib/R/etc/Rprofile.site \
  && Rscript -e "stopifnot(grepl('packagemanager', getOption('repos')[['CRAN']]))" \
             -e "source('/tmp/install_r_packages.R')" \

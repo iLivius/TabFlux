@@ -30,7 +30,7 @@ reusing what the run saved.
 | R and packages | the image's: R 4.5.3 and pinned package versions ([What the image pins](installation.md#what-the-image-pins)) | your R with TabFlux's packages: the conda environment `tabflux-r`, or a system R for RStudio Server |
 | TabPFN | in the image (Python in `/opt/venv`); the GPU when the host has one | the conda environment `tabflux-tabpfn35-gpu` |
 | editor | VS Code with the repository's dev container; Positron's dev-container support is experimental (setting `dev.containers.enable`) | RStudio, RStudio Server, Positron or VS Code |
-| numbers compared with a `docker run` | the same software | can differ slightly: package versions of the day you installed |
+| numbers compared with a `docker run` | the same software | can differ slightly: the same package versions, compiled on your machine |
 
 ## The steps
 
@@ -310,7 +310,7 @@ can differ slightly from a container run ([installation](installation.md#conda))
       it;
     - RStudio Server runs one R for all its users, chosen by the administrator (usually the
       system R). That R needs the packages of `conda/install_r_packages.R`; run with it, the
-      script compiles some from CRAN ([Conda](installation.md#conda)).
+      script installs them there ([Conda](installation.md#conda)).
 - **The TabPFN environment** from the conda route (`tabflux-tabpfn35-gpu`).
 - **A configuration with workstation paths.** The cFMD configurations write to `/work/out`, a
   container path. Copy one into `input/` (git-ignored) and change three entries:

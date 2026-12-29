@@ -18,15 +18,16 @@ name: tabflux-tabpfn35-gpu
 channels:
   - conda-forge
 dependencies:
-  # Python 3.11, and pip for everything else.
-  - python=3.11
-  - pip
+  # The image's Python, and pip for everything else.
+  - python=3.12.3
+  - pip=26.3.1
   - pip:
       # PyTorch's own package index, for the CUDA 12.9 build of torch; PyPI
       # stays the main index for the rest.
       - --extra-index-url https://download.pytorch.org/whl/cu129
-      # The torch and tabpfn versions of the Docker image. Their dependencies
-      # take the newest versions that fit (the image fixes those too, with
-      # python_constraints.txt).
+      # The version of every other package, as in the image. The file only
+      # fixes versions, it installs nothing by itself.
+      - -c python_constraints.txt
+      # The torch and tabpfn versions of the image.
       - torch==2.9.1
       - tabpfn==9.0.0

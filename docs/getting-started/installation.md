@@ -5,7 +5,7 @@
 and, when TabPFN is among the learners, the one-time, licensed download of its weights that
 all routes share.
 
-**The problem.** A run needs R with about 500 packages, Python with PyTorch and TabPFN
+**The problem.** A run needs R with about 300 packages, Python with PyTorch and TabPFN
 (called from R through `reticulate`), and Quarto. Package repositories change daily, so the
 same code installed a month apart can give other numbers; in one study, 74 % of R files
 deposited with research data failed on their first run in a clean environment
@@ -16,16 +16,17 @@ separate, licensed download, and TabPFN is much slower without a GPU.
 package ([Sandve et al. 2013](https://doi.org/10.1371/journal.pcbi.1003285);
 [Boettiger 2015](https://doi.org/10.1145/2723872.2723882);
 [What the image pins](#what-the-image-pins)): report numbers from it, with its version tag.
-Conda installs the newest versions, so its numbers can differ slightly. The weights stay in
-one folder on your machine that every route reads ([TabPFN weights](#tabpfn-weights)).
+The conda environments have the same package versions, but compile the R packages on your
+machine, so their numbers can differ slightly. The weights stay in one folder on your machine
+that every route reads ([TabPFN weights](#tabpfn-weights)).
 
-**Table 1.** The three routes: same code, different sources and versions of R and Python.
+**Table 1.** The three routes: same code, different sources of R and Python.
 
 | route | what you need | software versions | GPU (optional) | use it for | details |
 |---|---|---|---|---|---|
 | `docker run` (default) | Docker, set up by an administrator; an x86-64 Linux machine | fixed: the image's (Table 3) | NVIDIA driver and NVIDIA Container Toolkit | whole runs; numbers you report | [Container](#container-recommended) |
 | dev container | the same, plus a checkout of the repository and VS Code with the Dev Containers extension | fixed: the same image | as above | the 19 steps by hand | [Step by step](interactive.md#vs-code-in-the-container) |
-| conda | conda; no administrator rights | newest on the day you install | NVIDIA driver (PyTorch brings its own CUDA) | machines without Docker; RStudio, RStudio Server, Positron | [Conda](#conda) |
+| conda | conda on x86-64 Linux; no administrator rights | fixed: the image's, compiled on your machine (Table 3) | NVIDIA driver (PyTorch brings its own CUDA) | machines without Docker; RStudio, RStudio Server, Positron | [Conda](#conda) |
 
 ## Container (recommended)
 
@@ -85,21 +86,20 @@ docker build -t ghcr.io/ilivius/tabflux:1.7.0 .
 
 ### What the image pins
 
-**Table 3.** What the image fixes, how, and what a conda install takes instead ("newest": on
-the day you create the environment).
+**Table 3.** What the image fixes and how, and what the conda environments have.
 
 | component | image 1.7.0 | fixed by | conda route |
 |---|---|---|---|
 | base system | Ubuntu 24.04, from `rocker/r-ver:4.5.3` | the base image's tag (not its digest) | your system |
-| R | 4.5.3 | the base image | 4.5, newest patch release on conda-forge |
-| CRAN packages | Posit package manager binaries, snapshot of 2026-09-15 | `CRAN_SNAPSHOT` in the Dockerfile | newest on CRAN; a package still missing is installed by step 02 at run time |
-| `mlr3extralearners` (the TabPFN wrapper) and seven mlr-org packages it needs that are not on CRAN | fixed GitHub commits | `conda/install_r_packages.R` (`PIN_MLR3EXTRALEARNERS=1`) | newest build on mlr-org's r-universe |
+| R | 4.5.3 | the base image | 4.5.3 (`conda/tabflux-r.yml`) |
+| CRAN packages | Posit package manager binaries, snapshot of 2026-09-15 | `CRAN_SNAPSHOT` in the Dockerfile | the same snapshot, compiled on your machine; only the packages TabFlux needs, without their optional ones |
+| `mlr3extralearners` (the TabPFN wrapper) and seven mlr-org packages it needs that are not on CRAN | fixed GitHub commits | `conda/install_r_packages.R` | the same commits |
 | R torch backend (libtorch), for `mlp` | CPU build, installed | `CUDA=cpu INSTALL_R_TORCH=1` | only with `INSTALL_R_TORCH=1` ([Conda](#conda)) |
 | Python | 3.12, in `/opt/venv` | the base system | per TabPFN environment (Table 5) |
 | PyTorch, `tabpfn` | 2.9.1 (CUDA 12.9 build), 9.0.0 | named in the Dockerfile | per TabPFN environment (Table 5) |
-| other Python packages | fixed versions | `conda/python_constraints.txt` | newest compatible |
-| Quarto | 1.8.27 | `QUARTO_VERSION` in the Dockerfile | newest on conda-forge |
-| Ubuntu system libraries | as on the day of the build | not fixed | - |
+| other Python packages | fixed versions | `conda/python_constraints.txt` | the same versions; TabPFN v2.5 has its own list, `conda/python_constraints_tabpfn25.txt` |
+| Quarto | 1.8.27 | `QUARTO_VERSION` in the Dockerfile | 1.8.27 (`conda/tabflux-r.yml`) |
+| system libraries | Ubuntu's, as on the day of the build | not fixed | conda-forge's; the main ones fixed in `conda/tabflux-r.yml` |
 
 Fixed versions let a later rebuild install the same software
 ([Nüst et al. 2020](https://doi.org/10.1371/journal.pcbi.1008316)); the Ubuntu libraries are
@@ -170,17 +170,20 @@ the same run: step 02 stops
 ([Learners and tuning](../workflow/learners.md)).
 
 ```bash
-conda env create -f conda/tabflux-r.yml            # R 4.5, Quarto, the workflow
+conda env create -f conda/tabflux-r.yml            # R, Quarto, compilers
 conda activate tabflux-r                           # the next lines install into it
-Rscript conda/install_r_packages.R                 # R packages; mlr3extralearners from r-universe
+Rscript conda/install_r_packages.R                 # R packages, compiled here (about 15 minutes)
 CUDA=cpu INSTALL_R_TORCH=1 Rscript conda/install_r_packages.R   # libtorch, only for the mlp learner
 conda env create -f conda/tabflux-tabpfn35-gpu.yml # TabPFN-3.5, the default
 conda env create -f conda/tabflux-tabpfn-gpu.yml   # TabPFN v2.5, only for model_version: v2.5
 ```
 
-Run by an R other than the active environment's own (such as an RStudio Server's system R),
-`install_r_packages.R` compiles igraph, kknn and smotefamily from CRAN instead of taking them
-from conda-forge.
+These files fix the versions (Table 3). `install_r_packages.R` leaves a package that is
+already installed as it is: to update an environment made with TabFlux 1.7.0 or earlier,
+remove it (`conda env remove -n tabflux-r`) and create it again. Run by an R other than the
+environment's own (such as an RStudio Server's system R), the script installs the same
+package versions into that R. The exact versions are for x86-64 Linux; `conda/README.md` says
+what to change on macOS or ARM Linux.
 
 The demo configs write to `/work/out` (cFMD cache: `/work/out/cfmd_cache`), paths that exist
 only in the container: on a workstation, copy the config and change `output.dir` and
@@ -189,9 +192,10 @@ Point the workflow at the Python environment through `runtime.tabpfn` in the con
 `TABPFN_*` variables; a non-empty config value wins
 ([`runtime.tabpfn`](../reference/configuration.md#runtimetabpfn)).
 
-!!! warning "The conda route is not reproducible the way the container is"
+!!! warning "Report numbers from the container"
 
-    Its versions are those of the day you install (Table 3). Develop with conda; report
+    The conda environments have the image's package versions, but not its compilers and
+    system libraries (Table 3), so a number can differ slightly. Develop with conda; report
     numbers from the published image, the layer that fixes the whole stack
     ([Grüning et al. 2018](https://doi.org/10.1016/j.cels.2018.03.014)).
 
@@ -220,7 +224,7 @@ Python, with `tabpfn` 9.0.0, serves both.
 
 | `model_version` | conda environment (file) | Python; PyTorch; `tabpfn` | weights | the first download needs |
 |---|---|---|---|---|
-| `v3.5` (every shipped config) | `tabflux-tabpfn35-gpu` (`conda/tabflux-tabpfn35-gpu.yml`) | 3.11; 2.9.1 pip wheel (CUDA 12.9); 9.0.0 | Hugging Face `Prior-Labs/tabpfn_3_5`: `tabpfn-v3.5-20260909.safetensors`, 876 MB | the Prior Labs licence acceptance; `TABPFN_TOKEN` in a run that cannot open a browser |
+| `v3.5` (every shipped config) | `tabflux-tabpfn35-gpu` (`conda/tabflux-tabpfn35-gpu.yml`) | 3.12; 2.9.1 pip wheel (CUDA 12.9); 9.0.0 | Hugging Face `Prior-Labs/tabpfn_3_5`: `tabpfn-v3.5-20260909.safetensors`, 876 MB | the Prior Labs licence acceptance; `TABPFN_TOKEN` in a run that cannot open a browser |
 | `v2.5` | `tabflux-tabpfn-gpu` (`conda/tabflux-tabpfn-gpu.yml`) | 3.10; 2.9.1 conda-forge build (CUDA 12.9, MKL); 6.0.6 | Hugging Face `Prior-Labs/tabpfn_2_5`; default classifier 43 MB | `HF_TOKEN` (TabFlux stops without it); in the container (`tabpfn` 9.0.0) also the Prior Labs acceptance |
 
 The fixed TabPFN settings of each generation: [Learners and tuning](../workflow/learners.md).

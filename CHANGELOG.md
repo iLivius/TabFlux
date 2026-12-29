@@ -18,6 +18,18 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   write into a temporary folder, so `output.dir` and the results of earlier runs stay as
   they are; a rerun that would stop because its settings or input changed is found too. A
   check installs no R package, it names the missing ones.
+- **The conda environments have fixed versions, those of the image.** Until now an
+  environment made from `conda/` took the newest packages of the day, so two made months
+  apart could give different numbers. `tabflux-r` now has the image's R (4.5.3) and Quarto
+  (1.8.27), and `conda/install_r_packages.R` installs the R packages from the image's CRAN
+  snapshot (2026-09-15) and GitHub commits. The environment for TabPFN 3.5 has the image's
+  Python (3.12.3) and Python packages; the one for TabPFN v2.5 has a list of its own,
+  `conda/python_constraints_tabpfn25.txt`. The R packages are now compiled on your machine
+  (about 15 minutes with 8 cores), and only those TabFlux needs: the bundle r-essentials
+  and the Jupyter kernel r-irkernel are no longer part of `tabflux-r`. The image has the
+  same packages as before. An environment made earlier keeps its versions; to get the
+  fixed ones, remove it and create it again (documentation page *Installation*). The files
+  are for x86-64 Linux; `conda/README.md` says what to change on macOS or ARM Linux.
 - **Ctrl+C is reported as a stop, not as a failure.** A run stopped with Ctrl+C ended with
   `Child run failed …`, like a run whose step had failed. It now ends with
   `Run stopped by Ctrl+C or kill at <step> (level=<level>).` (Linux, macOS and the

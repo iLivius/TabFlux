@@ -108,8 +108,8 @@ fixed GitHub commit. The versions of R, PyTorch, tabpfn and Quarto are under
 | mlr3fairness | 0.4.0 | fairness metrics (`dataset.pta`) |
 | iml | 0.11.4 | SHAP and permutation importance |
 
-A conda installation takes the current CRAN versions; `packageVersion("ranger")` in R
-shows the one installed.
+The conda environments have the same versions; `packageVersion("ranger")` in R shows the
+one installed.
 
 ## References
 

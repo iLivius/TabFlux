@@ -1,65 +1,65 @@
 # R environment for running TabFlux on a workstation (conda route); the Docker
-# image does not use this file. It holds R 4.5, a first set of R packages
-# (the r-essentials bundle and the ones listed below), Quarto, compilers and
-# the system libraries R packages build against; the remaining R packages
-# come afterwards from conda/install_r_packages.R. Run the wrapper, or the
-# step files by hand, from it (Positron, VS Code, RStudio or a terminal).
+# image does not use this file. It holds R, Quarto, compilers and the system
+# libraries R packages build against. The R packages come afterwards from
+# conda/install_r_packages.R, in the versions of the image. Run the wrapper,
+# or the step files by hand, from it (Positron, VS Code, RStudio or a
+# terminal).
 # TabPFN runs in a separate environment (tabflux-tabpfn35-gpu.yml): R torch
 # (mlp learner) and TabPFN's PyTorch cannot share an R session.
 # Create and fill:
 #   conda env create -f conda/tabflux-r.yml
 #   conda activate tabflux-r
 #   Rscript conda/install_r_packages.R
-# Only R (4.5) and Python (3.10) have fixed versions; the rest takes the
-# newest that fits, so environments made months apart can differ. For
-# numbers you report, use the image.
+# Every version below is fixed; conda chooses what these packages need in
+# turn (small libraries, fonts, certificates). R and Quarto are the image's:
+# when one changes in the Dockerfile, change it here too. The compilers and libraries are those this environment
+# was tested with, on x86-64 Linux (other systems: README.md, next to this
+# file). The image has Ubuntu's instead, so a number can still differ slightly
+# from the image's.
 name: tabflux-r
 channels:
   - conda-forge
 dependencies:
-  # This environment's own Python. TabPFN does not run on it: step 02 binds R
-  # to the Python of the TabPFN environment named in runtime.tabpfn.
-  - python=3.10
-  # R 4.5, as in the image (4.5.3).
-  - r-base=4.5
-  # conda-forge's bundle of common R packages (tidyverse, data.table, glmnet,
-  # rmarkdown and others).
-  - r-essentials
-  # The R kernel for Jupyter notebooks.
-  - r-irkernel
-  # R packages TabFlux uses, here ready-built: pacman (step 02 loads and
-  # installs packages with it), remotes (installs from GitHub), reticulate
-  # (runs TabPFN's Python from R), yaml (reads the config).
-  - r-pacman
-  - r-remotes
-  - r-reticulate
-  - r-yaml
-  # kknn and smotefamily need igraph, compiled code; conda-forge serves the
-  # three ready-built (install_r_packages.R installs the same three from
-  # conda-forge when they are missing).
-  - r-igraph
-  - r-kknn
-  - r-smotefamily
-  # Quarto and pandoc build the HTML report from the report template.
-  - quarto
-  - pandoc
-  # Version control, and the tools to compile R packages: CRAN serves Linux
-  # packages as source only, so install_r_packages.R compiles them here.
-  - git
-  - make
-  - cmake
-  - pkg-config
-  - compilers
-  # Libraries those packages link against: downloads and encryption (curl,
-  # libcurl, openssl), XML (libxml2), fonts and drawing for the figures
-  # (cairo, fontconfig, freetype, harfbuzz, fribidi) and Unicode text (icu).
-  - curl
-  - libcurl
-  - openssl
-  - libxml2
-  - cairo
-  - fontconfig
-  - freetype
-  - harfbuzz
-  - fribidi
-  - icu
+  # R, without packages: conda-forge has them in other versions than the image.
+  - r-base=4.5.3
+  # Quarto builds the HTML report from the report template. It brings pandoc.
+  - quarto=1.8.27
+  # Two programs Quarto calls: dart-sass for the report's styles, esbuild for
+  # its JavaScript. They are named here because this Quarto cannot work with
+  # dart-sass 2, which conda would choose.
+  - dart-sass=1.101.0
+  - esbuild=0.25.3
+  # The library R does its matrix arithmetic with.
+  - libopenblas=0.3.34
+  # Tools to compile R packages: for Linux, CRAN's packages come as source
+  # code, so install_r_packages.R compiles them here.
+  - compilers=2.0.0
+  - make=4.4.1
+  - cmake=4.5.1
+  - pkg-config=0.29.2
+  # Libraries those packages link against: downloads, encryption and git
+  # (libcurl, openssl, libsodium, libgit2), XML and compressed files (libxml2,
+  # zlib), networks and numbers (glpk, gsl), background processes (libuv),
+  # Unicode text (icu).
+  - libcurl=8.24.0
+  - openssl=3.6.5
+  - libsodium=1.0.22
+  - libgit2=2.0.0
+  - libxml2-devel=2.15.4
+  - zlib=1.3.2
+  - glpk=5.0
+  - gsl=2.8
+  - libuv=1.52.1
+  - icu=79.1
+  # Fonts and drawing, for the figures.
+  - cairo=1.18.6
+  - fontconfig=2.19.0
+  - freetype=2.15.0
+  - harfbuzz=15.2.0
+  - fribidi=1.0.18
+  - libpng=1.6.59
+  - libtiff=4.7.2
+  - libjpeg-turbo=3.2.2
+  # Version control and downloads from the command line.
+  - git=2.56.1
+  - curl=8.24.0
