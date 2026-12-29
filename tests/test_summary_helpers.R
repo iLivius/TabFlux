@@ -16,9 +16,9 @@
 #   4. lodo_chance_level(): the figures' chance line, 1 / number of classes;
 #   5. save_report_figure() (R/tabflux_figure_helpers.R): PNG + SVG copies;
 #   6. the wrapper itself, run on a throw-away project with dummy steps
-#      (thirteen cases, listed in its section), including its lock on each
-#      run folder and the clean-up of the cross-level folder before a rerun
-#      writes into it;
+#      (eighteen cases, listed in its section), including its lock on each
+#      run folder, the clean-up of the cross-level folder before a rerun
+#      writes into it, the outcome file and the option --check;
 #   7. fold_design_sentence(): the figures' subtitle names only what ran;
 #   8. one group held out in several folds: one label and one row per fold;
 #   9. levels that drew different folds: rows join only the same groups
@@ -41,6 +41,7 @@
 #   a SKIP line. In CI (TABFLUX_CI=1) a missing one is an error instead.
 #   Its cases 10-11 test write permissions and are skipped (SKIP line) when
 #   the test runs as root, the image's default user: add --user to test them.
+#   Its case 15 needs the command setsid (part of Linux).
 # Its files go to temporary folders, never into the repository.
 # =============================================================================
 
@@ -185,7 +186,13 @@ cat("PASS: a missing plot is a no-op, not an error\n")
 #      no run leaves its lock behind;
 #  13. a run that shares the cross-level folder and report name with an
 #      earlier one says so before it starts, and leaves none of the earlier
-#      run's per-group tables.
+#      run's per-group tables;
+#  14. every run adds one row to the outcome file, naming the part that
+#      failed; a start stopped before the first level adds none;
+#  15. a run stopped with Ctrl+C is recorded as stopped, not as failed;
+#  16. --check runs steps 01 to 10 of every level and leaves nothing behind;
+#  17. --check over an earlier run's results changes none of them;
+#  18. --check stops on a failing step, and on another run's lock.
 # Where a run did not produce what the next check looks for, the wrapper's
 # console output is printed first, so its own message shows above the error.
 # Needs the Quarto CLI and the packages yaml, evaluate and knitr (the step
@@ -216,7 +223,11 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   # write_lodo = dummy step 17 also writes the per-group table
   # lodo_metrics.csv, as step 14 does with dataset.group set (case 13);
   # target = dataset.target (case 13); root = the project of an earlier call,
-  # to run again in it (cases 12 and 13; NULL = build a new one).
+  # to run again in it (cases 12 and 13; NULL = build a new one);
+  # step_code = more lines at the end of dummy steps, as a list of step name =
+  # lines (cases 14 to 17); wrapper_args = arguments after the template, e.g.
+  # "--check" (cases 16 to 18); own_group = start the wrapper with setsid,
+  # which keeps a Ctrl+C sent inside the run away from this test (case 15).
   # Returns the project root, the wrapper's exit status (NULL means 0,
   # success) and everything it printed.
   run_wrapper_with_output_dir <- function(output_dir_value, fail_step = "",
@@ -231,7 +242,10 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
                                           input_settings = list(),
                                           write_lodo = FALSE,
                                           target = "",
-                                          root = NULL) {
+                                          root = NULL,
+                                          step_code = list(),
+                                          wrapper_args = character(),
+                                          own_group = FALSE) {
     # For the wrapper, a project root holds config.yaml (written below), R/,
     # input/ and analysis/. Copied in: the helpers the wrapper and the step
     # runner source, the wrapper and the step runner. A root handed in has
@@ -245,7 +259,8 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
         dir.create(file.path(root, d), recursive = TRUE)
       }
       file.copy(file.path("R", c("tabflux_config_helpers.R", "tabflux_summary_helpers.R",
-                                 "tabflux_runner_helpers.R", "tabflux_data_helpers.R")),
+                                 "tabflux_runner_helpers.R", "tabflux_data_helpers.R",
+                                 "tabflux_wrapper_helpers.R")),
                 file.path(root, "R"))
       file.copy(c(wrapper_script, file.path("scripts", "tabflux_run_level.R")),
                 file.path(root, "scripts"))
@@ -292,6 +307,7 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
       if (step == fail_step && fail_how == "kill") {
         code <- c(code, 'tools::pskill(Sys.getpid(), tools::SIGKILL)')
       }
+      code <- c(code, step_code[[step]])
       writeLines(code, file.path(root, "scripts", "steps", paste0(step, ".R")))
     }
     # Two report templates. broken.qmd: front matter Quarto rejects (unclosed
@@ -333,11 +349,14 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
     # stdout/stderr = TRUE capture everything the wrapper prints. On a
     # non-zero exit R warns (silenced here) and sets the "status" attribute
     # read below.
-    console <- suppressWarnings(system2(
-      file.path(R.home("bin"), "Rscript"),
-      c(file.path("scripts", "run_multi_tax_levels.R"), shQuote(config_name), file.path("analysis", report_template)),
-      stdout = TRUE, stderr = TRUE
-    ))
+    program <- file.path(R.home("bin"), "Rscript")
+    program_args <- c(file.path("scripts", "run_multi_tax_levels.R"), shQuote(config_name),
+                      file.path("analysis", report_template), wrapper_args)
+    if (own_group) {
+      program_args <- c("--wait", program, program_args)
+      program <- "setsid"
+    }
+    console <- suppressWarnings(system2(program, program_args, stdout = TRUE, stderr = TRUE))
     list(root = root, status = attr(console, "status"), console = console)
   }
 
@@ -460,14 +479,14 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   # Case 5: dummy step 05 kills the step runner's own R process with signal
   # 9 (SIGKILL), as the system's out-of-memory killer does. The step runner
   # can print nothing then, so the wrapper's usual "its last lines above say
-  # why" would point to nothing. The message must say what status 137 (or 9)
-  # means and name the settings that set the number of worker processes.
+  # why" would point to nothing. The message must say what status 137 means
+  # and name the settings that set the number of worker processes.
   killed <- run_wrapper_with_output_dir("results", fail_step = "05_import_data",
                                         fail_how = "kill")
   if (!any(grepl("killed from outside", killed$console))) cat(killed$console, sep = "\n")
-  ok("a killed step runner gives 'Child run failed' with status 137 or 9",
+  ok("a killed step runner gives 'Child run failed' with status 137",
      !is.null(killed$status) && killed$status != 0 &&
-       any(grepl("stopped with status (137|9)[.]", killed$console)))
+       any(grepl("stopped with status 137.", killed$console, fixed = TRUE)))
   ok("the message says the runner was killed and names execution.num_jobs and num_threads",
      any(grepl("killed from outside", killed$console)) &&
        any(grepl("execution.num_jobs", killed$console, fixed = TRUE)) &&
@@ -677,6 +696,156 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
      !any(file.exists(file.path(shared_combined, c(lodo_files, "lodo_metrics_all_tax_levels.svg")))) &&
        grepl("target_pathogen", second_manifest$save_dir, fixed = TRUE) &&
        file.exists(file.path(shared_combined, "fold_metrics_all_tax_levels.csv")))
+
+  # Case 14: the outcome file, <output.dir>/logs/run_outcome.tsv. Its rows are
+  # what a person or a script reads to learn whether a run finished, so each
+  # way to end must give the right row. Most rows come from the runs above.
+  read_outcomes <- function(run, output_dir_value = "results") {
+    outcome_file <- file.path(run$root, output_dir_value, "logs", "run_outcome.tsv")
+    if (!file.exists(outcome_file)) cat(run$console, sep = "\n")
+    utils::read.delim(outcome_file, stringsAsFactors = FALSE)
+  }
+  # One row as "outcome | failed job | log", without the time.
+  row_text <- function(rows) paste(rows$outcome, rows$failed_jobs, rows$job_logs, sep = " | ")
+  # Where the toy project's failed step 05 leaves its log, seen from the
+  # project folder, in which the wrapper was started.
+  step05_log <- file.path("results", run_folder_name, "report_parts", "05_import_data", "output.txt")
+
+  ok("outcome file: a whole run adds 'success', and the start stopped by a lock (case 12) adds no row",
+     identical(row_text(read_outcomes(whole)), "success | - | -"))
+  ok("outcome file: a second run into the same output.dir adds a second row",
+     identical(row_text(read_outcomes(second)), rep("success | - | -", 2)))
+  ok("outcome file: a failed step is named with its level and its log, relative to the start folder",
+     identical(row_text(read_outcomes(failed)),
+               paste("failure | 05_import_data (level=asv) |", step05_log)) &&
+       file.exists(file.path(failed$root, step05_log)))
+  ok("outcome file: a killed step runner still names the step; it left no log",
+     identical(row_text(read_outcomes(killed)), "failure | 05_import_data (level=asv) | -"))
+  ok("outcome file: a report that cannot be rendered is named 'report'",
+     identical(row_text(read_outcomes(rel, "results/new")), "failure | report (level=asv) | -"))
+  ok("outcome file: a stop before the first level (case 9) makes no outcome file",
+     !file.exists(file.path(ranks$root, "results", "logs")))
+
+  # A step that fails before step 03 has made the run folder has no log.
+  early <- run_wrapper_with_output_dir("results", fail_step = "02_methods_and_libraries")
+  ok("outcome file: a step that fails before the run folder exists is named, without a log",
+     identical(row_text(read_outcomes(early)), "failure | 02_methods_and_libraries (level=asv) | -"))
+  # The same project again without the step runner script: no step starts.
+  unlink(file.path(early$root, "scripts", "tabflux_run_level.R"))
+  no_runner <- run_wrapper_with_output_dir("results", root = early$root)
+  ok("outcome file: a step runner that cannot start is named 'step_runner'",
+     identical(row_text(read_outcomes(no_runner))[2], "failure | step_runner (level=asv) | -"))
+  # Every level and report is done, then the stacking stops: dummy step 17
+  # leaves an empty fold_metrics.csv, which R cannot read as a table.
+  bad_table_code <- 'file.create(file.path(save_dir, "metrics", "fold_metrics.csv"))'
+  bad_table <- run_wrapper_with_output_dir("results", report_template = "report.qmd", write_metrics = TRUE,
+                                           step_code = list("17_save_metrics" = bad_table_code))
+  ok("outcome file: a failure after the last level is named 'cross_level_tables'",
+     !is.null(bad_table$status) && bad_table$status != 0 &&
+       identical(row_text(read_outcomes(bad_table)), "failure | cross_level_tables | -"))
+
+  # Case 15: Ctrl+C. A terminal sends it to every program of the run at once.
+  # Stand-in: half a second after it started, a dummy step (then the report)
+  # sends the same signal to all programs started together with it
+  # ("kill -INT 0"). What the step runner does then depends on the step:
+  #   - in plain R code it ends at once and saves nothing of the step;
+  #   - during the tuning (steps 13 and 14) mlr3 turns Ctrl+C into an error,
+  #     so the step counts as failed there and its log is saved.
+  # The wrapper must know in both cases that it was a stop, not a failure.
+  if (!nzchar(Sys.which("setsid"))) {
+    cat("SKIP: wrapper case 15 (Ctrl+C; needs the command setsid)\n")
+  } else {
+    ctrl_c_code <- 'system("(sleep 0.5; kill -INT 0) &"); Sys.sleep(20)'
+    stopped_step <- run_wrapper_with_output_dir("results", report_template = "report.qmd", own_group = TRUE,
+                                                step_code = list("05_import_data" = ctrl_c_code))
+    ok("Ctrl+C in a step: the run ends with 'Run stopped', not 'Child run failed', and keeps no lock",
+       !is.null(stopped_step$status) && stopped_step$status != 0 &&
+         any(grepl("Run stopped by Ctrl+C or kill at 05_import_data (level=asv)", stopped_step$console, fixed = TRUE)) &&
+         !any(grepl("Child run failed", stopped_step$console, fixed = TRUE)) &&
+         length(list.files(file.path(stopped_step$root, "results"), pattern = "[.]lock$")) == 0)
+    ok("outcome file: Ctrl+C in a step gives 'stopped' and the step cut short",
+       identical(row_text(read_outcomes(stopped_step)), "stopped | 05_import_data (level=asv) | -"))
+    as_error_code <- paste0("tryCatch({", ctrl_c_code, "}, interrupt = function(i) stop(\"interrupted\"))")
+    stopped_tuning <- run_wrapper_with_output_dir("results", report_template = "report.qmd", own_group = TRUE,
+                                                  step_code = list("05_import_data" = as_error_code))
+    ok("outcome file: ... also when the step turns Ctrl+C into an error, then with the step's log",
+       identical(row_text(read_outcomes(stopped_tuning)), paste("stopped | 05_import_data (level=asv) |", step05_log)) &&
+         !any(grepl("Child run failed", stopped_tuning$console, fixed = TRUE)))
+    stopping_template <- c("---", "title: toy report", "---", "", "```{r}", ctrl_c_code, "```")
+    stopped_report <- run_wrapper_with_output_dir("results", report_template = "stopping.qmd", own_group = TRUE,
+                                                  analysis_files = list("stopping.qmd" = stopping_template))
+    ok("outcome file: Ctrl+C while the report is rendered gives 'stopped' too",
+       any(grepl("Run stopped by Ctrl+C or kill at report (level=asv)", stopped_report$console, fixed = TRUE)) &&
+         identical(row_text(read_outcomes(stopped_report)), "stopped | report (level=asv) | -"))
+    # Quarto then leaves its temporary <copy name>.rmarkdown behind.
+    ok("... and nothing of the cut-off render stays next to the template",
+       length(list.files(file.path(stopped_report$root, "analysis"), pattern = "_render_")) == 0)
+  }
+
+  # Case 16: --check with two levels, in a project without earlier results.
+  # output.dir (results/new) does not exist, and must not exist afterwards.
+  # Dummy step 03 also prints whether the config it was given names the
+  # folder that holds its run folder: the real step 03 makes the run folder
+  # there, so this must be the temporary folder, never the real output.dir.
+  output_dir_code <- paste0('cat("config names this folder:", ',
+                            'yaml::read_yaml(Sys.getenv("TABFLUX_CONFIG"))$output$dir == dirname(save_dir), "\n")')
+  checked <- run_wrapper_with_output_dir("results/new", report_template = "report.qmd",
+                                         tax_level = list("family", "genus"), wrapper_args = "--check",
+                                         step_code = list("03_set_parameters" = output_dir_code))
+  if (!is.null(checked$status)) cat(checked$console, sep = "\n")
+  steps_run <- sub("^this is ", "", grep("^this is ", checked$console, value = TRUE))
+  ok("--check: steps 01 to 10 of both levels run, no later step; exit status 0 and 'Check passed'",
+     is.null(checked$status) && identical(steps_run, rep(tabflux_steps[1:10], 2)) &&
+       grepl("^Check passed", checked$console[length(checked$console)]))
+  ok("--check: the steps work in a temporary folder, gone afterwards; output.dir is not made",
+     sum(checked$console == "config names this folder: TRUE ") == 2 &&
+       !dir.exists(file.path(checked$root, "results")))
+  check_run_folders <- sub("^Run folder: ", "", grep("^Run folder: ", checked$console, value = TRUE))
+  ok("--check: no report, and nothing left in analysis/ or in the temporary folder",
+     length(check_run_folders) == 2 && !any(file.exists(check_run_folders)) &&
+       setequal(list.files(file.path(checked$root, "analysis")), c("broken.qmd", "report.qmd")))
+
+  # Case 17: --check in the project of case 13, whose output.dir holds two
+  # finished runs. A saved model is added to the run folder of target
+  # "health": the check must show it to the steps (as an empty file in the
+  # temporary folder) and leave every file in output.dir as it is, the
+  # outcome file included.
+  shared_results <- file.path(shared$root, "results")
+  health_run_folder <- "2026-01-01_wraptest_v1_target_health_tax_asv_saved_learners"
+  writeLines("a saved model", file.path(shared_results, health_run_folder, "ranger_tuned_learner.rds"))
+  # Every file with its checksum and the time it was last changed.
+  folder_state <- function(folder) {
+    files <- list.files(folder, recursive = TRUE, full.names = TRUE)
+    list(files = files, md5 = tools::md5sum(files), changed = file.mtime(files), folders = list.dirs(folder))
+  }
+  state_before <- folder_state(shared_results)
+  list_code <- 'cat("earlier results seen:", list.files(save_dir, pattern = "rds$"), "\\n")'
+  rechecked <- run_wrapper_with_output_dir("results", report_template = "report.qmd", target = "health",
+                                           root = shared$root, wrapper_args = "--check",
+                                           step_code = list("05_import_data" = list_code))
+  if (!is.null(rechecked$status)) cat(rechecked$console, sep = "\n")
+  ok("--check over an earlier run: the steps see its saved results",
+     is.null(rechecked$status) && any(grepl("^earlier results seen: ranger_tuned_learner.rds", rechecked$console)))
+  ok("--check over an earlier run: every file in output.dir keeps its content and time, and no row is added",
+     identical(folder_state(shared_results), state_before))
+  ok("--check says that a run would replace the earlier report and cross-level tables",
+     any(grepl("Note: report_v1_asv.html already exists in output.dir", rechecked$console, fixed = TRUE)) &&
+       any(grepl("already holds the cross-level tables of an earlier run", rechecked$console, fixed = TRUE)))
+
+  # Case 18: a check that finds a problem. A failing step gives exit status
+  # 1 and "Check failed", and again nothing in output.dir. A run folder that
+  # another run holds (the lock of case 12) stops a check as it stops a run.
+  check_failed <- run_wrapper_with_output_dir("results", fail_step = "05_import_data", wrapper_args = "--check")
+  ok("--check: a failing step gives exit status 1 and 'Check failed', with its error above; no output.dir",
+     identical(as.integer(check_failed$status), 1L) &&
+       any(grepl("Check failed for taxonomic level 'ASV'", check_failed$console, fixed = TRUE)) &&
+       any(grepl("Step 05_import_data failed: dummy failure in 05_import_data", check_failed$console, fixed = TRUE)) &&
+       !dir.exists(file.path(check_failed$root, "results")))
+  check_locked <- run_wrapper_with_output_dir("results", root = whole$root, wrapper_args = "--check")
+  ok("--check: a run folder in use by another run stops the check before step 01; the lock stays",
+     identical(as.integer(check_locked$status), 1L) && dir.exists(held_lock) &&
+       any(grepl("Another TabFlux run is using the run folder", check_locked$console, fixed = TRUE)) &&
+       !any(grepl("this is 01_project_setup", check_locked$console, fixed = TRUE)))
 } else {
   # A tool is missing: the wrapper test is skipped. In CI a skip would switch
   # it off unnoticed (CI only looks at whether each test passed, and the

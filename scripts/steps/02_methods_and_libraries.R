@@ -20,7 +20,8 @@
 #      unknown name, mlp together with tabpfn, and mlp without libtorch.
 #   3. TabPFN only: reads the .Renviron files, then chooses its Python and
 #      model version (config first), sets the variables that steer it.
-#   4. Installs missing R packages, attaches them, settles name clashes.
+#   4. Installs missing R packages (a check, the wrapper's --check, stops and
+#      names them instead), attaches them, settles name clashes.
 #   5. TabPFN only: checks for the Hugging Face token, binds R to that Python,
 #      checks that TabPFN's modules import and that its 3.x weights are cached
 #      or can be downloaded.
@@ -317,6 +318,11 @@ if (needs_tabpfn) {
 # for remotes and mlr3extralearners just below.
 is_installed <- function(pkg) pkg %in% rownames(installed.packages())
 
+# A check installs nothing: it stops here when one of the packages below is
+# missing (stop_check_if_missing(), R/tabflux_config_helpers.R), and again
+# before p_load() attaches the full list. In a run this does nothing.
+stop_check_if_missing(c("remotes", "mlr3extralearners", "pacman", "conflicted", "R.utils", "digest"))
+
 # mlr3extralearners holds mlr3's community learners, TabPFN's among them
 # (classif.tabpfn). It is not on CRAN: when missing, it is installed from
 # GitHub (latest release) with remotes. The container image ships it at a
@@ -390,6 +396,7 @@ tabpfn_pkgs  <- if (needs_tabpfn) c("reticulate","mlr3extralearners") else "mlr3
 
 # Attach everything in one go; p_load installs from CRAN whatever is missing.
 pkgs <- unique(c(base_pkgs, torch_pkgs, tabpfn_pkgs))
+stop_check_if_missing(pkgs)
 do.call(pacman::p_load, c(as.list(pkgs), install = TRUE))
 
 # Several attached packages define functions with the same name; state once

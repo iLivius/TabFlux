@@ -21,9 +21,10 @@ out/
 # The documentation: the built website and its sources.
 site/
 docs/
-# Run folders and cross-level tables of runs on this machine.
+# Run folders, cross-level tables and the outcome file of runs on this machine.
 *_saved_learners/
 *_multi_tax_results/
+logs/
 # Access tokens (see .Renviron.example) and R's history and saved workspace,
 # in any folder ("**/" also matches the repository root).
 **/.Renviron

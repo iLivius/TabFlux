@@ -61,8 +61,9 @@ Examples: `2026-12-14_TabFlux_metaflux_demo_target_health_tax_genus_saved_learne
 |---|---|---|---|
 | `tabflux_<version>_<level>.html`, one per level | Quarto, from the report template; moved here by the wrapper | only after all 19 steps of the level ran | you |
 | the run folder, `<date>_<id>_<version>_target_<target>_tax_<level>_saved_learners/`, one per level | step 03 creates it; steps 05–19 and the step runner fill it | from step 03 on | you, the report template, the wrapper, a rerun |
-| `<run folder>.lock`, one per level | the wrapper | while the wrapper runs; removed when it ends, also after an error or Ctrl+C, not after `docker stop`, `docker kill` or `kill -9` (delete it; the stop message names it) | the next wrapper run: a second run into the same run folder stops before step 01 |
+| `<run folder>.lock`, one per level | the wrapper | while the wrapper runs; removed when it ends, also after an error or Ctrl+C, but not when the wrapper is killed (`docker stop`, `docker kill`, `kill`): delete it then; the stop message names it | the next wrapper run: a second run into the same run folder stops before step 01 |
 | `<date>_<id>_<version>_multi_tax_results/` | the wrapper | created at the start, filled after the last level | you |
+| `logs/run_outcome.tsv` | the wrapper | a row is added when a run ends, also after an error or Ctrl+C, but not when the wrapper is killed | you, or a script that watches your runs ([The outcome file](#the-outcome-file)) |
 | `cfmd_cache/` (cFMD input; `input.cfmd.cache_dir` is `/work/out/cfmd_cache` in both cFMD configs): the release's files, `manifest.rds`, and per selection of datasets `<release>/subsets/<key>/` with the three input files | step 03, the cFMD module | first cFMD run | later cFMD runs ([How TabFlux reads it](../cfmd/database.md#how-tabflux-reads-it)) |
 
 A run ended by `docker stop`, `docker kill` or `kill -9` can also leave copies of the
@@ -130,7 +131,7 @@ frequency under the default decision rule, 0.5 otherwise).
 | `fold_metrics.csv` | per learner and outer fold: scores, `n_test`, `class_counts`, `stand_in` | 14 | always |
 | `lodo_metrics.csv` | the same rows labelled with the held-out group(s) | 14 | `dataset.group` is set; a rerun without it removes the file |
 | `oof_predictions.csv` | every tested sample's out-of-fold prediction by every learner (Table 10) | 14 | always |
-| `per_class_recall_oof.csv` | recall per class and learner, and what each class is confused with (Table 16) | 14 | always |
+| `per_class_recall_oof.csv` | recall per class and learner, and what each class is confused with (Table 17) | 14 | always |
 | `predictions.csv` | the best learner's out-of-fold predictions, one row per sample (Table 10) | 14 | always |
 | `final_features.csv` | `method`, `feature`: the taxa each final model saw after its preprocessing (model column names) | 14 | at least one final model has a list |
 | `selected_features.csv` | `feature`: the taxa feature selection kept for the final models | 11 Feature Selection | `preprocessing.selecting: true` |
@@ -317,6 +318,30 @@ replaces an earlier run's tables after its last level, with a note at the start,
 stopped wrapper leaves it empty or with the earlier tables. Runs with different targets
 need their own `dataset.version` to keep both.
 
+## The outcome file
+
+`logs/run_outcome.tsv` in `output.dir` says how each run ended: when, whether it finished
+and, if not, at which step. Read it after a night's run, or let a script read it. The
+wrapper adds one row when a run ends and never changes the earlier rows; the last row is
+the latest run.
+
+**Table 15.** The columns of `run_outcome.tsv`, tab-separated text with one header line.
+
+| column | holds |
+|---|---|
+| `finished` | when the run ended, for example `2026-12-29T21:14:05`: local time; in the container UTC, or the zone given with `docker run -e TZ=Europe/Vienna` |
+| `outcome` | `success`: every level, its report and the multi-level tables are done; `failure`: an error ended the run; `stopped`: Ctrl+C, or a plain `kill` of the step runner or of Quarto |
+| `failed_jobs` | the step that failed or was cut short and its level, for example `13_train_models (level=species)`. Three names are not steps: `step_runner (level=…)`, the step runner ended before step 01; `report (level=…)`, the steps ran but the report was not built; `cross_level_tables`, the levels ran but the multi-level tables were not written. `-` after a success |
+| `job_logs` | that step's log, `<run folder>/report_parts/<step>/output.txt`, as a path from the folder the run was started in (in the container from `/work`: `out/…`), or in full when it lies elsewhere. `-` when there is none: the step runner was killed, or the step failed before step 03 had made the run folder; the reason is then on the console only |
+| `snakemake_log` | always `-`; the column is there for Snakemake workflows that write the same table |
+
+No row is added when the wrapper stops before the first level (a wrong path, an
+`output.dir` it cannot write to, another run's lock), by a check (`--check`), or when the
+wrapper itself is killed (`docker stop`, `docker kill`, `kill`, a closed terminal). Runs
+with the same `output.dir` share the file, and a row does not name its run: give each run
+its own `output.dir` if a script reads the file. A file that cannot be written gives a note
+on the console; the run goes on.
+
 ## Metrics
 
 <figure markdown="span">
@@ -335,7 +360,7 @@ need their own `dataset.version` to keep both.
   class (<a href="#reading-the-per-class-table">Reading the per-class table</a>).</figcaption>
 </figure>
 
-**Table 15.** The scores, as named in the CSV files: nine on binary targets, three
+**Table 16.** The scores, as named in the CSV files: nine on binary targets, three
 (accuracy, balanced accuracy, log-loss) on more classes, plus fairness gaps with
 `dataset.pta` on a binary target.
 
@@ -367,7 +392,7 @@ records it. Fold scores carry a standard deviation, test sets a bootstrap 95 % i
 `per_class_recall_oof.csv` splits balanced accuracy into the per-class recalls
 (`per_class_recall_test.csv` and `per_class_recall_external.csv`: the test sets).
 
-**Table 16.** `metrics/per_class_recall_oof.csv` of the amplicon demo (PRJNA562911,
+**Table 17.** `metrics/per_class_recall_oof.csv` of the amplicon demo (PRJNA562911,
 genus), TabFlux 1.7.0.
 
 | class | n | TabPFN | Random Forest | confused_with |

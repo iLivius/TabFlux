@@ -26,8 +26,10 @@
 #      function or defer();
 #   7. same_folder();
 #   8. scripts/tabflux_run_level.R as a separate R process on toy projects
-#      (also: no arguments taken, a folder path with a space); last,
-#      prepare_render_like_session() alone in a fresh R process;
+#      (also: no arguments taken, a folder path with a space, a check that
+#      ends after step 10, the name of the running step left for the
+#      wrapper); last, prepare_render_like_session() alone in a fresh R
+#      process;
 #   9. the report template's setup chunk: its stops for helpers not found,
 #      a run folder that does not exist, and one with no report_parts/.
 #   tests/test_runner_fidelity.R checks the whole chain against a real Quarto
@@ -566,6 +568,10 @@ ok("every file in scripts/steps/ is listed", identical(sort(step_files), sort(ta
 ok("step names are NN_name, numbered 01 to 19 in run order",
    all(grepl("^[0-9]{2}_[a-z0-9_]+$", tabflux_steps)) &&
      identical(substr(tabflux_steps, 1, 2), sprintf("%02d", 1:19)))
+# A check (the wrapper's --check) must stop before the first model is fitted,
+# in step 11, and run every step before it: they need each other's objects.
+ok("a check runs the steps before feature selection, all of them and in run order",
+   identical(tabflux_check_steps, tabflux_steps[seq_len(match("11_feature_selection", tabflux_steps) - 1)]))
 
 # The step files call no local_*() function (withr, rlang) and no defer():
 # under the runner they stop with an error or undo themselves at once (see
@@ -687,7 +693,8 @@ make_toy_project <- function(flaky_figure_step = "") {
 # Start the entry point from the toy project's analysis/ folder, as the wrapper
 # does, with these environment variables set for that run only: run_dir ->
 # TABFLUX_RUN_DIR (the run folder the wrapper expects), fail_step ->
-# TOY_FAIL_STEP, workdir -> TABFLUX_WORKDIR ("" leaves a variable empty).
+# TOY_FAIL_STEP, workdir -> TABFLUX_WORKDIR, check -> TABFLUX_CHECK ("1" = a
+# check); "" leaves a variable empty.
 # By default it is started by its relative path, with no arguments; a test
 # can start it from another folder (start_folder), by another path (script,
 # e.g. its full path), or with arguments after the script (script_args).
@@ -695,7 +702,7 @@ make_toy_project <- function(flaky_figure_step = "") {
 run_entry_point <- function(root, run_dir = "", fail_step = "", workdir = "",
                             start_folder = file.path(root, "analysis"),
                             script = file.path("..", "scripts", "tabflux_run_level.R"),
-                            script_args = character()) {
+                            script_args = character(), check = "") {
   # TABFLUX_WORKDIR is empty unless a test names a folder (workdir), so that a
   # project named by the environment this test runs in plays no part. The new
   # R process reads a user .Renviron when it starts (the toy analysis/ folder
@@ -708,7 +715,7 @@ run_entry_point <- function(root, run_dir = "", fail_step = "", workdir = "",
   empty_renviron <- tempfile("Renviron_")
   file.create(empty_renviron)
   variables <- c(TABFLUX_WORKDIR = workdir, TABFLUX_RUN_DIR = run_dir, TOY_FAIL_STEP = fail_step,
-                 R_ENVIRON_USER = empty_renviron)
+                 TABFLUX_CHECK = check, R_ENVIRON_USER = empty_renviron)
   previous_values <- Sys.getenv(names(variables), unset = NA)
   do.call(Sys.setenv, as.list(variables))
   previous_folder <- setwd(start_folder)
@@ -887,6 +894,28 @@ ok("entry point: in a folder with a space, a TABFLUX_WORKDIR naming another copy
    spaced_with_workdir$status == 0 &&
      dir.exists(file.path(spaced_root, "out", "run_1", "report_parts")) &&
      !dir.exists(file.path(spaced_other_root, "out", "run_1")))
+
+# What the wrapper relies on for the outcome file: before each step the
+# runner writes the step's name into the lock folder next to the run folder,
+# if the wrapper has made one. After a failure in step 02 (no run folder yet)
+# the file must name step 02. The runs above had no lock folder: none may have
+# been made for them.
+noted_root <- make_toy_project()
+noted_run_dir <- file.path(noted_root, "out", "run_1")
+dir.create(paste0(noted_run_dir, ".lock"))
+noted_run <- run_entry_point(noted_root, run_dir = noted_run_dir, fail_step = "02_methods_and_libraries")
+ok("entry point: the step under way is named in <run folder>.lock/running_step.txt",
+   noted_run$status == 1 &&
+     identical(readLines(file.path(paste0(noted_run_dir, ".lock"), "running_step.txt")), "02_methods_and_libraries"))
+ok("entry point: without the wrapper's lock folder, none is made",
+   !dir.exists(paste0(toy_run_dir, ".lock")) && !dir.exists(paste0(early_run_dir, ".lock")))
+
+# A check (TABFLUX_CHECK=1): steps 01 to 10 and nothing after them.
+check_root <- make_toy_project()
+check_run <- run_entry_point(check_root, check = "1")
+ok("entry point: a check ends with status 0 after step 10",
+   check_run$status == 0 && any(grepl("All 10 steps finished", check_run$console, fixed = TRUE)) &&
+     setequal(list.files(file.path(check_root, "out", "run_1", "report_parts")), tabflux_steps[1:10]))
 
 # prepare_render_like_session() in a fresh R process (in this one, earlier
 # sections have already loaded knitr, and section 3 set a seed): it must draw

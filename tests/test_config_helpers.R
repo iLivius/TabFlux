@@ -47,6 +47,9 @@
 #   - check_input_record() and the helpers around it: step 03 stops a rerun
 #     into a run folder whose saved results were made from other input files
 #     or data settings, before anything in it is overwritten. Section 17.
+#   - stop_check_if_missing(): in a check (the wrapper's option --check) step
+#     02 names missing R packages instead of installing them; in a run it
+#     must not stop, because step 02 then installs them. Section 18.
 #
 # Run from the repository root (needs R with the readr, yaml and reticulate
 # packages, as in the TabFlux image; CI runs it inside the image it has just
@@ -1018,6 +1021,39 @@ unlink(file.path(run_dir, "input_record.csv"))
 ok("saved results without a record: no stop, and the record is not written (FALSE)",
    identical(check_result(run_dir, make_record(normalization = "tss_clr")), FALSE))
 unlink(record_root, recursive = TRUE)
+
+# 18. stop_check_if_missing(): missing R packages in a check. TABFLUX_CHECK=1
+#     marks a check (the wrapper sets it). "stats" comes with R; the other two
+#     names belong to no package.
+missing_message <- function(packages) {
+  tryCatch({
+    stop_check_if_missing(packages)
+    ""
+  }, error = function(e) conditionMessage(e))
+}
+check_before <- Sys.getenv("TABFLUX_CHECK", unset = NA)
+Sys.unsetenv("TABFLUX_CHECK")
+ok("in a run, a missing R package does not stop step 02 here (it installs it next)",
+   missing_message(c("stats", "noSuchPackageA")) == "")
+Sys.setenv(TABFLUX_CHECK = "1")
+ok("in a check, installed packages pass", missing_message("stats") == "")
+in_check <- missing_message(c("stats", "noSuchPackageA", "noSuchPackageB"))
+ok("in a check, the missing packages, and only those, are named, with the command that installs them",
+   grepl("R package(s) not installed: noSuchPackageA, noSuchPackageB.", in_check, fixed = TRUE) &&
+     grepl("Rscript conda/install_r_packages.R", in_check, fixed = TRUE))
+if (is.na(check_before)) Sys.unsetenv("TABFLUX_CHECK") else Sys.setenv(TABFLUX_CHECK = check_before)
+# Step 02 must call it before each place where it could install something
+# (yaml, on its first lines, is always there in a check: the wrapper needs it
+# to read the config).
+step02_lines <- readLines(file.path("scripts", "steps", "02_methods_and_libraries.R"))
+step02_code <- sub("^\\s*#.*$", "", step02_lines)   # comment lines left out
+check_calls <- grep("stop_check_if_missing(", step02_code, fixed = TRUE)
+install_calls <- grep("install.packages\\(|install_github\\(|pacman::p_load", step02_code)
+install_calls <- install_calls[!grepl('"yaml"', step02_code[install_calls], fixed = TRUE)]
+full_list_call <- grep("as.list(pkgs)", step02_code, fixed = TRUE)
+ok("step 02 tests for missing packages before its first install, and again before the full list",
+   length(check_calls) == 2 && check_calls[1] < min(install_calls) &&
+     length(full_list_call) == 1 && check_calls[2] == full_list_call - 1)
 
 # Reached only when every check above has passed.
 cat("\nAll config-helper tests passed.\n")

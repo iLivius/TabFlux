@@ -23,16 +23,23 @@
 #   The first level that fails stops the wrapper. Before the first level it
 #   stops if a requested rank names no feature, if output.dir cannot be
 #   written, or if folders an earlier run left in output.dir cannot be
-#   written.
+#   written. When it ends, it adds a row to the outcome file (below).
 # Used by: users; the container image (its default command, with
 #   config_cfmd_demo.yaml); CI (.github/workflows/ci.yml);
 #   tests/test_summary_helpers.R.
 #
-# Usage, from the project root (both arguments optional):
-#   Rscript scripts/run_multi_tax_levels.R [config.yaml] [analysis/tabflux.qmd]
+# Usage, from the project root (every argument is optional):
+#   Rscript scripts/run_multi_tax_levels.R [config.yaml] [analysis/tabflux.qmd] [--check]
 # The second argument is the report template. A notebook from TabFlux 1.6.0
 # or earlier does not belong there: it computes, so the analysis would run a
 # second time. Several levels: set dataset.tax_level: [family, genus, species].
+# --check tests a config before a long run: the stops above, then steps 01 to
+# 10 of every level (all that comes before the first model) on the real input.
+# These steps write into a temporary folder, deleted at the end, so the
+# results of earlier runs in output.dir stay as they are. (cFMD input is
+# downloaded into its cache, input.cfmd.cache_dir, where the run finds it.)
+# It ends with "Check passed" (exit status 0), or with the error on which the
+# run would stop too (exit status 1).
 #
 # Writes, in output.dir (empty = the project root). <run date> is
 # output.run_date or, when empty, the day the wrapper starts; <id>, <version>
@@ -57,6 +64,10 @@
 #     multi_tax_run_manifest.csv          where each level's files are
 #   A later run with the same date, id and version replaces these files, and
 #   one with the same version and level replaces the report (a note says so).
+#   logs/run_outcome.tsv   the outcome file: one row per run with the time it
+#                          ended, success, failure or stopped (Ctrl+C), the
+#                          step that failed and its log. Rows are only added
+#                          (add_run_outcome_row(), R/tabflux_wrapper_helpers.R)
 #   <run folder>.lock/   one per run folder while the wrapper runs (a second
 #                        run into the same folder stops); removed at the end
 # =============================================================================
@@ -65,9 +76,16 @@
 # Arguments as typed: 1 = config file (default config.yaml), 2 = report
 # template (default analysis/tabflux.qmd). The functions below find the
 # project root and turn both into full paths (config_path, qmd_path).
+# --check may stand anywhere among them; it is taken out first, so that the
+# other two keep their places. check_only: TRUE = a check (header), no run.
 args <- commandArgs(trailingOnly = TRUE)
+check_only <- "--check" %in% args
+args <- args[args != "--check"]
 config_arg <- if (length(args) >= 1) args[[1]] else "config.yaml"
 qmd_arg <- if (length(args) >= 2) args[[2]] else file.path("analysis", "tabflux.qmd")
+# The folder the command was started in: the outcome file names a failed
+# step's log relative to it (find_failed_step(), R/tabflux_wrapper_helpers.R).
+start_folder <- normalizePath(getwd(), winslash = "/")
 
 # Full path of a file named on the command line (config or report template).
 # Input: the path as typed; base_dir = the project root (find_project_root()).
@@ -300,6 +318,11 @@ source(file.path(workdir, "R", "tabflux_config_helpers.R"))
 # group-by-level table and the per-group figure at the end of this script.
 source(file.path(workdir, "R", "tabflux_summary_helpers.R"))
 
+# How a run ended and the check before a run: add_run_outcome_row(),
+# find_failed_step(), run_child_process(), nearest_existing_folder() and
+# copy_saved_results_for_check().
+source(file.path(workdir, "R", "tabflux_wrapper_helpers.R"))
+
 # Read the config and list its levels. canonical_tax_level_value() checks
 # every name before anything runs; unique() drops names that differ only in
 # case ("Genus" and "genus"), so such a level runs once.
@@ -472,11 +495,19 @@ if (!nzchar(output_dir_cfg)) {
 } else {
   output_dir <- file.path(workdir, output_dir_cfg)
 }
-dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
-if (!dir.exists(output_dir)) {
-  stop(sprintf("output.dir '%s' does not exist and could not be created.", output_dir))
+if (!check_only) {
+  dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 }
-output_dir <- normalizePath(output_dir, winslash = "/", mustWork = TRUE)
+if (!dir.exists(output_dir)) {
+  # A check creates nothing here, so the folder may be missing: enough if a
+  # run could create it, i.e. if the closest parent folder that exists can
+  # be written.
+  run_could_create_it <- check_only && file.access(nearest_existing_folder(output_dir), 2) == 0
+  if (!run_could_create_it) {
+    stop(sprintf("output.dir '%s' does not exist and could not be created.", output_dir))
+  }
+}
+output_dir <- normalizePath(output_dir, winslash = "/", mustWork = FALSE)
 # The folder must also be writable. Without this check the first write into
 # it is the lock folder below, whose dir.create() fails on a read-only folder
 # too, and the run would stop saying that another run holds the lock, which
@@ -484,7 +515,7 @@ output_dir <- normalizePath(output_dir, winslash = "/", mustWork = TRUE)
 # wrapper never reaches when this fails): file.access() mode 2 tests write
 # permission (0 = allowed) and cannot tell the causes apart, so the message
 # names them all.
-if (file.access(output_dir, 2) != 0) {
+if (dir.exists(output_dir) && file.access(output_dir, 2) != 0) {
   stop("Cannot write to the output folder '", output_dir, "' (output.dir). ",
        "It is read-only (a :ro mount, or the image's /work when output.dir is empty) ",
        "or belongs to another user. In the container set output.dir to the writable mount, ",
@@ -514,6 +545,10 @@ if (file.access(output_dir, 2) != 0) {
 # Not covered: a run ended by docker stop, docker kill or kill -9 runs no
 # more R code and leaves its locks behind; the stop message below says to
 # delete them then.
+# During the run the step runner writes the name of the step it is running
+# into the level's lock folder (running_step.txt), for the outcome file.
+# A check (--check) claims no lock, as it writes into none of these folders;
+# it stops, like a run, when another run holds one.
 run_folder_locks <- character(0)   # the lock folders THIS run created
 lock_cleanup <- new.env()          # an object whose clean-up R runs at exit
 invisible(reg.finalizer(lock_cleanup, function(e) unlink(run_folder_locks, recursive = TRUE), onexit = TRUE))
@@ -522,8 +557,12 @@ for (tax_level_j in tax_levels) {
     run_date = run_date, ds = ds, ver = ver, tax_level = tax_level_j, target = target
   ))
   lock_dir <- paste0(run_folder_j, ".lock")
-  lock_claimed <- dir.create(lock_dir, showWarnings = FALSE)
-  if (!lock_claimed) {
+  if (check_only) {
+    lock_is_free <- !dir.exists(lock_dir)
+  } else {
+    lock_is_free <- dir.create(lock_dir, showWarnings = FALSE)
+  }
+  if (!lock_is_free) {
     # Who holds it: the line the other run wrote into info.txt (below). It
     # may not have written it yet, if it started a moment ago.
     info_file <- file.path(lock_dir, "info.txt")
@@ -537,22 +576,26 @@ for (tax_level_j in tax_levels) {
          "docker kill or kill -9 leaves its lock behind), delete the folder '", basename(lock_dir),
          "' in output.dir (", output_dir, ") and start again.", call. = FALSE)
   }
+  if (check_only) next   # nothing to claim: look at the next level's lock
   run_folder_locks <- c(run_folder_locks, lock_dir)
   writeLines(sprintf("config %s, started %s, process %d", basename(config_path),
                      format(Sys.time(), "%Y-%m-%d %H:%M:%S"), Sys.getpid()),
              file.path(lock_dir, "info.txt"))
 }
 
-# The cross-level folder: created now, filled after the last level.
+# The cross-level folder: created now (not by a check), filled after the last
+# level.
 combined_dir <- file.path(output_dir, paste(run_date, ds, ver, "multi_tax_results", sep = "_"))
-dir.create(combined_dir, recursive = TRUE, showWarnings = FALSE)
+if (!check_only) {
+  dir.create(combined_dir, recursive = TRUE, showWarnings = FALSE)
+}
 # Its name has no dataset.target, so an earlier run with the same date, id
 # and version (another target, or an ordinary rerun) left its tables there.
 # Say so now, before the long child runs, while they can still be copied
 # away; they are replaced only once the last level has finished (below).
 if (file.exists(file.path(combined_dir, "multi_tax_run_manifest.csv"))) {
   message("Note: ", basename(combined_dir), " already holds the cross-level tables of an earlier run; ",
-          "this run replaces them after its last level. If they belong to a run with another ",
+          "the run replaces them after its last level. If they belong to a run with another ",
           "dataset.target, copy the folder away now.")
 }
 
@@ -604,7 +647,73 @@ if (length(unwritable_paths) > 0) {
        call. = FALSE)
 }
 
+# ── The outcome file: how the run ended ──────────────────────────────────────
+# <output.dir>/logs/run_outcome.tsv gets one row per run
+# (add_run_outcome_row(), R/tabflux_wrapper_helpers.R). The row is written in
+# one place only, a clean-up that R runs when this script ends, like the one
+# of the locks above: after the last line, after an error or after Ctrl+C.
+# It is set up here, after all the checks above: a start that one of them
+# stopped has computed nothing and adds no row.
+# run_end holds what the row will say; the code below keeps it up to date:
+#   outcome    - "failure" until the last line of this script says "success";
+#                "stopped" after Ctrl+C or a plain kill of the step runner;
+#   failed_job - the part of the run under way, which is the one that failed
+#                if the run ends there: the step runner and then the report of
+#                a level, last the cross-level tables;
+#   job_log    - the log of that part, "-" for none.
+# No row either: a check, and a wrapper that is itself killed (kill, kill -9,
+# docker stop, a closed terminal), which runs no more R code.
+outcome_file <- file.path(output_dir, "logs", "run_outcome.tsv")
+run_end <- new.env()
+run_end$outcome <- "failure"
+run_end$failed_job <- "-"
+run_end$job_log <- "-"
+write_outcome_row <- function(run_end) {
+  add_run_outcome_row(outcome_file, run_end$outcome, run_end$failed_job, run_end$job_log)
+}
+if (!check_only) {
+  invisible(reg.finalizer(run_end, write_outcome_row, onexit = TRUE))
+}
+# Ctrl+C while this script itself computes (e.g. the cross-level tables) ends
+# it as an error does. globalCallingHandlers() has R call the function given
+# here first, which notes that it was a stop. While a step or the report
+# runs, R does not see Ctrl+C: run_child_process() returns status 130 then.
+globalCallingHandlers(interrupt = function(condition) run_end$outcome <- "stopped")
+
+# An outcome file that cannot be written (e.g. another user's run made it in a
+# shared output.dir) does not stop the run, whose results do not depend on
+# it: say now that the row will be missing. Tested: the file or, when there
+# is none yet, its folder logs/.
+outcome_path <- if (file.exists(outcome_file)) outcome_file else dirname(outcome_file)
+if (file.exists(outcome_path) && file.access(outcome_path, 2) != 0) {
+  message("Note: your user cannot write to ", outcome_path, ", so the outcome of the run will ",
+          "not be recorded there. The run itself is not affected.")
+}
+
+# ── Where the steps write: output.dir, or a temporary folder in a check ──────
+# In a check, each level gets a run folder in a temporary folder, with copies
+# of what steps 01 to 10 look up from an earlier run into the real one
+# (copy_saved_results_for_check(), R/tabflux_wrapper_helpers.R), and the lock
+# folder that holds the name of the running step. R deletes its temporary
+# folder when this script ends.
+steps_output_dir <- output_dir
+if (check_only) {
+  steps_output_dir <- tempfile("tabflux_check_")
+  for (level_to_check in tax_levels) {
+    level_folder_name <- build_tax_level_save_dir(
+      run_date = run_date, ds = ds, ver = ver, tax_level = level_to_check, target = target
+    )
+    check_run_folder <- file.path(steps_output_dir, level_folder_name)
+    dir.create(paste0(check_run_folder, ".lock"), recursive = TRUE)
+    copy_saved_results_for_check(file.path(output_dir, level_folder_name), check_run_folder)
+  }
+}
+
 # Console: what is about to run.
+if (check_only) {
+  message("Check only: steps 01 to 10 of each level, in a temporary folder. Nothing is trained, ",
+          "and no earlier result is changed.")
+}
 message("Wrapper config: ", config_path)
 message("Report template: ", qmd_path)
 message("Taxonomic levels: ", paste(vapply(tax_levels, format_tax_level_label, character(1)), collapse = ", "))
@@ -634,18 +743,26 @@ config_file_stem <- substr(config_file_stem, 1, 50)
 # ── One child run per level ───────────────────────────────────────────────────
 # Each pass: write a one-level config -> run the steps -> render the report ->
 # move the HTML -> read the level's metrics into the collectors. Levels run
-# one after another; the first failure stops the wrapper.
+# one after another; the first failure stops the wrapper. In a check each
+# pass ends after the steps.
 for (i in seq_along(tax_levels)) {
   # This level as key (from tax_levels), label and slug (helpers above).
   tax_level_i <- tax_levels[[i]]
   tax_level_i_label <- format_tax_level_label(tax_level_i)
   tax_level_i_slug <- make_tax_level_slug(tax_level_i)
 
+  # For the outcome file: this level's steps are now the part under way.
+  run_end$failed_job <- sprintf("step_runner (level=%s)", tax_level_i_slug)
+
   # This level's config: the full config with this one level (step 03 stops
-  # when it finds several) and the shared run date.
+  # when it finds several) and the shared run date; in a check also the
+  # temporary output folder.
   child_config <- tabflux_config
   child_config$output$run_date <- run_date
   child_config$dataset$tax_level <- normalize_tax_level_for_config(tax_level_i)
+  if (check_only) {
+    child_config$output$dir <- steps_output_dir
+  }
 
   # Feature importance is the most expensive optional step (SHAP on TabPFN
   # costs one TabPFN call per explained sample; on the GPU workstation, TabFlux
@@ -677,11 +794,11 @@ for (i in seq_along(tax_levels)) {
   yaml::write_yaml(child_config, child_config_path)
 
   # Where this level's outputs will be, known before it runs: its run folder
-  # (output_dir + build_tax_level_save_dir()), the metrics table stacked later
-  # (performance_metrics_long.csv, written by step 17,
+  # (steps_output_dir + build_tax_level_save_dir()), the metrics table stacked
+  # later (performance_metrics_long.csv, written by step 17,
   # scripts/steps/17_save_metrics.R) and the report's file name.
   child_save_dir <- file.path(
-    output_dir,
+    steps_output_dir,
     build_tax_level_save_dir(
       run_date = run_date,
       ds = ds,
@@ -718,15 +835,17 @@ for (i in seq_along(tax_levels)) {
   # path inside this machine or container.
   if (file.exists(child_output_final)) {
     rebuild_template <- file.path("analysis", basename(qmd_path))
-    message("Note: ", child_output_filename, " already exists in output.dir; this run's report will ",
+    message("Note: ", child_output_filename, " already exists in output.dir; the run's report will ",
             "replace it. If it belongs to a run with another dataset.target or dataset.id, copy it ",
             "away now, or rebuild it later from its run folder (TABFLUX_RUN_DIR=<full path of the ",
             "run folder> quarto render ", rebuild_template, ").")
   }
 
   # Progress line: a child run can take a while.
+  what_runs <- if (check_only) "Checking the input and settings" else "Running full pipeline"
   message(sprintf(
-    "Running full pipeline for taxonomic level '%s' (%d/%d).",
+    "%s for taxonomic level '%s' (%d/%d).",
+    what_runs,
     tax_level_i_label,
     i,
     length(tax_levels)
@@ -737,12 +856,12 @@ for (i in seq_along(tax_levels)) {
   #   1. the step runner (scripts/tabflux_run_level.R): the 19 step files in
   #      one R process; each step's printed text and figures are saved in
   #      <child_save_dir>/report_parts/<step>/;
-  #   2. only when part 1 succeeded: Quarto renders the report template
-  #      (qmd_path), which shows those saved outputs.
+  #   2. only when part 1 succeeded, and never in a check: Quarto renders the
+  #      report template (qmd_path), which shows those saved outputs.
   # Why analysis/: Quarto writes the HTML and its _files/ folder there, and R
   # reads its start-up files (.Renviron, .Rprofile) first from the folder it
   # starts in, so both parts read the same ones.
-  # Settings reach both parts through four environment variables:
+  # Settings reach both parts through five environment variables:
   #   TABFLUX_CONFIG         the one-level config written above (read by
   #                          step 02)
   #   TABFLUX_WORKDIR        the project root: last fallback of step 01's
@@ -754,18 +873,22 @@ for (i in seq_along(tax_levels)) {
   #   TABFLUX_RUN_DIR        child_save_dir: the step runner stops if step 03
   #                          makes a different run folder; the report reads
   #                          report_parts/ from it
+  #   TABFLUX_CHECK          "1" in a check, else empty: the step runner then
+  #                          stops after step 10, and step 02 installs no
+  #                          R package
   # They are set in this R process, so both children inherit them.
   # system2()'s own `env =` argument is not used because on Windows it does
   # not reach Rscript or quarto (see ?system2).
   # status: the two exit codes (0 = success), $run for the steps and $render
-  # for the report (NA when the steps failed and no render was tried).
+  # for the report (NA when no render was tried: the steps failed, or a
+  # check).
   status <- local({
-    # Work in the template's folder. Keep the current folder and the four
+    # Work in the template's folder. Keep the current folder and the five
     # variables' values (NA = unset): on.exit() puts them back when this block
     # ends, also after an error.
     old_wd <- setwd(dirname(qmd_path))
     old_env <- Sys.getenv(c("TABFLUX_CONFIG", "TABFLUX_WORKDIR", "TABFLUX_NOTEBOOK_PATH",
-                            "TABFLUX_RUN_DIR"),
+                            "TABFLUX_RUN_DIR", "TABFLUX_CHECK"),
                           unset = NA)
     on.exit({
       setwd(old_wd)
@@ -779,12 +902,13 @@ for (i in seq_along(tax_levels)) {
         }
       }
     })
-    # The four variables for both child processes (list above).
+    # The five variables for both child processes (list above).
     Sys.setenv(
       TABFLUX_CONFIG = child_config_path,
       TABFLUX_WORKDIR = workdir,
       TABFLUX_NOTEBOOK_PATH = qmd_path,
-      TABFLUX_RUN_DIR = child_save_dir
+      TABFLUX_RUN_DIR = child_save_dir,
+      TABFLUX_CHECK = if (check_only) "1" else ""
     )
 
     # Part 1, the computing: every step of this level, in a new R process
@@ -793,18 +917,11 @@ for (i in seq_along(tax_levels)) {
     # console; printed text can arrive late, in bursts (run_step() in
     # R/tabflux_runner_helpers.R). Exit status 0 = every step ran; anything
     # else = the run stopped (a step failed, step 03 made a different run
-    # folder, or the run could not start), and its last lines say why.
-    # system2() passes its arguments to the shell as one line of text, so
-    # every path is quoted with shQuote(): a project folder with a space in
-    # its path (e.g. "My Projects/TabFlux") would otherwise be cut at the
-    # space, and Rscript would stop with "cannot open file" on the cut path.
+    # folder, the run could not start, or it was stopped from outside), and
+    # its last lines say why. run_child_process()
+    # (R/tabflux_wrapper_helpers.R) also tells Ctrl+C from a failure.
     step_runner_path <- file.path(workdir, "scripts", "tabflux_run_level.R")
-    run_status <- system2(
-      file.path(R.home("bin"), "Rscript"),
-      shQuote(step_runner_path),
-      stdout = "",
-      stderr = ""
-    )
+    run_status <- run_child_process(file.path(R.home("bin"), "Rscript"), step_runner_path)
 
     # Part 2, the report: only after a complete run; NA = not attempted.
     # --output names the HTML file; Quarto writes it in its start folder,
@@ -823,25 +940,25 @@ for (i in seq_along(tax_levels)) {
     # an error, with its <copy name>_files/ folder: the shipped template
     # packs everything into the HTML and Quarto removes that folder itself,
     # but a template without embed-resources would leave one per run (its
-    # HTML, moved to output.dir below, cannot use it there anyway). A Quarto
-    # error message names the copy; its line numbers are those of the
-    # template.
+    # HTML, moved to output.dir below, cannot use it there anyway). Also
+    # deleted: <copy name>.rmarkdown, which Quarto leaves behind when Ctrl+C
+    # ends the render. A Quarto error message names the copy; its line numbers
+    # are those of the template.
     render_status <- NA
-    if (identical(run_status, 0L)) {
+    if (identical(run_status, 0L) && !check_only) {
+      run_end$failed_job <- sprintf("report (level=%s)", tax_level_i_slug)
       template_stem <- tools::file_path_sans_ext(basename(qmd_path))
       render_copy <- tempfile(pattern = paste0(template_stem, "_render_"),
                               tmpdir = dirname(qmd_path), fileext = ".qmd")
-      render_copy_files <- paste0(tools::file_path_sans_ext(render_copy), "_files")
+      render_copy_files <- paste0(tools::file_path_sans_ext(render_copy), c("_files", ".rmarkdown"))
       if (!file.copy(qmd_path, render_copy)) {
         stop("Could not copy the report template to ", render_copy,
              ": the folder of the report template must be writable.", call. = FALSE)
       }
       on.exit(unlink(c(render_copy, render_copy_files), recursive = TRUE), add = TRUE)
-      render_status <- system2(
+      render_status <- run_child_process(
         quarto_bin,
-        args = c("render", shQuote(render_copy), "--output", shQuote(child_output_filename)),
-        stdout = "",
-        stderr = ""
+        c("render", render_copy, "--output", child_output_filename)
       )
     }
 
@@ -850,15 +967,18 @@ for (i in seq_along(tax_levels)) {
 
   # Stop at the first failed level, so the cross-level tables never mix
   # finished and unfinished levels (earlier levels keep their run folders and
-  # reports). One message per part:
-  #   "Child run failed": the step runner stopped. Its last lines, just above,
-  #     say why: a step's code or figures failed, step 03 made a different run
-  #     folder from child_save_dir, or the runner could not start (e.g. the
-  #     evaluate or knitr package is missing). A step that failed after step
-  #     03 had made the run folder saved its output, error included, in
-  #     report_parts/<step>/output.txt; an earlier failure saved nothing (a
-  #     report_parts/ folder already there is from an earlier run). No report.
-  #     Not so when the step runner was killed from outside (status 137 or 9,
+  # reports). One message per case:
+  #   "Run stopped" ("Check stopped" in a check): someone stopped it, with
+  #     Ctrl+C or a plain kill.
+  #   "Child run failed" ("Check failed" in a check): the step runner stopped.
+  #     Its last lines, just above, say why: a step's code or figures failed,
+  #     step 03 made a different run folder from child_save_dir, or the runner
+  #     could not start (e.g. the evaluate or knitr package is missing). A
+  #     step that failed after step 03 had made the run folder saved its
+  #     output, error included, in report_parts/<step>/output.txt; an earlier
+  #     failure saved nothing (a report_parts/ folder already there is from an
+  #     earlier run). No report.
+  #     Not so when the step runner was killed from outside (status 137,
   #     below): it could print nothing, and the second line of the message
   #     says what that usually means instead.
   #   "Child render failed": every step ran, but Quarto could not build the
@@ -866,19 +986,28 @@ for (i in seq_along(tax_levels)) {
   #     the report can be rebuilt without computing, from the project root:
   #       TABFLUX_RUN_DIR=<full path of the run folder> \
   #         quarto render analysis/tabflux.qmd
+  # First, for the outcome file: the step that was running and its log.
   if (!identical(status$run, 0L)) {
-    # Status 137 (= 128 + 9) or 9: something outside stopped the step runner
-    # with signal 9 (SIGKILL, a stop the process cannot catch), so it could
-    # not print a reason itself. Which of the two numbers depends on the
-    # shell system2() starts: one that waits for Rscript (dash, the /bin/sh of
-    # the image) prints "Killed" and gives 137; one that hands over to
-    # Rscript directly gives 9. The step runner itself only ever stops with
-    # status 1, so neither number comes from a failed step. The usual sender
-    # is the system's out-of-memory killer: the step runner plus its worker R
-    # processes (each with its own copy of the data) needed more memory than
-    # the machine, Docker or the job scheduler allows. docker stop or a job's
-    # time limit also give 137.
-    if (status$run %in% c(9L, 137L)) {
+    failed <- find_failed_step(child_save_dir, start_folder)
+    run_end$failed_job <- sprintf("%s (level=%s)", failed$step, tax_level_i_slug)
+    run_end$job_log <- failed$log
+  }
+  # Status 130 = Ctrl+C, 143 = a plain kill, of the step runner or of Quarto
+  # (run_child_process(), R/tabflux_wrapper_helpers.R).
+  if (any(c(status$run, status$render) %in% c(130L, 143L))) {
+    run_end$outcome <- "stopped"
+    what_stopped <- if (check_only) "Check" else "Run"
+    stop(what_stopped, " stopped by Ctrl+C or kill at ", run_end$failed_job, ".", call. = FALSE)
+  }
+  if (!identical(status$run, 0L)) {
+    # Status 137 (= 128 + 9): something outside stopped the step runner with
+    # signal 9 (SIGKILL, a stop the process cannot catch), so it could not
+    # print a reason itself. A failed step gives status 1, never this number.
+    # The usual sender is the system's out-of-memory killer: the step runner
+    # plus its worker R processes (each with its own copy of the data) needed
+    # more memory than the machine, Docker or the job scheduler allows. docker
+    # stop or a job's time limit also give 137.
+    if (identical(status$run, 137L)) {
       failure_explanation <- paste0(
         "Status ", status$run, " means the step runner was killed from outside, most often ",
         "by the system for lack of memory (docker stop or a job's time limit also do this). ",
@@ -888,16 +1017,24 @@ for (i in seq_along(tax_levels)) {
         "or run with more memory (Docker Desktop: Settings > Resources; raise any ",
         "docker --memory or job scheduler limit)."
       )
+    } else if (check_only) {
+      failure_explanation <- paste0(
+        "Its last lines above say why. A file they name in the check's temporary folder ",
+        "is deleted now."
+      )
     } else {
       failure_explanation <-
         "Its last lines above say why and, when the failed step's output was saved, where."
     }
+    what_failed <- if (check_only) "Check" else "Child run"
     stop(
-      sprintf("Child run failed for taxonomic level '%s': the step runner stopped with status %s.\n",
-              tax_level_i_label, status$run),
+      sprintf("%s failed for taxonomic level '%s': the step runner stopped with status %s.\n",
+              what_failed, tax_level_i_label, status$run),
       failure_explanation
     )
   }
+  # A check ends here for this level: no report, no metrics.
+  if (check_only) next
   if (!identical(status$render, 0L)) {
     stop(sprintf("Child render failed for taxonomic level '%s'.", tax_level_i_label))
   }
@@ -967,7 +1104,18 @@ for (i in seq_along(tax_levels)) {
   )
 }
 
+# A check is over: steps 01 to 10 of every level ran. quit() ends the script
+# here, before the cross-level tables.
+if (check_only) {
+  message("Check passed: steps 01 to 10 ran for every taxonomic level. Not tested: the training ",
+          "and all that follows it (steps 11 to 19), its memory and time, and the report.")
+  quit(save = "no", status = 0)
+}
+
 # ── Cross-level tables ────────────────────────────────────────────────────────
+# For the outcome file: the part now under way.
+run_end$failed_job <- "cross_level_tables"
+
 # Stack the per-level tables into one long table, one row per level x method
 # x data split x metric (columns tax_level, tax_level_key, data_split, target,
 # n_samples, n_features, method, learner_id, metric, value, sd, ci_low,
@@ -1112,3 +1260,8 @@ if (!is.null(lodo_metrics_all)) {
 message("Saved combined metrics to: ", combined_metrics_path)
 message("Saved run manifest to: ", manifest_path)
 print(performance_metrics_all_tax_levels)
+
+# Nothing is left to do: the row that the clean-up now adds to the outcome
+# file says "success".
+run_end$outcome <- "success"
+run_end$failed_job <- "-"

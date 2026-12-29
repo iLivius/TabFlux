@@ -4,6 +4,25 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
 
 ## Unreleased
 
+- **New: an outcome file says how each run ended.** Until now only the console said
+  whether a run had finished and, if not, which step had stopped it. The wrapper now adds
+  one row per run to `logs/run_outcome.tsv` in `output.dir`: the time the run ended,
+  `success`, `failure` or `stopped` (Ctrl+C), the step and level that failed, for example
+  `13_train_models (level=species)`, and the path of that step's log. Earlier rows stay.
+  A run whose wrapper is itself killed (`docker stop`, `docker kill`, `kill`) adds no row.
+  See *The outcome file* on the documentation page *Output files*.
+- **New: `--check` tests a config and the input files without training a model.**
+  `Rscript scripts/run_multi_tax_levels.R config.yaml --check` makes the wrapper's own
+  checks, then runs steps 01 to 10 of every level, all that comes before the first model.
+  It ends with `Check passed`, or with the message on which the run would stop. The steps
+  write into a temporary folder, so `output.dir` and the results of earlier runs stay as
+  they are; a rerun that would stop because its settings or input changed is found too. A
+  check installs no R package, it names the missing ones.
+- **Ctrl+C is reported as a stop, not as a failure.** A run stopped with Ctrl+C ended with
+  `Child run failed …`, like a run whose step had failed. It now ends with
+  `Run stopped by Ctrl+C or kill at <step> (level=<level>).` (Linux, macOS and the
+  container; not on Windows without the container). A step runner killed for lack of
+  memory now always gives status 137; on some systems it gave 9.
 - **Fixed: a cFMD run could read an input file that another run was still writing.** Step
   03 writes the three files built from a cFMD release again at every start. Two runs with
   the same datasets and cache folder could meet there, and one could read a file cut

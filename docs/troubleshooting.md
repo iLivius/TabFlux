@@ -24,9 +24,9 @@ than reuse results made from other input, on other folds or with the other desig
 
 ## A taxonomic level stops
 
-**Table 1.** The six places where a run can stop, in run order: the wrapper, the step
-runner that runs the 19 step files of a level, or the Quarto render
-([How a run flows](workflow/structure.md#how-a-run-flows)).
+**Table 1.** Where a run can stop: six places in run order (the wrapper, the step runner
+that runs the 19 step files of a level, the Quarto render;
+[How a run flows](workflow/structure.md#how-a-run-flows)), and a stop by hand at any time.
 
 | No. | where it stops | last lines on the console | what is saved | what to do |
 |---:|---|---|---|---|
@@ -34,15 +34,19 @@ runner that runs the 19 step files of a level, or the Quarto render
 | 2 | the step runner's start, or steps 01–03 before the run folder exists | `The run stopped: The step runner needs the R package '…'`, `Could not find the TabFlux folder from '…'`, or `Step <step> failed: <message>` | nothing; a `report_parts/` folder already there is from an earlier run | install the package (the image and `conda/install_r_packages.R` have it); for the folder, start in `analysis/` or the project folder, or set `TABFLUX_WORKDIR`; otherwise Table 2 |
 | 3 | step 03's check of the run folder | `The run stopped: Step 03 made a different run folder from the one the wrapper expects.`, then both paths | nothing | the part of the paths that differs (output folder, date, id, version, target or level) points to the setting; remove any `TABFLUX_CONFIG` or `TABFLUX_RUN_DIR` line from `.Renviron` files |
 | 4 | a step from the end of step 03 to step 19 | `Step <step> failed: <message>`, `Its output is in <run folder>/report_parts/<step>/output.txt`, `Run folder: <run folder>` | the failed step's `output.txt` (printed text, messages, warnings, the error) and every earlier step's output | the section that quotes the message |
-| 5 | any step: the step runner killed from outside (`… with status 137.` or `… with status 9.`) | the last `== Step <step> started` line, then `Status 137 means the step runner was killed from outside, …` | the output of every step finished after the run folder was made | most often lack of memory (`docker stop` or a job's time limit do the same): lower `execution.num_jobs` or `execution.num_threads`, or add memory ([Memory, workers and run time](#memory-workers-and-run-time)); a rerun reuses the saved tunings and fold predictions. After `docker stop` or a time limit, the lock stays (`Another TabFlux run …`, Table 2) |
+| 5 | any step: the step runner killed from outside (`… with status 137.`) | the last `== Step <step> started` line, then `Status 137 means the step runner was killed from outside, …` | the output of every step finished after the run folder was made | most often lack of memory (`docker stop` or a job's time limit do the same): lower `execution.num_jobs` or `execution.num_threads`, or add memory ([Memory, workers and run time](#memory-workers-and-run-time)); a rerun reuses the saved tunings and fold predictions. After `docker stop` or a time limit, the lock stays (`Another TabFlux run …`, Table 2) |
 | 6 | the Quarto render, or the copy of the report into the output folder | Quarto's own error, then `Child render failed for taxonomic level '…'`; or `Could not write the report to …` | every step | fix the cause (Quarto's error, a full disk), then [rebuild the report](getting-started/interactive.md#rebuild-the-report) |
+| 7 | any step or the render: Ctrl+C, or a plain `kill` of the step runner or Quarto | `Run stopped by Ctrl+C or kill at <step> (level=<level>).` | the output of every finished step, the finished tunings and fold predictions | start it again: a rerun reuses them ([What a rerun reuses](reference/output.md#what-a-rerun-reuses)) |
 
 Places 2 to 5 end with
 `Child run failed for taxonomic level '…': the step runner stopped with status …`;
 `… with status 1.` (places 2 to 4) goes on
 `Its last lines above say why and, when the failed step's output was saved, where.` Any
 stop ends the wrapper: no report for the level, no later levels, no update of the
-multi-level folder. A step that failed after step 03 ends like this:
+multi-level folder. `logs/run_outcome.tsv` in the output folder names the step and its log
+([The outcome file](reference/output.md#the-outcome-file)). In a check (`--check`), the
+last message starts with `Check failed` instead of `Child run failed`. A step that failed
+after step 03 ends like this:
 
 ```text
 == Step 13_train_models started
@@ -51,6 +55,10 @@ Step 13_train_models failed: <message>
 Its output is in <run folder>/report_parts/13_train_models/output.txt
 Run folder: <run folder>
 ```
+
+**Ctrl+C has no effect in a container** started without `-it`, as in the commands of this
+manual. Add `-it` to `docker run` to stop a run with Ctrl+C. `docker stop` ends it too, but
+adds no row to `logs/run_outcome.tsv` and leaves the lock (`Another TabFlux run …`, Table 2).
 
 To list every warning of a run: `grep -h "Warning:" <run folder>/report_parts/*/output.txt`
 (TabFlux's and R's warnings both start with `Warning: ` there).
@@ -84,6 +92,7 @@ then step 02); a number = the step; step runner = while it saves a step's output
 | `Cannot write to the run folder '…'.` | 03, step runner | the run folder, or a step's folder in it, owned by root | [below](#container-outputs-are-owned-by-root) |
 | `This run must write into folders or files that an earlier run left in output.dir …` | wrapper | owned by root or read-only; up to five listed; no level was run | [below](#container-outputs-are-owned-by-root), or delete them |
 | `Another TabFlux run is using the run folder '…' (…)` | wrapper | a second run with the same date, id, version, target and level (the brackets give its config, start time and process), or a lock left by `docker stop`, `docker kill` or `kill -9` | wait, or a new `dataset.version` (quoted, for example `"2"`); with no other run active, delete `<run folder>.lock` in the output folder |
+| `Note: your user cannot write to …, so the outcome of the run will not be recorded there. …` / `Note: the outcome of this run (…) could not be added to …` | wrapper | a note, the run is not affected: `logs/` or `logs/run_outcome.tsv` in the output folder belongs to another user, or the disk is full | nothing, or [give it back to your user](#container-outputs-are-owned-by-root) |
 | `Config keys not recognised and ignored …` | config | a warning: a misspelt or misplaced key is ignored, so its setting keeps the default; the closest known key is suggested | correct the key |
 | `'…' in the config must be a block of settings …` | config | a block such as `execution:` given as a value or a list | the block's name on its own line, its keys indented below |
 | `… must be true or false (got '…').` | config | an on/off key with another value, such as `yes` in quotes | `true` or `false` |
@@ -91,6 +100,7 @@ then step 02); a number = the step; step runner = while it saves a step's output
 | `dataset.… '…' may contain only letters, digits, '.', '_' and '-' …` | config | a space, bracket or slash in `dataset.id` or `dataset.version` | for example `run-2` |
 | `methods.pick is empty: …` / `Unknown methods: …` | 02 | no learner, or an unknown name (for example the old `methods.pick: all`) | list the learners by name |
 | `Conflict: 'mlp' (mlr3torch) and 'tabpfn' (reticulate/Conda) cannot run in the same R session.` | 02 | both picked (`pick_method` = `methods.pick`) | two configs |
+| `R package(s) not installed: …. A check installs nothing; …` | 02 | a check (`--check`) without all R packages; a run would try to install them | `Rscript conda/install_r_packages.R` |
 | `'mlp' needs the libtorch backend, which is not installed.` | 02 | torch without libtorch | the install command in the message, or drop `mlp` |
 | `… must be a whole number of 1 or more (got '…').` | 03 | another value for `execution.num_threads`, `num_jobs` or an `importance` SHAP count (`shap_max_rows`, `shap_sample_size`, their `tabpfn_` forms) | a whole number (`num_threads`, `num_jobs` also `auto`); to explain every sample, a `shap_max_rows` at least the number of training samples |
 | `execution.future_globals_max_gb must be a plain number of GB …` | 03 | a unit (`8GB`) or text | a number such as `8`; `.inf` = no limit |
@@ -198,6 +208,7 @@ conda, both, or steps run by hand) on which each appears. Step 02's output is
 | `TabPFN failed (train): <other error>`, `TabPFN failed (predict): …`, `TabPFN returned no probabilities for some samples (NaN).` | both | TabPFN's error (after the colon), or no answer for some samples; the step stops, in a new run usually step 13 | fix the cause and run again. With `learner_fallback: true` the stand-in answers instead (after NaN, for every sample of that prediction): after the fix, rerun in a new run folder ([The majority-class stand-in](#the-majority-class-stand-in)) |
 | `TabPFN Python not found at '…', …` | conda | the path tried does not exist; the message names the setting that chose it (`runtime.tabpfn.python`, `TABPFN_PYTHON`, or `runtime.tabpfn.env_name` with the conda root) | as the message says; order and defaults: [Configuration](reference/configuration.md#runtimetabpfn) |
 | `Python '…' failed the TabPFN import check: …` | conda | a missing package, or, with `Check runtime.tabpfn.model_version …`, a wrong version name | complete the environment, or quote the version (`"v3.5"`); a `libmkl` file named: next row |
+| `… undefined symbol: XML_SetHashSalt16Bytes` (in the import check) | conda | the R environment is older than TabPFN's: R has loaded its own `libexpat`, which lacks a function TabPFN's Python needs | create the R environment again ([Conda](getting-started/installation.md#conda)) |
 | `libmkl_*.so` not found | conda, v2.5 environment | its conda-forge PyTorch finds MKL only through `LD_LIBRARY_PATH`, which the wrapper sets | for a run by hand, first `export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$(conda info --base)/envs/tabflux-tabpfn-gpu/lib"` in the shell that starts R or the editor; a rebuilt report needs none |
 | `TabPFN model version '…' … has no 'v'; using 'v…'.` | both | a note | write it in quotes with the `v` |
 | `reticulate is already initialized to '…' instead of '…'.` / `reticulate bound to '…' instead of '…'.` | steps run by hand | this R process already runs another Python | restart R, run again from step 01 ([When something goes wrong](getting-started/interactive.md#when-something-goes-wrong)) |
@@ -349,7 +360,7 @@ the same for balanced accuracy. Read the pooled scores in `metrics/oof_metrics.c
 Each worker is a separate R process with its own copy of the data, so memory grows with
 their number ([Parallelism](workflow/learners.md#parallelism)).
 
-**A run killed for lack of memory** (status 137 or 9, Table 1) — lower
+**A run killed for lack of memory** (status 137, Table 1) — lower
 `execution.num_jobs` (tuning workers, steps 13 and 14) or `execution.num_threads`
 (feature-importance workers, step 19), or add memory (Docker Desktop: Settings >
 Resources; raise a `docker --memory` or job scheduler limit). A single killed worker gives an

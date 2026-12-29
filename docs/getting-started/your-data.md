@@ -125,7 +125,8 @@ first seconds, steps 05–08 before any tuning). Messages and fixes:
 | values | no negative values (log or CLR values) | 07–08 |
 
 The wrapper checks the four taxon-table rules once more before any level runs, so a list of
-levels stops before the first one.
+levels stops before the first one. To test all rules without training a model, start the
+wrapper with `--check` ([Running on your own data](quick-start.md#running-on-your-own-data)).
 
 **Table 5.** What TabFlux removes or changes without stopping, and the report line saying so
 (in the step's section). Demo values, where the demos had any: amplicon demo (PRJNA562911,

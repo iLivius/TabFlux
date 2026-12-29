@@ -116,10 +116,11 @@ label(ax, 0.75, 5.89, "One-level config", size=BODY, weight="bold")
 label(ax, 0.75, 5.59, "<config>_<level>.yaml", size=NOTE, color=INK)
 label(ax, 0.75, 5.34, "temporary file", size=NOTE, color=MUTED)
 
-# C2. How the children learn what to do. The wrapper sets four environment
+# C2. How the children learn what to do. The wrapper sets five environment
 # variables (TABFLUX_CONFIG, TABFLUX_WORKDIR, TABFLUX_NOTEBOOK_PATH,
-# TABFLUX_RUN_DIR) before it starts each child. The names are too wide for
-# this column, so the figure caption lists them and the drawing says it in words.
+# TABFLUX_RUN_DIR, TABFLUX_CHECK) before it starts each child. The names are too
+# wide for this column, so the drawing says it in words; the text below the
+# figure on the page links to the list.
 label(ax, 0.6, 4.85, "the wrapper passes both", size=NOTE, color=MUTED)
 label(ax, 0.6, 4.60, "children the config and", size=NOTE, color=MUTED)
 label(ax, 0.6, 4.35, "the run folder’s path", size=NOTE, color=MUTED)

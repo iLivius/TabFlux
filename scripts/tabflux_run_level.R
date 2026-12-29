@@ -32,12 +32,16 @@
 #                          root from its folder upward
 #   TABFLUX_RUN_DIR        run folder the wrapper expects; the run stops if
 #                          step 03 makes a different one (unset: no check)
+#   TABFLUX_CHECK          "1" = a check (the wrapper's option --check): only
+#                          steps 01 to 10 run, and step 02 installs nothing
 # Writes: <run folder>/report_parts/<step>/ for every step it ran, a failed
 #   one included, once step 03 has made the run folder and it matches
 #   TABFLUX_RUN_DIR (when set): output.rds (read by the report), output.txt
 #   (readable log, messages and warnings included) and fig_01.png,
 #   fig_02.png, ... An older report_parts/ in that run folder is removed
-#   first. Everything else in the run folder comes from the steps.
+#   first. Everything else in the run folder comes from the steps. Also, while
+#   the wrapper runs, the name of the step under way in
+#   <run folder>.lock/running_step.txt.
 # Exit status: 0 = every step ran; 1 = the run stopped, and the last lines it
 #   printed say why (see the end of this file).
 # =============================================================================
@@ -147,13 +151,20 @@ local({
   sys.source(file.path(project_root, "R", "tabflux_config_helpers.R"), envir = runner)
   sys.source(file.path(project_root, "R", "tabflux_runner_helpers.R"), envir = runner)
 
+  # Which steps: all 19, or only the first ten in a check (tabflux_steps and
+  # tabflux_check_steps, R/tabflux_runner_helpers.R).
+  steps_to_run <- runner$tabflux_steps
+  if (identical(Sys.getenv("TABFLUX_CHECK"), "1")) {
+    steps_to_run <- runner$tabflux_check_steps
+  }
+
   # Run the steps. A failing step is handled inside run_level(), which prints
   # "Step <step> failed: <message>" and returns FALSE. An error that reaches
   # the tryCatch() here means the run could not go on (e.g. step 03 made a
   # different run folder from TABFLUX_RUN_DIR, or the evaluate or knitr
   # package is missing); it is printed and counts as a failure.
   every_step_ran <- tryCatch(
-    runner$run_level(project_root),
+    runner$run_level(project_root, steps = steps_to_run),
     error = function(e) {
       cat("The run stopped: ", conditionMessage(e), "\n", sep = "", file = stderr())
       FALSE

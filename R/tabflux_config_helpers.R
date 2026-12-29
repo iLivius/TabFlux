@@ -39,6 +39,8 @@
 #   write_complete_file()      - save under a temporary name, check, rename
 #   check_input_record()       - stop a rerun into a run folder made from other
 #                                input files or settings (step 03)
+#   stop_check_if_missing()    - in a check, stop on missing R packages instead
+#                                of installing them (step 02)
 # =============================================================================
 
 # The built-in default of every config key, in the sections and nesting of
@@ -1202,6 +1204,37 @@ report_warning <- function(..., call. = FALSE) {
 }
 
 
+# ── R packages in a check ─────────────────────────────────────────────────────
+
+# In a check (the wrapper's option --check, which sets TABFLUX_CHECK=1), stop
+# and name the R packages that are not installed.
+# Why: step 02 installs what is missing, which suits a run. A check has to
+#   leave the machine as it is and end within seconds, so there it only says
+#   what is missing.
+# Input:  packages - package names.
+# Output: nothing. In a run it does nothing; in a check it stops when a
+#   package is missing. system.file() gives "" for a package that is not
+#   installed, and does not load the others.
+# Used by: step 02, before it installs anything.
+stop_check_if_missing <- function(packages) {
+  if (!identical(Sys.getenv("TABFLUX_CHECK"), "1")) {
+    return(invisible(NULL))
+  }
+  missing_packages <- character(0)
+  for (package in packages) {
+    if (!nzchar(system.file(package = package))) {
+      missing_packages <- c(missing_packages, package)
+    }
+  }
+  if (length(missing_packages) > 0) {
+    stop("R package(s) not installed: ", paste(missing_packages, collapse = ", "),
+         ". A check installs nothing; a run would try to install them. To install them now: ",
+         "Rscript conda/install_r_packages.R (see the installation page).", call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+
 # ── Saving files that a later run reads back ──────────────────────────────────
 
 # Save a file that a rerun reads back, so that it is never found cut short:
@@ -1229,10 +1262,10 @@ report_warning <- function(..., call. = FALSE) {
 # Used by: train_methods(), start_stand_in_record() and record_stand_in()
 #   (R/tabflux_training_helpers.R); run_outer_evaluation()
 #   (R/tabflux_evaluation_helpers.R); cfmd_prepare_inputs()
-#   (R/tabflux_cfmd_helpers.R); step 19 (the SHAP values); the step runner's
-#   save_step_output() (R/tabflux_runner_helpers.R), for each step's
-#   report_parts/<step>/output.rds (read by the report) and output.txt (the
-#   step's log).
+#   (R/tabflux_cfmd_helpers.R), also for the three input files it makes; step
+#   19 (the SHAP values); the step runner's save_step_output()
+#   (R/tabflux_runner_helpers.R), for each step's report_parts/<step>/
+#   output.rds (read by the report) and output.txt (the step's log).
 write_complete_file <- function(writer, object, file, ...) {
   # Temporary name "<file>.partial-<process id>-<random part>", in the same
   # folder: a rename within one folder cannot stop halfway. The process id

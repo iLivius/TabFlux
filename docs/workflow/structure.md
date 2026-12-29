@@ -65,13 +65,13 @@ Entries marked `●` are also copied into the container image, under `/work`.
 ├── config_cfmd_demo.yaml          ●  # the container default: an 18-dataset, 891-sample slice of the category run
 ├── config_cfmd_category.yaml      ●  # the public multi-class run: food category, grouped CV
 ├── config_metaflux_demo.yaml      ●  # the amplicon demo: healthy vs diseased field pea; tables in tests/data/
-├── R/                             ●  # 11 helper files: the functions the steps call (Table 2)
+├── R/                             ●  # 12 helper files: the functions the steps and the wrapper call (Table 2)
 ├── scripts/                       ●
 │   ├── run_multi_tax_levels.R        # the wrapper: per level, the steps, then the report; stacks the metrics
 │   ├── tabflux_run_level.R           # the step runner: the 19 steps of one taxonomic level in one R process
 │   ├── steps/                        # the analysis: 01_project_setup.R … 19_feature_importance.R
 │   └── make_cfmd_comparison.R        # the learner-comparison tables and figures, from a run folder
-├── tests/                         ●  # 13 plain-script tests: Rscript tests/test_<name>.R; CI runs them in the image
+├── tests/                         ●  # 14 plain-script tests: Rscript tests/test_<name>.R; CI runs them in the image
 │   └── data/metaflux_PRJNA562911/    # the amplicon demo's input tables
 ├── conda/                         ●  # workstation environments; the image build uses install_r_packages.R and python_constraints.txt
 ├── README.md, CHANGELOG.md, CITATION.cff, LICENSE, NOTICE ●  # overview, releases, citation, licence
@@ -85,12 +85,12 @@ Entries marked `●` are also copied into the container image, under `/work`.
 └── input/                            # your input files; only input/README.md is tracked in git, the image has an empty /work/input
 ```
 
-Twelve of the 13 test files cover the helper files (Table 2); `tests/test_preprocess_steps.R`
+Thirteen of the 14 test files cover the helper files (Table 2); `tests/test_preprocess_steps.R`
 runs step files 06 and 08 on toy tables.
 
-**Table 2.** The eleven helper files in `R/`: what each holds, which steps call it, and
-which test in `tests/` covers it. Step 02 loads every helper file except the runner's,
-which the step runner and the report template load.
+**Table 2.** The twelve helper files in `R/`: what each holds, which steps call it, and
+which test in `tests/` covers it. Step 02 loads every helper file except the last two: the
+step runner and the report template load the runner's, the wrapper its own.
 
 | file | what it holds | called from | tested by |
 |---|---|---|---|
@@ -105,6 +105,7 @@ which the step runner and the report template load.
 | `tabflux_figure_helpers.R` | PNG and SVG copies of the report figures; the per-class SHAP figure; the ordination plots | steps 03 (ordination settings), 07, 12, 14, 15, 19 | `test_figure_helpers.R` |
 | `tabflux_summary_helpers.R` | the wrapper's group × rank table and figure; the chance line and fold labels of step 14's per-group figure | the wrapper; step 14 | `test_summary_helpers.R` |
 | `tabflux_runner_helpers.R` | runs the steps, records what they print and draw, lays it out in the report | the step runner, the report template | `test_runner_helpers.R`, `test_runner_fidelity.R` |
+| `tabflux_wrapper_helpers.R` | how a run ended: Ctrl+C or a failure, the failed step and its log, the outcome file; what `--check` copies from an earlier run | the wrapper | `test_wrapper_helpers.R`, `test_summary_helpers.R` |
 
 ## The 19 steps
 
@@ -175,7 +176,7 @@ the other:
    ([Pimentel et al. 2019](https://doi.org/10.1109/MSR.2019.00077)). The HTML report
    then moves next to the run folder, titled as the step 04 row of Table 4 says.
 
-The wrapper passes its settings through four environment variables
+The wrapper passes its settings through five environment variables
 ([Environment variables](../reference/configuration.md#environment-variables)); the step
 runner takes no command-line arguments
 ([Run it step by step](../getting-started/interactive.md)). For a level left out of a
@@ -190,29 +191,38 @@ container, that `output.dir` does not start with `~`. It claims each run folder 
 lock, so a second run into the same folder stops before step 01, and it says when it
 will replace an earlier report or cross-level tables.
 
+With `--check` it makes the same checks, then runs only steps 01 to 10 of each level, all
+that comes before the first model. The steps write into a temporary folder, which gets
+copies of the settings and tunings an earlier run saved in the run folder, so a rerun that
+would stop on them stops here too. A check claims no lock and changes nothing in
+`output.dir` ([Running on your own data](../getting-started/quick-start.md#running-on-your-own-data)).
+
 The wrapper stops at the first level that fails, and that level gets no report:
 
 - a failed step: the step runner names the step and, if step 03 had already made the
   run folder, where that step's output was saved; the wrapper stops with a failed child
   run;
-- a run stopped from outside, for example by the system when memory runs out: a message
-  of its own;
+- a run stopped from outside, by the system when memory runs out or by you with Ctrl+C: a
+  message of its own;
 - a failed Quarto build after all steps ran: the wrapper stops with a failed child
   render; every step's output is kept, so the report can be
   [rebuilt without computing](../getting-started/interactive.md#rebuild-the-report).
 
 [Troubleshooting](../troubleshooting.md#a-taxonomic-level-stops) quotes the messages
 with causes and fixes. When every level has run, the wrapper stacks the per-level metric
-tables and, with a grouping column, writes the group × rank table and figure.
+tables and, with a grouping column, writes the group × rank table and figure. Whichever way
+the run ended, it then adds a row to `logs/run_outcome.tsv` in `output.dir`: the time, the
+outcome and, after a failure, the step and its log
+([The outcome file](../reference/output.md#the-outcome-file)).
 
 Each child run writes one run folder, made by step 03, in `output.dir` (the project root
 when empty; in the container set `/work/out`, as the three shipped configs do);
 [Output files](../reference/output.md#the-run-folder) gives its name pattern and
-contents. Both arguments of the wrapper are optional, the configuration file first, the
-report template second:
+contents. All arguments of the wrapper are optional, the configuration file first, the
+report template second; `--check` can stand anywhere:
 
 ```bash
-Rscript scripts/run_multi_tax_levels.R [config.yaml] [analysis/tabflux.qmd]
+Rscript scripts/run_multi_tax_levels.R [config.yaml] [analysis/tabflux.qmd] [--check]
 ```
 
 !!! warning "Do not pass a 1.6.0 notebook"

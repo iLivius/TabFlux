@@ -241,6 +241,21 @@ docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 | report only | `TABFLUX_RUN_DIR="<full path of the run folder>" quarto render analysis/tabflux.qmd` ([rebuild the report](interactive.md#rebuild-the-report)) | `analysis/tabflux.html`, from what that run saved; nothing is recomputed |
 | step by step | the 19 files of `scripts/steps/` in order, in one R session of an editor with the `tabflux-r` environment ([step by step](interactive.md#rstudio-rstudio-server-positron)) | objects in R and the run folder; no report |
 
+**Check before a long run.** The levels run one after another, so a problem in the last one
+can show up only after hours of training. To test the config and your files first, add
+`--check` to the wrapper's command, in the container or on a workstation:
+
+```bash
+Rscript scripts/run_multi_tax_levels.R config.yaml --check
+```
+
+The check runs steps 01 to 10 of every level on your files, all that comes before the first
+model, and ends with `Check passed` or with the message on which the run would stop
+([Troubleshooting](../troubleshooting.md#the-run-stops-at-the-start)). The amplicon demo's
+check takes 15 s. The steps write into a temporary folder: `output.dir` and the results of
+earlier runs stay as they are. cFMD downloads go into their cache, where the run finds them.
+Not tested: the training, its memory and time, and the report.
+
 To run the steps by hand on the image's software, use VS Code's dev container
 ([step by step](interactive.md#vs-code-in-the-container)).
 

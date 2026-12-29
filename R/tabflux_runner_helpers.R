@@ -75,6 +75,13 @@ tabflux_steps <- c(
   "19_feature_importance"
 )
 
+# The steps a check runs (the wrapper's option --check, TABFLUX_CHECK=1): 01
+# to 10, all that comes before the first model is fitted (step 11, feature
+# selection). They read the config and the input and prepare the data, which
+# is where a wrong path, column name or setting shows. Read by
+# scripts/tabflux_run_level.R.
+tabflux_check_steps <- tabflux_steps[1:10]
+
 # Size of every report figure: width and height in inches, resolution in dots
 # per inch. It is the size Quarto gives a chunk's figures in this report: the
 # report template's front matter says fig-width 10, fig-height 7 and fig-dpi
@@ -549,9 +556,10 @@ same_folder <- function(a, b) {
 #         steps        - which steps to run; all of tabflux_steps unless a test
 #                        asks for fewer.
 # Reads TABFLUX_RUN_DIR (optional): the run folder the wrapper
-# (scripts/run_multi_tax_levels.R) expects for this level. The step code
-# reads its own environment variables (TABFLUX_CONFIG, TABFLUX_WORKDIR,
-# TABFLUX_NOTEBOOK_PATH).
+# (scripts/run_multi_tax_levels.R) expects for this level. The name of each
+# step goes into the wrapper's lock folder next to it before the step starts
+# (note_running_step()). The step code reads its own environment variables
+# (TABFLUX_CONFIG, TABFLUX_WORKDIR, TABFLUX_NOTEBOOK_PATH).
 # Console (stderr): a start and an end line per step, with the time it took;
 # at a failed step "Step <step> failed: <message>" and, once the run folder
 # exists, where its output was saved; at the end "Run folder: <path>" and the
@@ -592,6 +600,7 @@ run_level <- function(project_root, steps = tabflux_steps) {
     #    temporary folder (the run folder may not exist yet), as knitr writes
     #    a chunk's figures right after the chunk.
     log_line("== Step ", step, " started")
+    note_running_step(step, expected_run_dir)
     step_file <- file.path(steps_dir, paste0(step, ".R"))
     result <- run_step(step_file, analysis_dir)
     # A figure that cannot be written (e.g. a plot that fails when it is drawn
@@ -652,6 +661,26 @@ run_level <- function(project_root, steps = tabflux_steps) {
   run_time <- format_elapsed(run_started, Sys.time())
   log_line("All ", length(steps), " steps finished (", run_time, ")")
   TRUE
+}
+
+# Write the name of the step about to run where the wrapper finds it if the
+# step runner ends early, even when it is killed and can report nothing
+# itself: <run folder>.lock/running_step.txt, in the lock folder the wrapper
+# made for this level. The wrapper names the failed step from it in the
+# outcome file (find_failed_step(), R/tabflux_wrapper_helpers.R).
+# Input:  step             - the step's name, e.g. "13_train_models";
+#         expected_run_dir - the value of TABFLUX_RUN_DIR, "" when unset.
+# Output: nothing. Without that lock folder (the step runner started without
+#   the wrapper) nothing is written, and a name that cannot be written (e.g. a
+#   full disk) does not stop the run: only the outcome file would miss it.
+#   Used by run_level().
+note_running_step <- function(step, expected_run_dir) {
+  lock_folder <- paste0(expected_run_dir, ".lock")
+  if (nzchar(expected_run_dir) && dir.exists(lock_folder)) {
+    try(suppressWarnings(writeLines(step, file.path(lock_folder, "running_step.txt"))),
+        silent = TRUE)
+  }
+  invisible(NULL)
 }
 
 # Turn a step whose figures could not be written to PNG files into a failed

@@ -12,6 +12,8 @@
 # one run per level in dataset.tax_level, one HTML report per level, then the
 # metrics of all levels stacked:
 #   Rscript scripts/run_multi_tax_levels.R config.yaml
+# To test this file and your data first, without training a model, add --check
+# to the end of the command (here or in the container).
 # In the container: set output.dir to "/work/out" below, mount your input/
 # folder and this file over the image's copies, and run (TABPFN_TOKEN is
 # exported once in the host shell, see docs/getting-started/installation.md):

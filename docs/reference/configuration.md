@@ -34,8 +34,10 @@ unknown key gives a warning naming it (often `did you mean …?`); the setting i
 for keeps its default. On/off keys take `true` or `false`, quoted or not. Another value, a
 block written as a single value (`importance: none`) or a value outside a listed set
 stops the run with a message naming the key
-([Troubleshooting](../troubleshooting.md#set-up-and-configuration)). In Tables 3–11,
-"default" applies when the key is left out or blank.
+([Troubleshooting](../troubleshooting.md#set-up-and-configuration)). `--check` tests the
+file and your data without training a model
+([Running on your own data](../getting-started/quick-start.md#running-on-your-own-data)).
+In Tables 3–11, "default" applies when the key is left out or blank.
 
 ## The blocks at a glance
 
@@ -290,6 +292,7 @@ TabPFN read, and who normally sets them.
 | `TABFLUX_RUN_DIR` | the step runner (after step 03), the report template | the wrapper; you, as a full path, to rebuild a report | the run folder; the run stops after step 03 if that step made another one ([Rebuild the report](../getting-started/interactive.md#rebuild-the-report)) |
 | `TABFLUX_WORKDIR` | step 01 (last resort), the step runner, the report template | the wrapper; you, when a run by hand stops with `Could not resolve the project root`, or for a report template copy kept elsewhere | the project folder (with `config.yaml`, `R/`, `input/`) |
 | `TABFLUX_NOTEBOOK_PATH` | step 01 (first place it looks) | the wrapper | a file in the project folder, from which step 01 searches upwards (the name dates from 1.6.0's notebook) |
+| `TABFLUX_CHECK` | the step runner, step 02 | the wrapper, with `--check` | `1` = a check: only steps 01 to 10 run, and step 02 installs no R package |
 | `TABPFN_CONDA_ROOT`, `TABPFN_ENV_NAME`, `TABPFN_PYTHON`, `TABPFN_MODEL_VERSION` | step 02; the wrapper all but `TABPFN_MODEL_VERSION` | you, in `~/.Renviron`, the project's `.Renviron` or the shell; the image sets `TABPFN_PYTHON` | Table 3 |
 | `HF_TOKEN`, `HUGGINGFACE_HUB_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | step 02, which passes the token on under all three names | you; in a container, `docker run -e HF_TOKEN` | Hugging Face token, v2.x weights only. Step 02 reads `~/.Renviron`, the project `.Renviron`, these names in this order, then `runtime.tabpfn.hf_token` |
 | `TABPFN_TOKEN` | step 02 (to check), the tabpfn package | you; in the container, `-e TABPFN_TOKEN` | the Prior Labs API key: 3.5 weights in a run that is not interactive |

@@ -16,6 +16,9 @@
 # Both go to output.dir, the repository root when that is empty.
 *_saved_learners/
 *_multi_tax_results/
+# The outcome file (logs/run_outcome.tsv, one row per run), when output.dir is
+# the repository root.
+/logs/
 # Everything a container run writes when started from the repository root with
 # the documented command, which mounts out/ at /work/out: run folders, HTML
 # reports and, for the cFMD configs, the cFMD download cache.
