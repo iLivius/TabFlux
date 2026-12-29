@@ -12,10 +12,10 @@
 #   Rscript conda/install_r_packages.R
 # Every version below is fixed; conda chooses what these packages need in
 # turn (small libraries, fonts, certificates). R and Quarto are the image's:
-# when one changes in the Dockerfile, change it here too. The compilers and libraries are those this environment
-# was tested with, on x86-64 Linux (other systems: README.md, next to this
-# file). The image has Ubuntu's instead, so a number can still differ slightly
-# from the image's.
+# when one changes in the Dockerfile, change it here too. The compilers and
+# libraries are those this environment was tested with, on x86-64 Linux (other
+# systems: README.md, next to this file). The image has Ubuntu's instead, so a
+# number can still differ slightly from the image's.
 name: tabflux-r
 channels:
   - conda-forge

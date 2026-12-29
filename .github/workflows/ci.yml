@@ -3,8 +3,8 @@
 # it, and publish it when a version is tagged.
 # Why: if the image builds and runs here, on a machine that has never seen the
 # project, nothing in it depends on the machine it was developed on.
-# When: every push to main, every pull request, every version tag (v*), and by
-# hand from the Actions tab.
+# When: every push to main that changes more than the documentation, every pull
+# request, every version tag (v*), and by hand from the Actions tab.
 # Jobs, in order (each on its own runner, so each one builds the image):
 #   unit-tests     run every tests/test_*.R inside the image
 #   cfmd-smoke     run the cFMD demo, cut to three datasets, end to end
@@ -18,6 +18,16 @@ on:
   push:
     branches: [main]
     tags: ["v*"]          # a version tag also runs publish-image
+    # A push to main that changes nothing but the files below starts no run:
+    # they are documentation, which no test reads. One other changed file is
+    # enough to start it. GitHub does not apply this list to tags, so every
+    # version is tested before its image is published.
+    paths-ignore:
+      - "**.md"                       # every Markdown file, e.g. README.md
+      - "docs/**"                     # the documentation pages and figures
+      - "mkdocs.yml"                  # the settings of the documentation site
+      - ".github/workflows/docs.yml"  # publishes that site
+      - "CITATION.cff"                # how to cite TabFlux
   pull_request:
   workflow_dispatch:
 
