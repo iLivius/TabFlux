@@ -114,7 +114,7 @@ step file opens with a header in the same parts (Table 3), so a step can be read
 [run by hand](../getting-started/interactive.md), on its own. The code under the header
 is the 1.6.0 notebook chunk named under *Former notebook chunk*, changed only in
 messages, comments and the lines later fixes changed (listed in `CHANGELOG.md`,
-summarised on [What's new in 1.7.0](../about/whats-new.md)).
+summarised on [What's new in 1.7.0](../about/whats-new.md#new-in-170)).
 
 **Table 3.** The parts of a step file's header, in order.
 

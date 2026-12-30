@@ -105,7 +105,7 @@ in three; five folds are too few for a formal test, so no overall ranking is cla
 | [Your own data](getting-started/your-data.md) | the input files and the settings that matter; metagenomic profiles are at demo stage in 1.7.0 |
 | [Evaluation design](workflow/evaluation.md) | how the reported score is made and what it means |
 | [Case study: cFMD](cfmd/index.md) | 3,680 public food metagenomes from 57 datasets, seven food categories |
-| [What's new in 1.7.0](about/whats-new.md) | coming from 1.6.0: what changed and what to change |
+| [What's new](about/whats-new.md) | coming from 1.7.0 or 1.6.0: what changed and what to change |
 
 TabFlux belongs to the [BioFlux](https://github.com/stars/iLivius/lists/bioflux) family of
 workflows, next to [BacFlux](https://github.com/iLivius/BacFlux) and

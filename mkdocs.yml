@@ -117,6 +117,6 @@ nav:
       - Comparing learners: cfmd/comparison.md
   - Troubleshooting: troubleshooting.md
   - About:
-      - "What's new in 1.7.0": about/whats-new.md
+      - "What's new": about/whats-new.md
       - Citation: about/citation.md
       - Licensing: about/licensing.md
