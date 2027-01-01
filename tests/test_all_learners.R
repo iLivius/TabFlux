@@ -21,7 +21,7 @@
 # (torch included, for mlp), or inside the image as CI does
 # (.github/workflows/ci.yml):
 #   Rscript tests/test_all_learners.R
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 Rscript tests/test_all_learners.R
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 Rscript tests/test_all_learners.R
 # Output: one PASS line for the fixed folds, one per learner and tuning mode
 # (it stands for all of that learner's checks and adds its balanced accuracy
 # on the training rows), and one for the row-subsample check. No SKIP: a

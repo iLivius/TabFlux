@@ -25,7 +25,7 @@
 #   Rscript tests/test_cfmd_helpers.R
 # or in the image, on the copy of the code built into it (its working folder
 #   /work); to test your checkout instead, add -v "$PWD:/work" after --rm:
-#   docker run --rm ghcr.io/ilivius/tabflux:1.7.0 \
+#   docker run --rm ghcr.io/ilivius/tabflux:1.8.0 \
 #     Rscript tests/test_cfmd_helpers.R
 # Section 3 runs only with TABFLUX_CFMD_NETWORK_TESTS=1 set (docker: add
 #   -e TABFLUX_CFMD_NETWORK_TESTS=1); skipped, it prints nothing (no SKIP

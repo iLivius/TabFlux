@@ -13,7 +13,7 @@
 # Run from the repository root, in the tabflux-r conda environment (built as
 # in conda/README.md) or in the image with the repository mounted on /work:
 #   Rscript tests/test_evaluation_helpers.R
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 \
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 \
 #     Rscript tests/test_evaluation_helpers.R
 # Takes about 3 minutes, most of it in part 3: Hyperband tunes ranger over
 # its whole schedule (3 repetitions) in every outer fold.

@@ -86,7 +86,7 @@ def keep_spaces(s):
 # ---------------------------------------------------------------------------
 title_block(ax, HEIGHT,
             "What one docker run connects",
-            "ghcr.io/ilivius/tabflux:1.7.0, started with the command above")
+            "ghcr.io/ilivius/tabflux:1.8.0, started with the command above")
 
 
 # ---------------------------------------------------------------------------

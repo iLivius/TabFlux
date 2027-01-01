@@ -78,7 +78,7 @@ configuration and chosen so that each of its four categories occurs in at least 
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.7.0                   # the image's default command
+  ghcr.io/ilivius/tabflux:1.8.0                   # the image's default command
 ```
 
 `-e TABPFN_TOKEN` passes the Prior Labs token from your shell
@@ -138,7 +138,7 @@ run holds more than 10 datasets, counted on all samples, outer test parts includ
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
+  ghcr.io/ilivius/tabflux:1.8.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
 ```
 
 ## What it costs

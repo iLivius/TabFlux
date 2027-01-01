@@ -27,7 +27,7 @@ is optional ([Installation](installation.md)). With the key exported
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.7.0
+  ghcr.io/ilivius/tabflux:1.8.0
 ```
 
 Each part of the command: [Container (recommended)](installation.md#container-recommended).
@@ -140,7 +140,7 @@ wrapper's work.
 
 For a cheaper cFMD run with fewer datasets, copy `config_cfmd_demo.yaml` to `my_config.yaml`
 (from a clone, or with
-`docker run --rm ghcr.io/ilivius/tabflux:1.7.0 cat config_cfmd_demo.yaml > my_config.yaml`)
+`docker run --rm ghcr.io/ilivius/tabflux:1.8.0 cat config_cfmd_demo.yaml > my_config.yaml`)
 and change three entries:
 
 ```yaml
@@ -169,7 +169,7 @@ mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
   -v "$PWD/my_config.yaml:/work/my_config.yaml:ro" \
-  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R my_config.yaml
+  ghcr.io/ilivius/tabflux:1.8.0 Rscript scripts/run_multi_tax_levels.R my_config.yaml
 ```
 
 !!! tip "Give every run its own `dataset.version`"
@@ -206,7 +206,7 @@ Task. No config needs mounting:
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config_metaflux_demo.yaml
+  ghcr.io/ilivius/tabflux:1.8.0 Rscript scripts/run_multi_tax_levels.R config_metaflux_demo.yaml
 ```
 
 How each field scored: the per-field figure under
@@ -227,7 +227,7 @@ mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
   -v "$PWD/input:/work/input:ro" -v "$PWD/config.yaml:/work/config.yaml:ro" \
-  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config.yaml
+  ghcr.io/ilivius/tabflux:1.8.0 Rscript scripts/run_multi_tax_levels.R config.yaml
 ```
 
 **Workstation** ([conda route](installation.md#conda)).

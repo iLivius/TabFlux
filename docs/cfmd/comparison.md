@@ -238,7 +238,7 @@ folder):
 
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.7.0 \
+  ghcr.io/ilivius/tabflux:1.8.0 \
   Rscript scripts/make_cfmd_comparison.R out/<run>_saved_learners out/comparison
 ```
 

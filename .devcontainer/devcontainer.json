@@ -20,7 +20,7 @@
   // update it, and the Dockerfile's, with every version bump.
   "build": {
     "dockerfile": "Dockerfile",
-    "args": { "TABFLUX_IMAGE": "ghcr.io/ilivius/tabflux:1.7.0" }
+    "args": { "TABFLUX_IMAGE": "ghcr.io/ilivius/tabflux:1.8.0" }
   },
 
   // Mount the checkout at /work, over the image's own copy of the code, so

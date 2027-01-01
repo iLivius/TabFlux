@@ -25,7 +25,7 @@
 # Run from the repository root, with the R packages of the TabFlux image:
 #   Rscript tests/test_preprocess_steps.R
 # or in the image:
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 \
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 \
 #     Rscript tests/test_preprocess_steps.R
 # Result: one "PASS: <check>" line per check, then "All preprocess-step tests
 #   passed." The first failed check stops the script with the error of

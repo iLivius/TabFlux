@@ -30,7 +30,7 @@
 # packages):
 #   Rscript tests/test_data_helpers.R
 # or in the TabFlux image, with nothing installed:
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 \
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 \
 #     Rscript tests/test_data_helpers.R
 # Result: one "PASS: <check>" line per check, then "All data-helper tests
 # passed." (exit status 0). The first failure stops the script (exit status

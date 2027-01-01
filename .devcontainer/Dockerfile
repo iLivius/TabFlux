@@ -14,10 +14,10 @@
 # from GitHub's registry (ghcr.io) when it is not there yet. To use an image
 # built from this checkout instead, build it under the same name, from the
 # repository root, before opening the container:
-#   docker build -t ghcr.io/ilivius/tabflux:1.7.0 .
+#   docker build -t ghcr.io/ilivius/tabflux:1.8.0 .
 # The tag follows the release: update it with every version bump, here and in
 # devcontainer.json ("build" > "args"), whose value overrides this default.
-ARG TABFLUX_IMAGE=ghcr.io/ilivius/tabflux:1.7.0
+ARG TABFLUX_IMAGE=ghcr.io/ilivius/tabflux:1.8.0
 FROM ${TABFLUX_IMAGE}
 
 # Add an ordinary user, tabflux. The TabFlux image has only root, and files

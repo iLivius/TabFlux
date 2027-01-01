@@ -23,7 +23,7 @@
 # Run from the repository root:
 #   Rscript tests/test_wrapper_helpers.R
 # or in the image, on this repository:
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 \
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 \
 #     Rscript tests/test_wrapper_helpers.R
 # Result: one "PASS: <check>" line per check, then "All wrapper-helper tests
 #   passed." A failed check stops the script with an R error (exit status 1).

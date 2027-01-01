@@ -18,7 +18,7 @@ tuning inside each outer fold, scores every learner on the same folds and explai
 best learner's final model with SHAP values ([What a run does](#what-a-run-does)). One
 plain-text configuration file drives the run, and a container image pins every R and
 Python package ([Installation](getting-started/installation.md)). This site documents
-TabFlux 1.7.0, developed and shown on public data (the amplicon demo and cFMD); start
+TabFlux 1.8.0, developed and shown on public data (the amplicon demo and cFMD); start
 with [Where to go next](#where-to-go-next).
 
 !!! abstract "Terms used on this page"
@@ -43,7 +43,7 @@ with [Where to go next](#where-to-go-next).
   Solid green: the estimate, repeated in every outer fold with feature selection and
   tuning inside the fold. Solid violet: each learner's final model, fitted once on all
   training samples. Dashed green: Platt calibration, binary targets only; dashed violet:
-  test sets, when configured. Schematic, TabFlux 1.7.0. Select this or any other figure
+  test sets, when configured. Schematic, TabFlux 1.8.0. Select this or any other figure
   on this site to open it larger.</figcaption>
 </figure>
 
@@ -102,7 +102,7 @@ in three; five folds are too few for a formal test, so no overall ranking is cla
 | [Rationale](rationale.md) | why TabFlux is built this way, decision by decision |
 | [Installation](getting-started/installation.md) | the container image, or conda; the TabPFN weights |
 | [Quick start](getting-started/quick-start.md) | one command on public data: the cFMD demo (image default) or the amplicon demo (16S, field pea root rot) |
-| [Your own data](getting-started/your-data.md) | the input files and the settings that matter; metagenomic profiles are at demo stage in 1.7.0 |
+| [Your own data](getting-started/your-data.md) | the input files and the settings that matter; metagenomic profiles are at demo stage in 1.8.0 |
 | [Evaluation design](workflow/evaluation.md) | how the reported score is made and what it means |
 | [Case study: cFMD](cfmd/index.md) | 3,680 public food metagenomes from 57 datasets, seven food categories |
 | [What's new](about/whats-new.md) | coming from 1.7.0 or 1.6.0: what changed and what to change |

@@ -1,4 +1,4 @@
-# TabFlux container image: the build recipe for ghcr.io/ilivius/tabflux:1.7.0.
+# TabFlux container image: the build recipe for ghcr.io/ilivius/tabflux:1.8.0.
 #
 # Why one image: the workflow calls TabPFN, a Python model, from R through
 # reticulate (the R package that runs Python). The image holds both sides,
@@ -15,13 +15,13 @@
 # Used by: .github/workflows/ci.yml (builds it for the tests and the cFMD smoke
 # run, publishes it on a version tag) and .devcontainer/ (starts from it).
 #
-# Build:  docker build -t ghcr.io/ilivius/tabflux:1.7.0 .
+# Build:  docker build -t ghcr.io/ilivius/tabflux:1.8.0 .
 #         (the published name, so every documented command runs this local
 #         build unchanged)
 # Run:    mkdir -p out ~/.cache/tabpfn
 #         docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 #           -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-#           ghcr.io/ilivius/tabflux:1.7.0
+#           ghcr.io/ilivius/tabflux:1.8.0
 #         This runs the cFMD demo; other runs are shown above CMD, at the end.
 #         mkdir first, or Docker creates the mount folders owned by root;
 #         --user makes the files in out/ yours; -e TABPFN_TOKEN passes the Prior
@@ -172,7 +172,7 @@ ENV HOME=/tmp
 ARG TABFLUX_REVISION=local-build
 LABEL org.opencontainers.image.title="TabFlux" \
       org.opencontainers.image.description="Machine-learning classification of microbial community profiles, with grouped and nested evaluation: classic learners and TabPFN, in R/mlr3 and Quarto." \
-      org.opencontainers.image.version="1.7.0" \
+      org.opencontainers.image.version="1.8.0" \
       org.opencontainers.image.revision="${TABFLUX_REVISION}" \
       org.opencontainers.image.source="https://github.com/iLivius/TabFlux" \
       org.opencontainers.image.documentation="https://ilivius.github.io/TabFlux/" \
@@ -193,7 +193,7 @@ LABEL org.opencontainers.image.title="TabFlux" \
 #   docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 #     -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
 #     -v "$PWD/input:/work/input:ro" -v "$PWD/config.yaml:/work/config.yaml:ro" \
-#     ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config.yaml
+#     ghcr.io/ilivius/tabflux:1.8.0 Rscript scripts/run_multi_tax_levels.R config.yaml
 # The cFMD case study and the amplicon demo ship with the image, so they need no
 # config mount: end the header's run command with
 #   Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml

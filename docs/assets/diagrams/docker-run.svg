@@ -216,7 +216,7 @@ z
     <text style="fill: #172a3a; font: 700 20px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="30.71875" transform="rotate(-0 32.4 30.71875)">What one docker run connects</text>
    </g>
    <g id="text_2">
-    <text style="fill: #526372; font: 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="55.703125" transform="rotate(-0 32.4 55.703125)">ghcr.io/ilivius/tabflux:1.7.0, started with the command above</text>
+    <text style="fill: #526372; font: 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="55.703125" transform="rotate(-0 32.4 55.703125)">ghcr.io/ilivius/tabflux:1.8.0, started with the command above</text>
    </g>
    <g id="text_3">
     <text style="fill: #172a3a; font: 700 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="43.2" y="97.272422" transform="rotate(-0 43.2 97.272422)">ghcr.io</text>

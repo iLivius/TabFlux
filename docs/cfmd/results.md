@@ -332,7 +332,7 @@ add up exactly to it.
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
+  ghcr.io/ilivius/tabflux:1.8.0 Rscript scripts/run_multi_tax_levels.R config_cfmd_category.yaml
 ```
 
 XGBoost's results depend on `execution.num_threads` and `execution.num_jobs`:
@@ -359,7 +359,7 @@ docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -e R_PARALLELLY_MAXWORKERS_LOCALHOST=1,32 \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
   -v "$PWD/my_config.yaml:/work/my_config.yaml:ro" \
-  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R my_config.yaml
+  ghcr.io/ilivius/tabflux:1.8.0 Rscript scripts/run_multi_tax_levels.R my_config.yaml
 ```
 
 TabPFN's probabilities can differ slightly on another GPU

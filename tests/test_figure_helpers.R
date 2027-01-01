@@ -32,7 +32,7 @@
 # image with the repository mounted (-v; without it the image tests its own
 # copy of R/ and tests/):
 #   Rscript tests/test_figure_helpers.R
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 Rscript tests/test_figure_helpers.R
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 Rscript tests/test_figure_helpers.R
 # CI (.github/workflows/ci.yml) runs it in an image built from the repository.
 # Each check prints "PASS: <check>"; this file has no SKIP case. A failed
 # check stops the script ('Error in ok("<check>", ... : cond is not TRUE',

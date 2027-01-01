@@ -21,7 +21,7 @@
 #   docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 #     -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
 #     -v "$PWD/input:/work/input:ro" -v "$PWD/config.yaml:/work/config.yaml:ro" \
-#     ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config.yaml
+#     ghcr.io/ilivius/tabflux:1.8.0 Rscript scripts/run_multi_tax_levels.R config.yaml
 # Steps run by hand read config.yaml, or the file named in TABFLUX_CONFIG
 # (docs/getting-started/interactive.md).
 

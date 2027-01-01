@@ -203,7 +203,7 @@ TabPFN and the GPU in the container.
 |---|---|
 | your computer | VS Code with the **Dev Containers** extension (`ms-vscode-remote.remote-containers`), installed locally; **Remote - SSH** as well when the repository is on another machine |
 | the machine that holds the repository | Docker, a checkout of the repository and, for the GPU, the NVIDIA driver and NVIDIA Container Toolkit |
-| once | the TabFlux image. VS Code pulls `ghcr.io/ilivius/tabflux:1.7.0`; to use an image built from the checkout instead, build it under that name first: `docker build -t ghcr.io/ilivius/tabflux:1.7.0 .` |
+| once | the TabFlux image. VS Code pulls `ghcr.io/ilivius/tabflux:1.8.0`; to use an image built from the checkout instead, build it under that name first: `docker build -t ghcr.io/ilivius/tabflux:1.8.0 .` |
 | once, for TabPFN-3.5 | the weights in `~/.cache/tabpfn` on the Docker machine, or the means to download them ([TabPFN-3.5 weights](#tabpfn-35-weights)) |
 
 ### Open the repository in the container
@@ -407,7 +407,7 @@ TABFLUX_RUN_DIR="<full path of the run folder>" quarto render analysis/tabflux.q
 | step 14: "`<method>`: no tuned model, neither in memory nor in …" | step 13 did not run, or a learner was added to `methods.pick` after it ran; run step 13 first ([Caching and reruns](../troubleshooting.md#caching-and-reruns)) |
 | "TABFLUX_RUN_DIR is not set" or "No report_parts/ folder", from Preview, Render or `quarto render` | the report template only shows a run the step runner saved: [rebuild the report](#rebuild-the-report) with the run folder's full path, or [run the wrapper](#with-the-wrapper) |
 | "Cannot write to the output folder", or "Download failed … the cache folder is not writable" | `output.dir` or the cFMD cache is read-only (a `:ro` mount; the image's `/work` when `output.dir` is empty) or owned by root (for example an `out/` that Docker created): set a writable `output.dir`, or see [Container outputs are owned by root](../troubleshooting.md#container-outputs-are-owned-by-root) |
-| **Reopen in Container** fails to pull `ghcr.io/ilivius/tabflux:1.7.0` | the image is not on the registry, or not public; build it locally under that name ([what you need](#what-you-need-for-the-dev-container)) |
+| **Reopen in Container** fails to pull `ghcr.io/ilivius/tabflux:1.8.0` | the image is not on the registry, or not public; build it locally under that name ([what you need](#what-you-need-for-the-dev-container)) |
 | step 02 stops with "TabPFN v3.5 weights are not in the model cache (…) and no TabPFN key is set" | no weights in `~/.cache/tabpfn` and no key in the container: store the key file, or export `TABPFN_TOKEN` before VS Code starts and rebuild the container ([TabPFN-3.5 weights](#tabpfn-35-weights)) |
 | step 13 stops with "TabPFN failed (train): …TabPFNLicenseError…" | a wrong key, a licence not accepted, or no connection to Prior Labs ([TabPFN](../troubleshooting.md#tabpfn), also for other "TabPFN failed" errors) |
 | "TabPFN Python not found at '…'" (workstation) | the message names the setting that chose the path: if `runtime.tabpfn.python` or `TABPFN_PYTHON` is set, fix or empty it; otherwise give the environment's full path in `runtime.tabpfn.env_name` |

@@ -70,7 +70,7 @@ made from them, say so (Table 1).
 
 ## Third-party software
 
-**Table 3.** The main software in the 1.7.0 image and its licence (versions and uses:
+**Table 3.** The main software in the 1.8.0 image and its licence (versions and uses:
 [Package versions](citation.md#package-versions)).
 
 | Component | Licence |
@@ -99,7 +99,7 @@ communication is exempt.
     This command lists each installed R package, its version and licence, as CSV:
 
     ```bash
-    docker run --rm ghcr.io/ilivius/tabflux:1.7.0 Rscript -e 'ip <- installed.packages(fields = "License"); write.csv(ip[, c("Package", "Version", "License")], row.names = FALSE)'
+    docker run --rm ghcr.io/ilivius/tabflux:1.8.0 Rscript -e 'ip <- installed.packages(fields = "License"); write.csv(ip[, c("Package", "Version", "License")], row.names = FALSE)'
     ```
 
 ## References

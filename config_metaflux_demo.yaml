@@ -23,7 +23,7 @@
 #   mkdir -p out ~/.cache/tabpfn
 #   docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 #     -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-#     ghcr.io/ilivius/tabflux:1.7.0 \
+#     ghcr.io/ilivius/tabflux:1.8.0 \
 #     Rscript scripts/run_multi_tax_levels.R config_metaflux_demo.yaml
 # Results land in out/, among them the report tabflux_metaflux_demo_genus.html
 # and the run folder <date>_TabFlux_metaflux_demo_target_health_tax_genus_saved_learners/.

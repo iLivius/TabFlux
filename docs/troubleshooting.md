@@ -130,7 +130,7 @@ in `out/`, `Download failed: …` can come first).
 
 Run `mkdir -p out` before the first `docker run`, and add `--user` next time. To take over
 what is there, without administrator rights:
-`docker run --rm --user 0 -v "$PWD/out:/o" ghcr.io/ilivius/tabflux:1.7.0 chown -R "$(id -u):$(id -g)" /o`.
+`docker run --rm --user 0 -v "$PWD/out:/o" ghcr.io/ilivius/tabflux:1.8.0 chown -R "$(id -u):$(id -g)" /o`.
 Do it before a rerun on the same day, which writes into the same root-owned run and
 `*_multi_tax_results/` folders (named by date, id and version). The step runner started
 without the wrapper gives R's own messages instead:

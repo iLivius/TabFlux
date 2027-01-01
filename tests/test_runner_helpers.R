@@ -39,7 +39,7 @@
 #     Rscript tests/test_runner_helpers.R
 #   or in the image, on the copy of the code built into it (its working folder
 #   /work); to test your checkout instead, add -v "$PWD:/work" after --rm:
-#     docker run --rm ghcr.io/ilivius/tabflux:1.7.0 \
+#     docker run --rm ghcr.io/ilivius/tabflux:1.8.0 \
 #       Rscript tests/test_runner_helpers.R
 # Result: one "PASS: <check>" line per check, then "All runner-helper tests
 #   passed.". "SKIP: ..." marks a check this machine cannot run (no ggplot2,

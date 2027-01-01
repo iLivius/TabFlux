@@ -46,7 +46,7 @@
 # or in the image (CI builds one from the checkout and runs each test file
 #   in it). The image's working folder /work holds its own copy of R/,
 #   scripts/ and tests/; to test this checkout instead, mount it there:
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 \
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 \
 #     Rscript tests/test_training_helpers.R
 # Result: one "PASS: <check>" line per check, then "All training-helper tests
 #   passed." No check is skipped. The first failed check stops the script

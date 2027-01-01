@@ -43,7 +43,7 @@
 #
 # Run from the repository root, in the tabflux-r conda environment or image:
 #   Rscript tests/test_selection_helpers.R
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 Rscript tests/test_selection_helpers.R
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 Rscript tests/test_selection_helpers.R
 # CI runs it in the image it builds (.github/workflows/ci.yml). About a minute.
 # Output: one or more PASS lines per check (thirty-four in all), among the tables
 # and notes select_features() prints. No SKIP. A failed check stops the script

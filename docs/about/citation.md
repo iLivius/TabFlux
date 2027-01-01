@@ -17,7 +17,7 @@ Each release gets its own version DOI: cite the one you ran. The concept DOI,
 the newest release; it is also what GitHub's "Cite this repository" button (APA or
 BibTeX, from `CITATION.cff`) gives, so replace it with the version DOI you ran.
 
-The version is the tag of the image you ran, for example `ghcr.io/ilivius/tabflux:1.7.0`.
+The version is the tag of the image you ran, for example `ghcr.io/ilivius/tabflux:1.8.0`.
 Cite that tag, not `latest`, which moves to each new release. For an image pulled as
 `latest`, this command prints its version:
 
@@ -70,7 +70,7 @@ default; "every run" means no setting turns it off. *Cite*: the full entry is un
 
 ## Package versions
 
-**Table 2.** The R packages a run calls for its methods, at the versions the 1.7.0 image
+**Table 2.** The R packages a run calls for its methods, at the versions the 1.8.0 image
 installs: CRAN packages from the snapshot of 15 September 2026, mlr3extralearners from a
 fixed GitHub commit. The versions of R, PyTorch, tabpfn and Quarto are under
 [What the image pins](../getting-started/installation.md#what-the-image-pins).
@@ -120,7 +120,7 @@ Table 1 says which a run needs.
 
 - R Core Team (2026). R: A language and environment for statistical computing. R
   Foundation for Statistical Computing. <https://www.R-project.org/> — version 4.5.3 in
-  the 1.7.0 image.
+  the 1.8.0 image.
 - Lang M, Binder M, Richter J, Schratz P, Pfisterer F, Coors S, Au Q, Casalicchio G,
   Kotthoff L, Bischl B (2019). mlr3: A modern object-oriented machine learning framework
   in R. *Journal of Open Source Software* 4(44):1903.
@@ -133,7 +133,7 @@ Table 1 says which a run needs.
 - Bengtsson H (2021). A unifying framework for parallel and distributed processing in R
   using futures. *The R Journal* 13(2):208–227. <https://doi.org/10.32614/RJ-2021-048>
 - Allaire JJ, Teague C, Xie Y, Dervieux C (2022). Quarto. Zenodo.
-  <https://doi.org/10.5281/zenodo.5960048> — version 1.8.27 in the 1.7.0 image.
+  <https://doi.org/10.5281/zenodo.5960048> — version 1.8.27 in the 1.8.0 image.
 - Xie Y (2026). knitr: A General-Purpose Package for Dynamic Report Generation in R. R
   package version 1.52. <https://yihui.org/knitr/>
 - Wickham H, Xie Y (2025). evaluate: Parsing and Evaluation Tools that Provide More
@@ -358,7 +358,7 @@ stress suppressiveness*) at the AIT Austrian Institute of Technology, funded by 
 Austrian Science Fund (FWF), project
 [P 36288](https://www.fwf.ac.at/en/research-radar/10.55776/P36288).
 
-Much of the road from a single notebook to v1.7.0 — the nested evaluation, the
+Much of the road from a single notebook to v1.8.0 — the nested evaluation, the
 container, the cFMD module, the step files and this documentation — was travelled with
 [Claude Code](https://claude.com/claude-code). Anthropic provided six months of Claude
 Max through their Open Source programme. Every line was reviewed by the authors.

@@ -38,7 +38,7 @@
 #          designs, a tie decided by the probabilities, not the alphabet.
 # Run from the repository root (tabflux-r environment, or the image):
 #   Rscript tests/test_prediction_helpers.R
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 Rscript tests/test_prediction_helpers.R
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 Rscript tests/test_prediction_helpers.R
 # About half a minute. Not on Windows: section 14 starts a copy of this R
 # process with parallel::mcparallel(), which Windows does not have; use the
 # image there. CI runs it in the image it builds (.github/workflows/ci.yml).

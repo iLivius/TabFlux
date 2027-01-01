@@ -2,7 +2,7 @@
 
 All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 on.
 
-## Unreleased
+## 1.8.0 — 2027-01-01
 
 - **New: an outcome file says how each run ended.** Until now only the console said
   whether a run had finished and, if not, which step had stopped it. The wrapper now adds

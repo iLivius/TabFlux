@@ -363,7 +363,7 @@ How to read this:
   set for prediction, not as a list of biomarkers.
 - The taxa kept in every fold are the stable ones, chosen whichever group was left out.
   A taxon kept in one fold, or only in the final model, may stand in for a similar one.
-- Outside the ensemble mode (Table 7), TabFlux 1.7.0 does not repeat the selection over
+- Outside the ensemble mode (Table 7), TabFlux 1.8.0 does not repeat the selection over
   many subsamples to count how often each taxon is kept; the script below counts it over
   the outer folds of a finished run.
 
@@ -428,7 +428,7 @@ How to read this:
     ```
 
     Save it as `selection_overlap.R` in the folder that holds `out/` and run
-    `docker run --rm -v "$PWD:/check:ro" ghcr.io/ilivius/tabflux:1.7.0 Rscript /check/selection_overlap.R /check/out/<run folder>`
+    `docker run --rm -v "$PWD:/check:ro" ghcr.io/ilivius/tabflux:1.8.0 Rscript /check/selection_overlap.R /check/out/<run folder>`
     (or `Rscript selection_overlap.R out/<run folder>` where R has data.table). Taxon
     names are printed as in the CSV files; `feature_name_map.csv` maps them back to the
     input names.

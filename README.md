@@ -48,7 +48,7 @@ The TabPFN 3.5 weights download only after a one-time licence acceptance on a [P
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.7.0
+  ghcr.io/ilivius/tabflux:1.8.0
 ```
 
 The demo downloads eighteen datasets of the curated Food Metagenomic Data and predicts which of four food categories a sample came from, over three folds that keep whole studies together. It writes an HTML report and a `metrics/` folder to `out/`. It shows the machinery end to end; four classes over 891 samples settle nothing. Support for metagenomic taxonomic profiles is at demo stage in this release; fuller support is planned for a later one.
@@ -62,7 +62,7 @@ mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
   -v "$PWD/input:/work/input:ro" -v "$PWD/config.yaml:/work/config.yaml:ro" \
-  ghcr.io/ilivius/tabflux:1.7.0 Rscript scripts/run_multi_tax_levels.R config.yaml
+  ghcr.io/ilivius/tabflux:1.8.0 Rscript scripts/run_multi_tax_levels.R config.yaml
 ```
 
 Add `--check` at the end of the command to test the config and your files first, without training a model.
@@ -96,7 +96,7 @@ Machine-readable metadata is in [`CITATION.cff`](CITATION.cff). TabFlux stands o
 
 Developed at the [AIT Austrian Institute of Technology](https://www.ait.ac.at). TabFlux grew out of the **MICROSUPPRESS** project (*The role of wheat microbiomes in stress suppressiveness*), funded by the [Austrian Science Fund (FWF)](https://www.fwf.ac.at/en), project [P 36288](https://www.fwf.ac.at/en/research-radar/10.55776/P36288).
 
-Much of the road from a single notebook to v1.7.0 — the nested evaluation, the container, the cFMD module, the step files and the documentation — was travelled with [Claude Code](https://claude.com/claude-code). Anthropic provided six months of Claude Max through their Open Source programme, and the scale of that rewrite would not have been realistic without it. Every line was reviewed by the authors.
+Much of the road from a single notebook to v1.8.0 — the nested evaluation, the container, the cFMD module, the step files and the documentation — was travelled with [Claude Code](https://claude.com/claude-code). Anthropic provided six months of Claude Max through their Open Source programme, and the scale of that rewrite would not have been realistic without it. Every line was reviewed by the authors.
 
 ## License
 

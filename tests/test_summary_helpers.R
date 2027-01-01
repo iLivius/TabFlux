@@ -29,7 +29,7 @@
 # or in the image, on this repository: -v makes it appear at /work, the
 # image's working folder, in place of the image's own copy of the code
 # (without -v, the test runs on the code built into the image):
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 \
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 \
 #     Rscript tests/test_summary_helpers.R
 # Result: one "PASS: <check>" line per check, then "All summary-helper tests
 #   passed." A failed check stops the script with an R error (exit status 1);

@@ -42,7 +42,7 @@ that describes it.
 | A failed fit stops the run | a stand-in's scores reported under a learner's name | `preprocessing.learner_fallback` (`false`) | [When a fit or a prediction fails](workflow/learners.md#when-a-fit-or-a-prediction-fails) |
 | Step files with saved output | a failed run must say where it stopped; a report should be rebuilt without computing | fixed | [Code structure](workflow/structure.md), [Run it step by step](getting-started/interactive.md) |
 | An own seed per stage and learner | one learner's results changing when another is added | `execution.seed` (`42`) | [Random numbers](workflow/learners.md#random-numbers) |
-| One container image | a rebuild that installs other package versions | fixed (image `ghcr.io/ilivius/tabflux:1.7.0`) | [Installation](getting-started/installation.md) |
+| One container image | a rebuild that installs other package versions | fixed (image `ghcr.io/ilivius/tabflux:1.8.0`) | [Installation](getting-started/installation.md) |
 
 ## The honest estimate is the default
 

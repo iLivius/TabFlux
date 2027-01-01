@@ -38,7 +38,7 @@ source code or build is needed. Export your Prior Labs API key
 mkdir -p out ~/.cache/tabpfn
 docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   -v "$HOME/.cache/tabpfn:/work/.cache/tabpfn" -v "$PWD/out:/work/out" \
-  ghcr.io/ilivius/tabflux:1.7.0
+  ghcr.io/ilivius/tabflux:1.8.0
 ```
 
 <figure markdown="span">
@@ -48,7 +48,7 @@ docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
   arrow. Two-headed arrows: read-write mounts for the results (<code>out/</code>) and the
   TabPFN weights (<code>~/.cache/tabpfn/</code>); dashed: read-only mounts, only for your own
   data and config. Top: the three downloads and when each happens; bottom right: what the
-  image holds. TabFlux 1.7.0. Table 2 says what goes wrong without each part.</figcaption>
+  image holds. TabFlux 1.8.0. Table 2 says what goes wrong without each part.</figcaption>
 </figure>
 
 **Table 2.** Each part of the command, and what happens without it.
@@ -62,7 +62,7 @@ docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 | `-e TABPFN_TOKEN` | passes the Prior Labs key | step 02 stops within seconds if the TabPFN-3.5 weights are not cached |
 | `-v "$HOME/.cache/tabpfn:/work/.cache/tabpfn"` | keeps the TabPFN weights on your disk | `--rm` deletes the 876 MB download; every run repeats it |
 | `-v "$PWD/out:/work/out"` | reports, run folders and the cFMD download land in `out/` | `--rm` deletes them |
-| `ghcr.io/ilivius/tabflux:1.7.0`, no command after it | the image, by version tag; default command: the [cFMD demo](quick-start.md) (`Rscript scripts/run_multi_tax_levels.R config_cfmd_demo.yaml`) | - |
+| `ghcr.io/ilivius/tabflux:1.8.0`, no command after it | the image, by version tag; default command: the [cFMD demo](quick-start.md) (`Rscript scripts/run_multi_tax_levels.R config_cfmd_demo.yaml`) | - |
 
 - Rootless Docker or Podman: leave `--user` out; there the container's root is your own user.
 - Docker access through the `docker` group amounts to root rights.
@@ -74,21 +74,21 @@ docker run --rm --gpus all --user "$(id -u):$(id -g)" -e TABPFN_TOKEN \
 A check without a demo run (seconds, CPU; ends with `All config-helper tests passed.`):
 
 ```bash
-docker run --rm ghcr.io/ilivius/tabflux:1.7.0 Rscript tests/test_config_helpers.R
+docker run --rm ghcr.io/ilivius/tabflux:1.8.0 Rscript tests/test_config_helpers.R
 ```
 
 To build the image yourself, tag it with the published name, which every command here uses:
 
 ```bash
 git clone https://github.com/iLivius/TabFlux.git && cd TabFlux
-docker build -t ghcr.io/ilivius/tabflux:1.7.0 .
+docker build -t ghcr.io/ilivius/tabflux:1.8.0 .
 ```
 
 ### What the image pins
 
 **Table 3.** What the image fixes and how, and what the conda environments have.
 
-| component | image 1.7.0 | fixed by | conda route |
+| component | image 1.8.0 | fixed by | conda route |
 |---|---|---|---|
 | base system | Ubuntu 24.04, from `rocker/r-ver:4.5.3` | the base image's tag (not its digest) | your system |
 | R | 4.5.3 | the base image | 4.5.3 (`conda/tabflux-r.yml`) |
@@ -122,7 +122,7 @@ Step 02 prints the device TabPFN will use (console and report):
 beforehand (prints `True`):
 
 ```bash
-docker run --rm --gpus all ghcr.io/ilivius/tabflux:1.7.0 python -c "import torch; print(torch.cuda.is_available())"
+docker run --rm --gpus all ghcr.io/ilivius/tabflux:1.8.0 python -c "import torch; print(torch.cuda.is_available())"
 ```
 
 On a CPU, start from a smaller run ([Smaller and faster](quick-start.md#smaller-and-faster));

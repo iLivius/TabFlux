@@ -33,7 +33,7 @@
 # Run from the repository root (two Quarto renders and one runner run):
 #   Rscript tests/test_runner_fidelity.R
 # or in a published image (nothing to install):
-#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 Rscript tests/test_runner_fidelity.R
+#   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.8.0 Rscript tests/test_runner_fidelity.R
 # CI (the checks GitHub runs on pull requests, on version tags and on pushes to
 # main that can change the image or its tests; .github/workflows/ci.yml)
 # builds the image and runs every tests/test_*.R in it; a version's image is
