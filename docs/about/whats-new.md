@@ -9,7 +9,8 @@ change.
 
 The analysis is that of 1.7.0: both demos gave the same scores and
 [SHAP](../workflow/importance.md#shap) values with either version. New are a test before a
-run, a record of how each run ended, and conda environments with fixed versions.
+run, a record of how each run ended, conda environments with fixed versions, and
+instructions with which Claude Code can set up and follow a run.
 
 - **Test a config before a long run.** Add `--check` to the end of the command that starts
   a run. TabFlux then runs steps 01 to 10 of every taxonomic level on your files, all that
@@ -25,6 +26,14 @@ run, a record of how each run ended, and conda environments with fixed versions.
   numbers. R, Quarto and the R and Python packages now have the versions of the container
   image; the environment for TabPFN v2.5 has a list of its own
   ([What the image pins](../getting-started/installation.md#what-the-image-pins)).
+- **Set up and follow a run with Claude Code.** On the conda route,
+  [Claude Code](https://claude.com/claude-code), Anthropic's assistant for the command line,
+  can check the machine, write the config from your answers to a few questions, start the
+  run once you agree, report where it stands or why it stopped, and summarise the results.
+  Activate `tabflux-r`, then start `claude` in the repository's top folder. Its
+  instructions are in
+  [`AGENTS.md`](https://github.com/iLivius/TabFlux/blob/main/AGENTS.md) and `.claude/`; a
+  run does not need them.
 - **Ctrl+C is reported as a stop.** In 1.7.0, the console showed a run stopped with Ctrl+C
   as a failed one.
 - **Fixed: two runs on cFMD at the same time.** cFMD is the
@@ -33,8 +42,9 @@ run, a record of how each run ended, and conda environments with fixed versions.
   writing.
 
 **Upgrading from 1.7.0.** Configs, commands and run folders stay valid. Container: change
-the image tag to `1.8.0`. Conda: to get the fixed versions, remove the environments and
-create them again ([Conda](../getting-started/installation.md#conda)).
+the image tag to `1.8.0`. Conda: to get the fixed versions, and the Python that the scripts
+for Claude Code need, remove the environments and create them again
+([Conda](../getting-started/installation.md#conda)).
 
 ## New in 1.7.0
 

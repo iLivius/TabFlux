@@ -66,8 +66,18 @@ input/*
 # config_smoke_x.yaml or config_cfmd_x_smoke.yaml
 config_*smoke*.yaml
 
+# What the instructions for Claude Code (AGENTS.md) and the scripts in tools/
+# write here, with the paths of one machine: the run configs (copies of
+# config.yaml), and a run record, when output.dir is the repository root by
+# mistake (its place is <output.dir>/bioflux/runs/).
+/runs/
+/bioflux/
+# A user's own notes and permissions for Claude Code
+CLAUDE.local.md
+.claude/settings.local.json
+
 # The documentation website that `mkdocs build` writes
 site/
-# and the folder where Python then keeps a compiled copy of
-# docs/hooks/large_figures.py
+# and the folders where Python keeps compiled copies of the scripts it runs
+# (docs/hooks/, tools/, .claude/hooks/)
 __pycache__/

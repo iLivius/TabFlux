@@ -1,0 +1,105 @@
+# TabFlux for status.py and launch.py: how a run is started, what its console says, what its stops mean.
+template_version: "0.3.0"
+workflow: tabflux
+outcome_file: logs/run_outcome.tsv   # no row for a check, a stop before the first level or a killed wrapper
+cleanup_scripts: []
+run_files: [runs/]                   # run configs the skills write; git-ignored
+launch:
+  engine: command
+  command: [Rscript, scripts/run_multi_tax_levels.R, "{config}"]
+  output_dir_key: output.dir
+  lock_glob: "*_saved_learners.lock" # one per level while the wrapper runs; a killed wrapper leaves it
+  input_dir_keys: [input.counts_path, input.taxa_path, input.asv_path, input.meta_path,
+                   input.test_counts_path, input.test_taxa_path, input.test_meta_path]
+step_lines:
+  started: "^== Step (\\S+) started$"
+  finished: "^== Step (\\S+) finished \\("
+  failed: "^== Step (\\S+) failed \\("
+  log: "^Its output is in (.+)$"     # printed only once step 03 has made the run folder
+  level: "^Running full pipeline for taxonomic level '([^']+)'"
+  stopped: "^(?:\\S+ ?: )?Run stopped by Ctrl\\+C or kill at "
+stages:   # a failed step leaves an output.rds too, so each stage also needs its step's finished line
+  # Feature selection: TabFlux takes the text "true" in any case, and R reads a bare y or Y as true, which the tools read as text.
+  - {name: import data, done_when: "*_saved_learners/report_parts/05_import_data/output.rds", finished_rule: 05_import_data}
+  - {name: prepare modeling inputs, done_when: "*_saved_learners/report_parts/10_prepare_modeling_inputs/output.rds", finished_rule: 10_prepare_modeling_inputs}
+  - {name: feature selection, done_when: "*_saved_learners/report_parts/11_feature_selection/output.rds", finished_rule: 11_feature_selection, when: {key: preprocessing.selecting, in: [true, "true", "True", "TRUE", "y", "Y"]}}
+  - {name: train models, done_when: "*_saved_learners/report_parts/13_train_models/output.rds", finished_rule: 13_train_models}
+  - {name: benchmark, done_when: "*_saved_learners/report_parts/14_benchmark/output.rds", finished_rule: 14_benchmark}
+  - {name: feature importance, done_when: "*_saved_learners/report_parts/19_feature_importance/output.rds", finished_rule: 19_feature_importance, when: {key: importance.method, in: [shap, perm]}}
+  # The report and the tables print no step line; they come after step 19 and fail with it.
+  - {name: report, done_when: "tabflux_{version}_{level}.html", finished_rule: 19_feature_importance}
+  - {name: cross-level tables, done_when: "*_multi_tax_results/fold_metrics_all_tax_levels.csv", finished_rule: 19_feature_importance}
+stops:   # TabFlux refuses to go on, on purpose: the user decides
+  - {rule: 03_set_parameters, where: console, match: "^Step 03_set_parameters failed: The run folder .+ holds tunings or fold predictions made from other input files",
+     reason: "the run folder holds results made from other input files or settings; nothing in it was changed",
+     way_on: "The message names each difference. Put the settings back to go on with that run, or start a new run with a new dataset.version and output.dir"}
+  - {rule: 09_define_task, where: console, match: "^Step 09_define_task failed: .*the saved tuning .+ scored its settings on other inner folds",
+     reason: "the saved tuning was made on other inner folds than this run would use",
+     way_on: "Put evaluation.inner, inner_folds, inner_repeats and dataset.group back, or start a new run with a new dataset.version and output.dir"}
+  - {rule: 10_prepare_modeling_inputs, where: console, match: "^Step 10_prepare_modeling_inputs failed: Stopped before training: ",
+     reason: "a class is found in a single group of a training part, so a tuning would fail for certain",
+     way_on: "The end of the message lists the ways on: add groups that carry the class, merge or drop classes, or set preprocessing.learner_fallback: true. Then start a new run with a new dataset.version and output.dir"}
+  - {rule: 10_prepare_modeling_inputs, where: console, match: "^Step 10_prepare_modeling_inputs failed: preprocessing\\.smote = .+ and evaluation\\.prior_correction = true both correct",
+     reason: "class balancing and the decision rule would both correct the class imbalance",
+     way_on: "Set preprocessing.smote to none, or evaluation.prior_correction to false, in a new run with a new dataset.version and output.dir"}
+  - {rule: 13_train_models, where: console, match: "^Step 13_train_models failed: .*the saved tuning .+ (scored its settings on other inner folds|was made (on other data|with the classes in another order))",
+     reason: "the saved tuning was made on other data, other inner folds or with another class order",
+     way_on: "Put the changed settings back, or start a new run with a new dataset.version and output.dir"}
+  - {rule: 14_benchmark, where: console, match: "^Step 14_benchmark failed: .*the saved tuning .+ (scored its settings on other inner folds|was made (on other data|with the classes in another order))",
+     reason: "the tuning saved for an outer fold was made on other data, other inner folds or with another class order",
+     way_on: "Put the changed settings back, or start a new run with a new dataset.version and output.dir"}
+  - {rule: 14_benchmark, where: console, match: "^Step 14_benchmark failed: Outer fold \\d+: .*(predictions|tuning files) saved in ",
+     reason: "what was saved for an outer fold does not belong to this run's data or design",
+     way_on: "Start a new run with a new dataset.version and output.dir. If the message says that deleting the outer_fold_*/ folders is enough, the user may do that instead"}
+failures:   # "\S+ ?: " is R's word "Error: ", which R translates; the three patterns without ^ can stand in the middle of a line
+  - {match: "^Status 137 means the step runner was killed from outside", where: console,
+     cause: "the step runner was killed from outside, most often for lack of memory",
+     fix: "The last '== Step ... started' line names the step. Lower execution.num_jobs (steps 13 and 14) or execution.num_threads (step 19), or give the run more memory, then resume"}
+  - {match: "^\\S+ ?: Another TabFlux run is using the run folder ", where: console,
+     cause: "another run holds this run folder, or a killed run left its lock folder behind",
+     fix: "Wait for a run that is still going. Treat the lock as live while anything about it is unknown; only the user removes it"}
+  - {match: "^\\S+ ?: This run must write into folders or files that an earlier run left", where: console,
+     cause: "folders of an earlier run belong to another user, usually root, or are read-only; no level was run",
+     fix: "The user takes the folders over (docs/troubleshooting.md, Container outputs are owned by root), then starts again"}
+  - {match: "^(\\S+ ?|Step 03_set_parameters failed|The run stopped): Cannot write to the (output|run) folder '", where: console,
+     cause: "the output folder or run folder cannot be written",
+     fix: "The user takes the folder over (docs/troubleshooting.md), or starts a new run with an output.dir they can write to"}
+  - {match: "^\\S+ ?: Quarto CLI not found in PATH", where: console, cause: "Quarto is not on the PATH; nothing was computed",
+     fix: "conda activate tabflux-r, then start again"}
+  - {match: "^\\S+ ?: Child render failed for taxonomic level '", where: console,
+     cause: "every step of the level ran, but Quarto could not build its report",
+     fix: "Quarto's error stands above this line. Fix it, then resume, or rebuild the report alone (docs/troubleshooting.md, Rebuilding a report)"}
+  - {match: "^\\S+ ?: Could not write the report to ", where: console,
+     cause: "every step of the level ran, but the report could not be written into the output folder",
+     fix: "Free space or restore write access, then resume, or rebuild the report alone (docs/troubleshooting.md, Rebuilding a report)"}
+  - {match: "^The run stopped: Step 03 made a different run folder from the one the wrapper expects", where: console,
+     cause: "step 03 made another run folder than the wrapper expects",
+     fix: "The user removes any TABFLUX_ line from the .Renviron files, then resumes"}
+  - {match: "^The run stopped: The step runner needs the R package '", where: console, cause: "an R package is missing",
+     fix: "The user runs Rscript conda/install_r_packages.R in tabflux-r"}
+  - {match: "TabPFNLicenseError", where: console,
+     cause: "the TabPFN weights are not cached, and no valid key of an account that accepted the licence was found",
+     fix: "The user sets TABPFN_TOKEN outside the chat (docs/troubleshooting.md, TabPFN), then resumes; or a new run without tabpfn in methods.pick"}
+  - {match: "^Step 02_methods_and_libraries failed: TabPFN .+ weights are not in the model cache .+ and no TabPFN key is set", where: console,
+     cause: "the TabPFN weights are not cached and no key is set",
+     fix: "The user sets TABPFN_TOKEN outside the chat (docs/troubleshooting.md, TabPFN), then resumes; or a new run without tabpfn in methods.pick"}
+  - {match: "^Step 02_methods_and_libraries failed: HF_TOKEN missing\\.", where: console,
+     cause: "the TabPFN v2.x weights need a Hugging Face token",
+     fix: "The user sets HF_TOKEN outside the chat, then resumes; or a new run with model_version \"v3.5\""}
+  - {match: "^Step 02_methods_and_libraries failed: (TabPFN Python not found at '|Python '.+' failed the TabPFN import check)", where: console,
+     cause: "TabPFN's Python environment is missing or incomplete",
+     fix: "Check runtime.tabpfn.python, env_name and model_version against the message (docs/troubleshooting.md, TabPFN)"}
+  - {match: "^Step 09_define_task failed: execution\\.num_jobs comes to \\d+ tuning workers", where: console,
+     cause: "more tuning workers than the cores allow",
+     fix: "Set execution.num_jobs to the largest number the message gives, or fewer, then resume"}
+  - {match: "more than execution\\.future_globals_max_gb|future\\.globals\\.maxSize", where: console,
+     cause: "the data sent to each worker is larger than execution.future_globals_max_gb allows",
+     fix: "Raise execution.future_globals_max_gb, then resume"}
+  # R's own message in English, German, French and Italian, then TabFlux's
+  - {match: "error writing to connection|Schreibfehler in Verbindung|erreur d'écriture vers la connexion|errore di scrittura sulla connessione|the file written cannot be read back in full", where: console,
+     cause: "a file could not be written in full, most likely because the disk is full",
+     fix: "The user frees space on the output folder's disk, then resumes"}
+benign:   # never the reason a run ended
+  - "^Warning: "   # also quotes a learner's error when learner_fallback is true
+  - "^Message: "
+  - "^Note: "

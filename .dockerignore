@@ -33,6 +33,12 @@ logs/
 **/.env
 # Scratch configs of smoke runs (quick, reduced test runs).
 config_*smoke*.yaml
+# Run configs and run records made with the scripts in tools/, and a user's own
+# notes and permissions for Claude Code.
+runs/
+bioflux/
+CLAUDE.local.md
+.claude/settings.local.json
 # Render leftovers in any folder: HTML reports, their _files/ folders,
 # Quarto's working folders and intermediates, and R's default plot file.
 **/*.html

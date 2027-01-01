@@ -71,6 +71,13 @@ Relative paths in the config resolve against `/work`, the project folder inside 
 
 Drop `--gpus all` to run on CPU; TabPFN is several times slower there. Building the image locally and the workstation install with conda are described on the [installation](https://iLivius.github.io/TabFlux/getting-started/installation/) page.
 
+**With Claude Code.** On the conda route, [Claude Code](https://claude.com/claude-code) can set up and follow a run with you: it checks the machine, writes the config from your answers to a few questions, starts the run once you agree, reports where it stands, and summarises the results. The instructions it follows are in [`AGENTS.md`](AGENTS.md) and `.claude/`. Activate the conda environment, then start Claude Code in the repository's top folder:
+
+```bash
+conda activate tabflux-r
+claude
+```
+
 ## What you get
 
 - **An honest number.** Every split keeps whole studies, sites or batches together, and feature selection and tuning are repeated inside every fold, so the reported score is the score on data the whole procedure never saw — with the per-group table and the spread across folds next to it.

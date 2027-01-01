@@ -78,7 +78,9 @@ Entries marked `●` are also copied into the container image, under `/work`.
 ├── Dockerfile                        # the image: R 4.5 + Python + TabPFN + Quarto, GPU-ready
 ├── .Renviron.example                 # TabPFN and token variables, to copy into ~/.Renviron
 ├── .gitignore, .dockerignore         # what git and the image build leave out
-├── .github/workflows/                # CI (image build, unit tests, cFMD smoke test; publishes the image on version tags) and the docs deploy
+├── .github/workflows/                # CI (image build, unit tests, cFMD smoke test; publishes the image on version tags), the tests of tools/, and the docs deploy
+├── AGENTS.md, CLAUDE.md, .claude/    # instructions for Claude Code: set up, start and follow a run on the conda route
+├── tools/                            # the Python scripts those instructions use, with their tests in tools/tests/
 ├── .devcontainer/                    # VS Code / Positron: the editor inside the image (docs: Step by step)
 ├── assets/logo.svg                   # the README logo
 ├── docs/, mkdocs.yml                 # this site

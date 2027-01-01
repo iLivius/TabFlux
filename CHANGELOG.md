@@ -30,6 +30,14 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   same packages as before. An environment made earlier keeps its versions; to get the
   fixed ones, remove it and create it again (documentation page *Installation*). The files
   are for x86-64 Linux; `conda/README.md` says what to change on macOS or ARM Linux.
+- **New: instructions for Claude Code, for runs in the conda environments.** Claude Code is
+  Anthropic's assistant for the command line (<https://claude.com/claude-code>). Started in
+  the repository's top folder, it now finds what it needs to set up and follow a run: it
+  checks the machine, writes the config from your answers to a few questions, starts the
+  run once you agree, reports where it stands or why it stopped, and summarises the
+  results. The instructions are in `AGENTS.md` and `.claude/`, the Python scripts they use
+  in `tools/`; `tabflux-r` now has Python 3.12.3 and PyYAML 6.0.3 for them. The analysis
+  does not use these files, and the image does not contain them.
 - **The lock folder names the machine.** The message of a run that finds its run folder
   locked gave the config, start time and process of the other run. It now gives its machine
   too: on a disk that several machines share, a process number alone does not say where to
