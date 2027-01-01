@@ -35,7 +35,7 @@
 # or in a published image (nothing to install):
 #   docker run --rm -v "$PWD:/work" ghcr.io/ilivius/tabflux:1.7.0 Rscript tests/test_runner_fidelity.R
 # CI (the checks GitHub runs on pull requests, on version tags and on pushes to
-# main that change more than the documentation; .github/workflows/ci.yml)
+# main that can change the image or its tests; .github/workflows/ci.yml)
 # builds the image and runs every tests/test_*.R in it; a version's image is
 # published only after they pass on the same commit.
 # Output: a PASS line per check, then the run time. SKIP (exit status 0) when

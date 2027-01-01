@@ -1,0 +1,44 @@
+# Tests of the helper scripts in tools/ and of the guard in .claude/hooks/: the
+# Python programs with which Claude Code checks the machine, starts a run and
+# follows it (see AGENTS.md).
+# Why not in ci.yml: that workflow builds the image first and takes about an
+# hour. These scripts are not in the image and need only Python, so they are
+# tested here, on a bare runner, within minutes.
+# How: each test makes toy configs, run folders and logs in a temporary folder
+# and checks what a script does with them. No model is trained, and the runner
+# needs no R, conda or GPU.
+# When: a push to main that changes tools/, .claude/ or this file, every pull
+# request, and by hand from the Actions tab. A version tag starts no run: its
+# commit was tested when it reached main.
+
+name: tools-tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/**"
+      - ".claude/**"
+      - ".github/workflows/tools-tests.yml"
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tools-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Python version and the PyYAML (it reads the run configs) are those
+      # of conda/tabflux-r.yml, the environment in which the scripts run.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # pytest finds and runs the tests. Its version is fixed too, so that a new
+      # pytest cannot break them unannounced.
+      - run: pip install pyyaml==6.0.3 pytest==9.2.0
+
+      # Two tests are always skipped here: they need Snakemake, which TabFlux
+      # does not use. The scripts are shared with workflows that do.
+      - run: python -m pytest tools/tests
