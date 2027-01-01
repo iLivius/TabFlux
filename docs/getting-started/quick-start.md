@@ -252,9 +252,11 @@ Rscript scripts/run_multi_tax_levels.R config.yaml --check
 The check runs steps 01 to 10 of every level on your files, all that comes before the first
 model, and ends with `Check passed` or with the message on which the run would stop
 ([Troubleshooting](../troubleshooting.md#the-run-stops-at-the-start)). The amplicon demo's
-check takes 15 s. The steps write into a temporary folder: `output.dir` and the results of
-earlier runs stay as they are. cFMD downloads go into their cache, where the run finds them.
-Not tested: the training, its memory and time, and the report.
+check takes 15 s. The steps write into a temporary folder: the results of earlier runs stay
+as they are. cFMD downloads go into their cache, where the run finds them.
+Not tested: the training and all that follows it (steps 11 to 19), its memory and time, and
+the report. Of an [external test set](your-data.md#the-external-test-set) the check tests
+only that the files exist: step 18 is the first to read them.
 
 To run the steps by hand on the image's software, use VS Code's dev container
 ([step by step](interactive.md#vs-code-in-the-container)).

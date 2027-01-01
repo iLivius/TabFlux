@@ -61,7 +61,7 @@ allowed-tools: Bash(python tools/status.py *)
    - If the command says that the folder `is not a folder` and exits 2, the folder does not exist yet and no run is going there: go on to step 8, and do not create the folder. For a resume it means that the config names the wrong folder: correct it first.
    - Never use `--launch-dir`: it sees nothing here.
 8. Run the check, from the repository: `Rscript scripts/run_multi_tax_levels.R --check <new config>`
-   - It runs steps 01 to 10 of every level on the real tables, all that comes before the first model. It writes into a temporary folder, which it removes, and installs nothing. `output.dir` and earlier results stay as they are.
+   - It runs steps 01 to 10 of every level on the real tables, all that comes before the first model. It writes into a temporary folder, which it removes, and installs nothing. Earlier results stay as they are.
    - With input.source: cfmd this downloads the profiles: ask first. They go into `input.cfmd.cache_dir` (5 to 14 MB), where the run finds them.
    - It can outlast the time limit of your shell tool: run it in the background. It has passed only when it prints `Check passed` and exits 0.
    - The same command without `--check` is the real run. Never type it from this skill.

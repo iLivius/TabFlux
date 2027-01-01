@@ -64,7 +64,7 @@ Nothing is broken: TabFlux refuses to mix results that do not belong together, o
 | `Child render failed for taxonomic level`, `Could not write the report to` | Quarto could not build the report, or the report could not be written | fix the cause, then resume: that also runs the levels still to come and joins the tables. Rebuilding the report alone (`docs/troubleshooting.md`, Rebuilding a report) does neither |
 | `Step 03 made a different run folder from the one the wrapper expects` | usually a `TABFLUX_` line in an `.Renviron` file | the user removes the line, then resume |
 
-A resume after one of the last rows repeats every step and takes the finished results from the run folder, so it is much shorter than the run.
+A resume repeats every step, but takes finished tunings, models and folds from the run folder. So a level that was done is quick, and a level that was not started takes as long as in a first run. So does a level that stopped before its first model: nothing of its training is saved yet.
 
 ## Lines that look like failures and are not
 

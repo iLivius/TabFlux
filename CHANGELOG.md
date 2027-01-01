@@ -15,9 +15,10 @@ All notable changes to TabFlux. Released versions are tagged in git from 1.6.0 o
   `Rscript scripts/run_multi_tax_levels.R config.yaml --check` makes the wrapper's own
   checks, then runs steps 01 to 10 of every level, all that comes before the first model.
   It ends with `Check passed`, or with the message on which the run would stop. The steps
-  write into a temporary folder, so `output.dir` and the results of earlier runs stay as
-  they are; a rerun that would stop because its settings or input changed is found too. A
-  check installs no R package, it names the missing ones.
+  write into a temporary folder, so the results of earlier runs stay as they are; cFMD
+  input is downloaded into its cache, `input.cfmd.cache_dir`, where the run finds it. A
+  rerun that would stop because its settings or input changed is found too. A check
+  installs no R package, it names the missing ones.
 - **The conda environments have fixed versions, those of the image.** Until now an
   environment made from `conda/` took the newest packages of the day, so two made months
   apart could give different numbers. `tabflux-r` now has the image's R (4.5.3) and Quarto

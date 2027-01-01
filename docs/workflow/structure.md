@@ -197,7 +197,9 @@ With `--check` it makes the same checks, then runs only steps 01 to 10 of each l
 that comes before the first model. The steps write into a temporary folder, which gets
 copies of the settings and tunings an earlier run saved in the run folder, so a rerun that
 would stop on them stops here too. A check claims no lock and changes nothing in
-`output.dir` ([Running on your own data](../getting-started/quick-start.md#running-on-your-own-data)).
+`output.dir`, with one exception: cFMD input goes into its cache, `input.cfmd.cache_dir`, as
+in a run, and both shipped cFMD configs have that folder in `output.dir`
+([Running on your own data](../getting-started/quick-start.md#running-on-your-own-data)).
 
 The wrapper stops at the first level that fails, and that level gets no report:
 

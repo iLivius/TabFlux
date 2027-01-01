@@ -47,4 +47,4 @@ A key counts as set when one of these holds it, and the last one that names it w
 
 ## What these checks do not test
 
-The other settings of the config, whether the tables fit together, and the R packages. `Rscript scripts/run_multi_tax_levels.R --check <config>` tests them: it runs steps 01 to 10 of every level on the real input, in a temporary folder (`configure` skill, step 8).
+The other settings of the config, whether the tables fit together, and the R packages. `Rscript scripts/run_multi_tax_levels.R --check <config>` tests them: it runs steps 01 to 10 of every level on the real input, in a temporary folder (`configure` skill, step 8). Nothing tests what the tables of an external test set hold before step 18 reads them: tell the user so when `input.test_counts_path` is set.

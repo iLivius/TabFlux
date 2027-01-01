@@ -51,6 +51,34 @@ def test_the_config_keys_exist_in_the_template():
 
 # ------------------------------------------------------------------ messages
 
+# Pieces of R code that print what monitor.yaml looks for in every run (a level started, a step started, finished or failed,
+# where its output is, stopped by hand), and pieces of some messages. The number says in how many places of the R code a
+# piece stands now. When a text is changed, even in one of several places, its number is another one and the test fails:
+# monitor.yaml then needs the same change.
+LINES_IN_CODE = [
+    ('log_line("== Step ", step, " started")', 1),
+    ('log_line("== Step ", step, end_word, ', 1),
+    ('" finished (" else " failed ("', 1),
+    ('log_line("Step ", step, " failed: ", ', 1),
+    ('log_line("Its output is in ", ', 1),
+    ("The run stopped: ", 1),
+    ('"Running full pipeline"', 1),
+    ('"%s for taxonomic level \'%s\' (', 1),
+    ('" stopped by Ctrl+C or kill at "', 1),
+    ("Cannot write to the output folder '", 2),
+    ("Cannot write to the run folder '", 2),
+    (" weights are not in the model cache (", 1),
+    ('"the fit failed:"', 3),
+    ('"the prediction failed:"', 1),
+    ("Set execution.num_jobs to %d", 1),
+]
+
+
+@pytest.mark.parametrize("in_code, places", LINES_IN_CODE)
+def test_the_r_code_still_prints_these_lines(in_code, places):
+    assert R_CODE.count(in_code) == places
+
+
 # TabFlux stops on purpose: the step, its message, and a piece of the message as the R code holds it.
 STOPS = [
     ("03_set_parameters", "The run folder x_saved_learners holds tunings or fold predictions made from other input files or "
