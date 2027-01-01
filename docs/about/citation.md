@@ -9,8 +9,8 @@ version that produced them
 
 If TabFlux is useful in your work, please cite the software:
 
-> Antonielli, L., & Pucher, L. (2026). *TabFlux: machine-learning classification of
-> microbial community profiles* (v1.7.0). Zenodo. <https://doi.org/10.5281/zenodo.25566084>
+> Antonielli, L., & Pucher, L. (2027). *TabFlux: machine-learning classification of
+> microbial community profiles* (v1.8.0). Zenodo. <https://doi.org/10.5281/zenodo.25875808>
 
 Each release gets its own version DOI: cite the one you ran. The concept DOI,
 [10.5281/zenodo.23041257](https://doi.org/10.5281/zenodo.23041257), always resolves to
