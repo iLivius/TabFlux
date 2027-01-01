@@ -20,7 +20,7 @@ TabFlux needs no database that is installed by hand. It downloads two things by 
 1. Run `python tools/preflight.py --config <config file> --databases-only`. Use the config the user has named.
 2. List what is missing: its name, size, source and the config key that belongs to it (`references/databases.md`).
 3. cFMD profiles:
-   1. Choose the folder with the user. Propose one folder per machine, outside every output folder, and reuse it for all cFMD runs: the next run then finds the files and downloads only what is new. If the profiles already lie elsewhere on this machine, propose that folder. The folder goes into `input.cfmd.cache_dir` through the `configure` skill.
+   1. Choose the folder with the user. Propose one folder per machine, outside every output folder, and reuse it for all cFMD runs: the next run then finds the files and downloads only what is new. If the profiles already lie elsewhere on this machine, propose that folder if the user may write to it: TabFlux writes into it in every run. The folder goes into `input.cfmd.cache_dir` through the `configure` skill.
    2. Check the free space on that disk. If the space is short, say so and stop.
    3. Say what the download is, where it goes and how big it is. Wait for the user's yes.
    4. After the yes, run the check of the config (`configure` skill, step 8): it fetches the profiles. There is no command that only downloads.

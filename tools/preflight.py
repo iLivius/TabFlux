@@ -75,6 +75,8 @@ DEFAULT_TABPFN_ENVIRONMENT = "tabflux-tabpfn35-gpu"
 DEFAULT_TABPFN_VERSION = "v3.5"
 DEFAULT_CFMD_CACHE = "input/cfmd_cache"
 DEFAULT_CFMD_RELEASE = "v1.3.2"
+# How many datasets of a cFMD release have a profile. input.cfmd.datasets: [] means all of them.
+CFMD_DATASETS = {"v1.3.2": 107}
 # The taxonomic levels at which TabFlux sums the counts to a rank. That needs the taxonomy of every sequence; the
 # levels ASV and SGB keep the features of the input as they are.
 RANKS = {"phylum", "class", "order", "family", "genus", "species"}
@@ -174,7 +176,7 @@ def tabpfn_weights_checks(config: dict, variables: dict[str, str]) -> list[Check
             return [Check(name, PASS, f"HF_TOKEN is set, which the {version} weights need")]
         return [Check(name, FAIL, f"the {version} weights need a Hugging Face token, and HF_TOKEN is not set",
                       fix="the user puts HF_TOKEN=<token> into ~/.Renviron, never into the chat, or chooses "
-                          "model_version \"v3.5\"")]
+                          "model_version \"v3.5\" and env_name \"tabflux-tabpfn35-gpu\"")]
 
     # Where the tabpfn package keeps the weights: the first of these three that is given.
     user_cache = first_filled(variables.get("XDG_CACHE_HOME"), Path.home() / ".cache")
@@ -216,14 +218,31 @@ def tabpfn_weights_checks(config: dict, variables: dict[str, str]) -> list[Check
 
 
 def cfmd_profiles_check(config: dict) -> Check:
-    """The cFMD profiles are on this machine. TabFlux downloads the missing ones in step 03, which the check of the
-    config runs too. manifest.rds is its list of the files it has already downloaded, one list per cFMD release."""
+    """The cFMD profiles that the config names are on this machine, in a folder that TabFlux can write to. It downloads
+    the missing ones in step 03, which the check of the config runs too, and writes into the folder in every run."""
     release = re.sub(r"[^A-Za-z0-9._-]", "_", str(setting(config, "input.cfmd.ref", DEFAULT_CFMD_RELEASE)))
-    cache = full_path(setting(config, "input.cfmd.cache_dir", DEFAULT_CFMD_CACHE), REPO_ROOT)
-    if os.path.isfile(cache / release / "manifest.rds"):
-        return Check("cFMD profiles", PASS, f"profiles of release {release} are in {cache}")
-    return Check("cFMD profiles", WARN, f"no profiles of release {release} are in {cache} yet: the check of the "
-                                        "config, or the run, downloads them (5 to 14 MB)",
+    cache_dir = str(setting(config, "input.cfmd.cache_dir", DEFAULT_CFMD_CACHE))
+    cache = full_path(cache_dir, REPO_ROOT)
+
+    # The folder. TabFlux would take an empty cache_dir for the top of the disk.
+    problem = folder_problem(cache / release) if cache_dir else "it is empty"
+    if problem:
+        return Check("cFMD profiles", FAIL, f"input.cfmd.cache_dir cannot be used: {problem}",
+                     fix="name a folder you can write to, or delete the key to use input/cfmd_cache")
+
+    # The profiles: one file per dataset, which begins with the dataset's name.
+    ending = "_taxonomic_profiles.tsv"
+    there = {path.name.removesuffix(ending) for path in (cache / release).glob("*" + ending)}
+    wanted = setting(config, "input.cfmd.datasets", [])
+    wanted = wanted if isinstance(wanted, list) else [wanted]
+    if wanted:
+        all_there = all(str(name) in there for name in wanted)
+    else:  # no name means every dataset of the release
+        all_there = len(there) == CFMD_DATASETS.get(release)
+    if all_there:
+        return Check("cFMD profiles", PASS, f"the profiles of release {release} that the config wants are in {cache}")
+    return Check("cFMD profiles", WARN, f"{len(there)} dataset(s) of release {release} are in {cache}: the check of "
+                                        "the config, or the run, downloads what is missing (5 to 14 MB in all)",
                  fix="ask the user before the check or the run downloads them, and whether that folder is right")
 
 
@@ -282,6 +301,19 @@ def quarto_check() -> Check:
     return check
 
 
+def named_environment_folder(environment: str, variables: dict[str, str]) -> Path | None:
+    """The folder of a conda environment of which only the name is known, looked up as step 02 does it
+    (tabflux_detect_conda_root() in R/tabflux_config_helpers.R): in envs/ of the conda that CONDA_EXE names, then in
+    envs/ of the conda on the PATH. None when neither holds it."""
+    for program in (variables.get("CONDA_EXE"), shutil.which("conda")):
+        if program:
+            conda_root = Path(os.path.realpath(program)).parent.parent  # the program is <conda root>/bin/conda
+            folder = conda_root / "envs" / environment
+            if os.path.isdir(folder):
+                return folder
+    return None
+
+
 def tabpfn_python_check(config: dict, variables: dict[str, str]) -> Check:
     """TabPFN's Python is there. Step 02 takes the first of these that is given (resolve_tabpfn_runtime() in
     scripts/steps/02_methods_and_libraries.R): the program named in the config, the one in TABPFN_PYTHON, or
@@ -297,17 +329,24 @@ def tabpfn_python_check(config: dict, variables: dict[str, str]) -> Check:
         chosen_by, python = "runtime.tabpfn.python", full_path(from_config, steps_folder)
     elif from_variable:
         chosen_by, python = "TABPFN_PYTHON", full_path(from_variable, steps_folder)
-    elif full_path(environment, steps_folder).is_dir():
+    elif os.path.isdir(full_path(environment, steps_folder)):
         chosen_by, python = "runtime.tabpfn.env_name", full_path(environment, steps_folder) / "bin" / "python"
     elif conda_root:
         chosen_by = "runtime.tabpfn.env_name and the conda root"
         python = full_path(conda_root, steps_folder) / "envs" / environment / "bin" / "python"
-    else:  # only a name is known: ask conda for it
-        check = check_conda_env(environment, "TabPFN runs in it")
-        if check.status == FAIL:
-            check.fix = ("the user makes the environment (conda/README.md has the command), or runtime.tabpfn.env_name "
-                         "names another one")
-        return check
+    else:  # only a name is known
+        folder = named_environment_folder(environment, variables)
+        if folder is None:  # does conda know the name at all?
+            check = check_conda_env(environment, "TabPFN runs in it")
+            if check.status == PASS:  # yes, but in another folder, such as ~/.conda/envs
+                check.status = WARN
+                check.message = f"{check.message}, where TabFlux may not find it by its name"
+                check.fix = "give its full folder in runtime.tabpfn.env_name"
+            elif check.status == FAIL:
+                check.fix = ("the user makes the environment (conda/README.md has the command), or "
+                             "runtime.tabpfn.env_name gives the name or the full folder of one that exists")
+            return check
+        chosen_by, python = "runtime.tabpfn.env_name", folder / "bin" / "python"
 
     if os.path.isfile(python):
         return Check("TabPFN's Python", PASS, f"found at {python} (chosen by {chosen_by})")
@@ -331,7 +370,8 @@ def gpu_check() -> Check:
 # ------------------------------------------------------------------ the run config
 
 def missing_files(config: dict, keys: list[str]) -> list[str]:
-    """What is wrong with the files that these config keys name, one text per key; empty when all files are there."""
+    """What is wrong with the files that these config keys name, one text per key; empty when all files are there and
+    can be read."""
     problems = []
     for key in keys:
         value = str(setting(config, key))
@@ -339,6 +379,8 @@ def missing_files(config: dict, keys: list[str]) -> list[str]:
             problems.append(f"{key} is empty")
         elif not os.path.isfile(full_path(value, REPO_ROOT)):
             problems.append(f"{key} names a file that does not exist: {value}")
+        elif not os.access(full_path(value, REPO_ROOT), os.R_OK):
+            problems.append(f"{key} names a file that you may not read: {value}")
     return problems
 
 
@@ -347,8 +389,9 @@ def files_check(name: str, config: dict, keys: list[str]) -> Check:
     problems = missing_files(config, keys)
     if problems:
         return Check(name, FAIL, "; ".join(problems),
-                     fix="correct the path in the run config; a relative path starts at the repository")
-    return Check(name, PASS, f"the files of {', '.join(keys)} exist")
+                     fix="correct the path in the run config (a relative path starts at the repository), or get the "
+                         "right to read the file")
+    return Check(name, PASS, f"the files of {', '.join(keys)} exist and can be read")
 
 
 def input_files_check(config: dict) -> Check:

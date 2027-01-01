@@ -160,6 +160,14 @@ def test_missing_input_files_fail(toy_machine, keys, text):
     assert check.status == "FAIL" and text in check.message
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="the administrator may read everything")
+def test_an_input_file_that_may_not_be_read_fails(toy_machine):
+    add_file(toy_machine.repo / "combined.txt").chmod(0o000)
+    add_file(toy_machine.repo / "meta.csv")
+    check = preflight.input_files_check({"input": {"asv_path": "combined.txt", "meta_path": "meta.csv"}})
+    assert check.status == "FAIL" and "input.asv_path names a file that you may not read" in check.message
+
+
 def test_an_input_path_may_start_at_the_home_folder(toy_machine):
     add_file(toy_machine.home / "data" / "combined.txt")
     add_file(toy_machine.home / "data" / "meta.csv")
@@ -258,9 +266,17 @@ def test_each_source_of_tabpfns_python(toy_machine, tmp_path, monkeypatch):
     environment = conda_root / "envs" / "tabflux-tabpfn35-gpu"
     add_program(toy_machine, "conda", json.dumps(
         {"envs": [str(environment)], "envs_dirs": [str(conda_root / "envs")], "root_prefix": str(conda_root)}))
-    check = tabpfn_python()
-    assert check.status == "PASS" and str(environment) in check.message
+    check = tabpfn_python()  # conda knows it, but it does not lie below the folder of that conda
+    assert check.status == "WARN" and str(environment) in check.message and "full folder" in check.fix
     assert tabpfn_python(env_name="not_there").status == "FAIL"
+    python = add_file(environment / "bin" / "python")
+    add_file(conda_root / "bin" / "conda")
+    monkeypatch.setenv("CONDA_EXE", str(conda_root / "bin" / "conda"))
+    assert tabpfn_python().status == "PASS"
+    add_file(toy_machine.programs.parent / "envs" / "of_the_path" / "bin" / "python")
+    assert tabpfn_python(env_name="of_the_path").status == "PASS"  # held by the conda on the PATH, not by CONDA_EXE's
+    monkeypatch.delenv("CONDA_EXE")
+    python.unlink()
 
     # 4. The name below a given conda root: the variable first, then the config.
     monkeypatch.setenv("TABPFN_CONDA_ROOT", str(conda_root))
@@ -284,6 +300,16 @@ def test_each_source_of_tabpfns_python(toy_machine, tmp_path, monkeypatch):
     python = add_file(tmp_path / "my_python")
     check = tabpfn_python(env_name=str(folder), python=str(python))
     assert check.status == "PASS" and "runtime.tabpfn.python" in check.message
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the administrator may enter every folder")
+def test_an_environment_in_a_folder_that_may_not_be_entered_fails(toy_machine, tmp_path):
+    locked = tmp_path / "locked"
+    add_file(locked / "environment" / "bin" / "python")
+    locked.chmod(0o000)
+    check = tabpfn_python(env_name=str(locked / "environment"))
+    locked.chmod(0o755)
+    assert check.status == "FAIL"
 
 
 def test_a_relative_tabpfn_python_starts_at_the_folder_of_the_steps(toy_machine):
@@ -381,12 +407,28 @@ def test_other_model_versions(toy_machine, monkeypatch):
 def test_cfmd_profiles(toy_machine):
     config = {"input": {"source": "cfmd"}}
     assert preflight.cfmd_profiles_check(config).status == "WARN"
-    add_file(toy_machine.repo / "input" / "cfmd_cache" / "v1.3.2" / "manifest.rds")  # TabFlux's default folder
-    assert preflight.cfmd_profiles_check(config).status == "PASS"
-    config["input"]["cfmd"] = {"cache_dir": "~/cfmd", "ref": "my/branch"}
+    default_folder = toy_machine.repo / "input" / "cfmd_cache" / "v1.3.2"
+    add_file(default_folder / "manifest.rds")  # lists only what was downloaded so far
     assert preflight.cfmd_profiles_check(config).status == "WARN"
-    add_file(toy_machine.home / "cfmd" / "my_branch" / "manifest.rds")
+    for number in range(107):
+        add_file(default_folder / f"Set{number}_taxonomic_profiles.tsv")
     assert preflight.cfmd_profiles_check(config).status == "PASS"
+    config["input"]["cfmd"] = {"cache_dir": "~/cfmd", "ref": "my/branch", "datasets": ["One_2020"]}
+    assert preflight.cfmd_profiles_check(config).status == "WARN"
+    add_file(toy_machine.home / "cfmd" / "my_branch" / "One_2020_taxonomic_profiles.tsv")
+    assert preflight.cfmd_profiles_check(config).status == "PASS"
+    config["input"]["cfmd"]["cache_dir"] = ""
+    assert preflight.cfmd_profiles_check(config).status == "FAIL"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the administrator may write everywhere")
+def test_a_cfmd_folder_that_may_not_be_written_fails(toy_machine):
+    folder = toy_machine.home / "cfmd" / "v1.3.2"
+    add_file(folder / "One_2020_taxonomic_profiles.tsv")
+    folder.chmod(0o555)
+    check = preflight.cfmd_profiles_check({"input": {"cfmd": {"cache_dir": "~/cfmd", "datasets": ["One_2020"]}}})
+    folder.chmod(0o755)
+    assert check.status == "FAIL" and "you may not write to" in check.message
 
 
 # ------------------------------------------------------------------ which checks a config gets
