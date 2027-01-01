@@ -1,0 +1,273 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="864pt" height="547.2pt" viewBox="0 0 864 547.2" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 547.2 
+L 864 547.2 
+L 864 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 74.88 133.2 
+L 414.72 133.2 
+Q 424.8 133.2 424.8 123.12 
+L 424.8 92.88 
+Q 424.8 82.8 414.72 82.8 
+L 74.88 82.8 
+Q 64.8 82.8 64.8 92.88 
+L 64.8 123.12 
+Q 64.8 133.2 74.88 133.2 
+z
+" clip-path="url(#peb3e7ee6c0)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 74.88 205.2 
+L 414.72 205.2 
+Q 424.8 205.2 424.8 195.12 
+L 424.8 164.88 
+Q 424.8 154.8 414.72 154.8 
+L 74.88 154.8 
+Q 64.8 154.8 64.8 164.88 
+L 64.8 195.12 
+Q 64.8 205.2 74.88 205.2 
+z
+" clip-path="url(#peb3e7ee6c0)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 74.88 277.2 
+L 414.72 277.2 
+Q 424.8 277.2 424.8 267.12 
+L 424.8 236.88 
+Q 424.8 226.8 414.72 226.8 
+L 74.88 226.8 
+Q 64.8 226.8 64.8 236.88 
+L 64.8 267.12 
+Q 64.8 277.2 74.88 277.2 
+z
+" clip-path="url(#peb3e7ee6c0)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 74.88 367.2 
+L 414.72 367.2 
+Q 424.8 367.2 424.8 357.12 
+L 424.8 308.88 
+Q 424.8 298.8 414.72 298.8 
+L 74.88 298.8 
+Q 64.8 298.8 64.8 308.88 
+L 64.8 357.12 
+Q 64.8 367.2 74.88 367.2 
+z
+" clip-path="url(#peb3e7ee6c0)" style="fill: #f5f7f8; stroke: #d2dce1; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 74.88 457.2 
+L 414.72 457.2 
+Q 424.8 457.2 424.8 447.12 
+L 424.8 398.88 
+Q 424.8 388.8 414.72 388.8 
+L 74.88 388.8 
+Q 64.8 388.8 64.8 398.88 
+L 64.8 447.12 
+Q 64.8 457.2 74.88 457.2 
+z
+" clip-path="url(#peb3e7ee6c0)" style="fill: #f5f7f8; stroke: #172a3a; stroke-width: 1.6; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 244.8 135.20127 
+Q 244.8 144.002994 244.8 150.904061 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+    <path d="M 248.2 144.104061 
+L 244.8 150.904061 
+L 241.4 144.104061 
+L 248.2 144.104061 
+z
+" clip-path="url(#peb3e7ee6c0)" style="fill: #526372; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 244.8 207.20127 
+Q 244.8 216.002994 244.8 222.904061 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+    <path d="M 248.2 216.104061 
+L 244.8 222.904061 
+L 241.4 216.104061 
+L 248.2 216.104061 
+z
+" clip-path="url(#peb3e7ee6c0)" style="fill: #526372; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 244.8 279.20127 
+Q 244.8 288.002994 244.8 294.904061 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+    <path d="M 248.2 288.104061 
+L 244.8 294.904061 
+L 241.4 288.104061 
+L 248.2 288.104061 
+z
+" clip-path="url(#peb3e7ee6c0)" style="fill: #526372; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 244.8 369.20127 
+Q 244.8 378.002994 244.8 384.904061 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+    <path d="M 248.2 378.104061 
+L 244.8 384.904061 
+L 241.4 378.104061 
+L 248.2 378.104061 
+z
+" clip-path="url(#peb3e7ee6c0)" style="fill: #526372; stroke: #526372; stroke-width: 1.7; stroke-linecap: round"/>
+   </g>
+   <g id="patch_11">
+    <path d="M 42.48 538.56 
+L 821.52 538.56 
+Q 831.6 538.56 831.6 528.48 
+L 831.6 487.44 
+Q 831.6 477.36 821.52 477.36 
+L 42.48 477.36 
+Q 32.4 477.36 32.4 487.44 
+L 32.4 528.48 
+Q 32.4 538.56 42.48 538.56 
+z
+" clip-path="url(#peb3e7ee6c0)" style="fill: #ffffff; stroke-dasharray: 4.44,1.92; stroke-dashoffset: 0; stroke: #8d9ba7; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="line2d_1">
+    <path d="M 424.8 97.2 
+L 439.2 97.2 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372"/>
+   </g>
+   <g id="line2d_2">
+    <path d="M 424.8 180 
+L 439.2 180 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372"/>
+   </g>
+   <g id="line2d_3">
+    <path d="M 424.8 252 
+L 439.2 252 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372"/>
+   </g>
+   <g id="line2d_4">
+    <path d="M 424.8 324 
+L 439.2 324 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372"/>
+   </g>
+   <g id="line2d_5">
+    <path d="M 424.8 402.48 
+L 439.2 402.48 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372"/>
+   </g>
+   <g id="line2d_6">
+    <path d="M 54 367.2 
+L 54 82.8 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_7">
+    <path d="M 54 367.2 
+L 61.2 367.2 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_8">
+    <path d="M 54 82.8 
+L 61.2 82.8 
+" clip-path="url(#peb3e7ee6c0)" style="fill: none; stroke: #526372; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="text_1">
+    <text style="fill: #172a3a; font: 700 20px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="30.71875" transform="rotate(-0 32.4 30.71875)">From the cFMD release to the table the models see</text>
+   </g>
+   <g id="text_2">
+    <text style="fill: #526372; font: 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="32.4" y="55.508438" transform="rotate(-0 32.4 55.508438)">cFMD v1.3.2 and config_cfmd_category.yaml (all datasets), TabFlux 1.7.0</text>
+   </g>
+   <g id="text_3">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="101.063125" transform="rotate(-0 79.2 101.063125)">cFMD v1.3.2 on GitHub</text>
+   </g>
+   <g id="text_4">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="122.525156" transform="rotate(-0 79.2 122.525156)">109 datasets · 4,125 metadata rows</text>
+   </g>
+   <g id="text_5">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="173.008438" transform="rotate(-0 79.2 173.008438)">Profiles read, lineage rows only</text>
+   </g>
+   <g id="text_6">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="194.525156" transform="rotate(-0 79.2 194.525156)">107 datasets · 4,067 samples · 8,161 taxa</text>
+   </g>
+   <g id="text_7">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="245.063125" transform="rotate(-0 79.2 245.063125)">Sample checks</text>
+   </g>
+   <g id="text_8">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="265.805156" transform="rotate(-0 79.2 265.805156)">profile sums to ≥ 99 % · has a metadata row</text>
+   </g>
+   <g id="text_9">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="316.343125" transform="rotate(-0 79.2 316.343125)">Datasets with ≥ 10 samples</text>
+   </g>
+   <g id="text_10">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="337.805156" transform="rotate(-0 79.2 337.805156)">65 datasets · 3,886 samples ·</text>
+   </g>
+   <g id="text_11">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="357.245156" transform="rotate(-0 79.2 357.245156)">7,847 taxa · 15 categories</text>
+   </g>
+   <g id="text_12">
+    <text style="fill: #172a3a; font: 700 14px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="406.288437" transform="rotate(-0 79.2 406.288437)">Categories with ≥ 50 samples (step 06)</text>
+   </g>
+   <g id="text_13">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="427.805156" transform="rotate(-0 79.2 427.805156)">57 datasets · 3,680 samples ·</text>
+   </g>
+   <g id="text_14">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="79.2" y="447.245156" transform="rotate(-0 79.2 447.245156)">7,285 taxa · 7 categories</text>
+   </g>
+   <g id="text_15">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="446.4" y="100.737422" transform="rotate(-0 446.4 100.737422)">no profile file: KawaiT_2012, RippF_2014 (3 rows)</text>
+   </g>
+   <g id="text_16">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="446.4" y="121.085156" transform="rotate(-0 446.4 121.085156)">no profile column: 55 rows in 18 datasets</text>
+   </g>
+   <g id="text_17">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="446.4" y="183.537422" transform="rotate(-0 446.4 183.537422)">HeilCS_2018: 6 metadata rows in the profile skipped</text>
+   </g>
+   <g id="text_18">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="446.4" y="255.725156" transform="rotate(-0 446.4 255.725156)">v1.3.2: no sample removed</text>
+   </g>
+   <g id="text_19">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="446.4" y="327.725156" transform="rotate(-0 446.4 327.725156)">−42 datasets (181 samples);</text>
+   </g>
+   <g id="text_20">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="446.4" y="347.165156" transform="rotate(-0 446.4 347.165156)">314 taxa no longer in any sample</text>
+   </g>
+   <g id="text_21">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="446.4" y="406.205156" transform="rotate(-0 446.4 406.205156)">−8 categories (206 samples),</text>
+   </g>
+   <g id="text_22">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="446.4" y="427.805156" transform="rotate(-0 446.4 427.805156)">which empties 8 datasets;</text>
+   </g>
+   <g id="text_23">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="446.4" y="447.245156" transform="rotate(-0 446.4 447.245156)">562 taxa now in no sample are dropped</text>
+   </g>
+   <g id="text_24">
+    <text style="fill: #526372; font: 13.5px 'DejaVu Sans', sans-serif" transform="translate(43.325156 344.550938) rotate(-90)">cFMD module, step 03 (input.cfmd)</text>
+   </g>
+   <g id="text_25">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="498.897422" transform="rotate(-0 46.8 498.897422)">cFMD demo (config_cfmd_demo.yaml): 18 named datasets → 1,020 samples · 4,494 taxa</text>
+   </g>
+   <g id="text_26">
+    <text style="fill: #172a3a; font: 13.5px 'DejaVu Sans', sans-serif; text-anchor: start" x="46.8" y="522.125156" transform="rotate(-0 46.8 522.125156)">→ step 06: 891 samples · 3,953 taxa · 4 categories</text>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="peb3e7ee6c0">
+   <rect x="0" y="0" width="864" height="547.2"/>
+  </clipPath>
+ </defs>
+</svg>
