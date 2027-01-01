@@ -448,8 +448,12 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
   # ../<report>.html. Full paths would show where output.dir sat on the
   # machine and lead nowhere once the results are moved or read outside the
   # container.
+  # Dummy step 03 also prints the line the wrapper wrote into the lock folder
+  # of this run, for the check in case 12: the folder is gone after the run.
+  print_lock_line <- 'cat(readLines(file.path(paste0(save_dir, ".lock"), "info.txt")), sep = "\\n")'
   whole <- run_wrapper_with_output_dir("results", report_template = "report.qmd",
-                                       write_metrics = TRUE)
+                                       write_metrics = TRUE,
+                                       step_code = list("03_set_parameters" = print_lock_line))
   whole_combined <- file.path(whole$root, "results", combined_name)
   manifest_file <- file.path(whole_combined, "multi_tax_run_manifest.csv")
   if (!file.exists(manifest_file)) cat(whole$console, sep = "\n")
@@ -638,6 +642,13 @@ if (nzchar(Sys.which("quarto")) && file.exists(wrapper_script) &&
      length(list.files(file.path(whole$root, "results"), pattern = "[.]lock$")) == 0 &&
        length(list.files(file.path(failed$root, "results"), pattern = "[.]lock$")) == 0 &&
        length(list.files(rel_dir, pattern = "[.]lock$")) == 0)
+  # The line in a lock says whose it is: config, start time, process and
+  # machine (the whole run of case 4 printed its own).
+  lock_line <- grep("^config config[.]yaml, started ", whole$console, value = TRUE)
+  ok("the lock folder of a run names its config, start time, process and machine",
+     length(lock_line) == 1 &&
+       grepl("started [0-9-]+ [0-9:]+, process [0-9]+, host ", lock_line) &&
+       endsWith(lock_line, paste0(", host ", Sys.info()[["nodename"]])))
   held_lock <- file.path(whole$root, "results", paste0(run_folder_name, ".lock"))
   dir.create(held_lock)
   writeLines("config other.yaml, started 2026-01-01 10:00:00, process 4242", file.path(held_lock, "info.txt"))

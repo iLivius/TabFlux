@@ -578,8 +578,12 @@ for (tax_level_j in tax_levels) {
   }
   if (check_only) next   # nothing to claim: look at the next level's lock
   run_folder_locks <- c(run_folder_locks, lock_dir)
-  writeLines(sprintf("config %s, started %s, process %d", basename(config_path),
-                     format(Sys.time(), "%Y-%m-%d %H:%M:%S"), Sys.getpid()),
+  # Who holds the lock, for whoever finds it. The machine (host) belongs to
+  # the process number: on a disk that several machines share, the number
+  # alone does not say where to look whether that run is still going. In a
+  # container the host is the container's ID, which docker ps lists.
+  writeLines(sprintf("config %s, started %s, process %d, host %s", basename(config_path),
+                     format(Sys.time(), "%Y-%m-%d %H:%M:%S"), Sys.getpid(), Sys.info()[["nodename"]]),
              file.path(lock_dir, "info.txt"))
 }
 
