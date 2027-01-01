@@ -179,8 +179,9 @@ conda env create -f conda/tabflux-tabpfn-gpu.yml   # TabPFN v2.5, only for model
 ```
 
 These files fix the versions (Table 3). `install_r_packages.R` leaves a package that is
-already installed as it is: to update an environment made with TabFlux 1.7.0 or earlier,
-remove it (`conda env remove -n tabflux-r`) and create it again. Run by an R other than the
+already installed as it is, except `mlr3extralearners` and seven packages it needs, which it
+always installs again: to update an environment made with TabFlux 1.7.0 or earlier, remove it
+(`conda env remove -n tabflux-r`) and create it again. Run by an R other than the
 environment's own (such as an RStudio Server's system R), the script installs the same
 package versions into that R. The exact versions are for x86-64 Linux; `conda/README.md` says
 what to change on macOS or ARM Linux.

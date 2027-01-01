@@ -51,9 +51,10 @@ the image.
 
 - **Environments made before versions were fixed** (TabFlux 1.7.0 and earlier)
   keep the versions they have: `install_r_packages.R` skips a package that is
-  already there. They also lack the Python of the helper scripts in `tools/`.
-  To get both, remove the environment (`conda env remove -n tabflux-r`) and
-  create it again.
+  already there, except `mlr3extralearners` and seven packages it needs, which
+  it always installs again. They also lack the Python of the helper scripts in
+  `tools/`. To get both, remove the environment
+  (`conda env remove -n tabflux-r`) and create it again.
 - **macOS, ARM Linux:** the files are for x86-64 Linux, and some of these exact
   versions do not exist for other systems. There, delete the version numbers in
   `tabflux-r.yml` except those of R and Quarto (on ARM Linux Quarto's too), and

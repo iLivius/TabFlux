@@ -33,7 +33,7 @@ jobs:
       # of conda/tabflux-r.yml, the environment in which the scripts run.
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.12.3"
 
       # pytest finds and runs the tests. Its version is fixed too, so that a new
       # pytest cannot break them unannounced.

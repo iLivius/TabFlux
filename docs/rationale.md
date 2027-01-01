@@ -156,11 +156,12 @@ commits; and every Python package at a fixed version
 ([What the image pins](getting-started/installation.md#what-the-image-pins)).
 
 On every pull request, every version tag and every push to `main` that changes more than
-the documentation, continuous integration builds the image from scratch on a clean runner
-(a fresh cloud machine per job), runs the unit tests inside it and a CPU run of a
-three-dataset cut of the cFMD demo (346 samples, three categories) with the random
-forest. Only a version tag publishes the image, and only after both checks pass on that
-commit. A clean runner has no TabPFN licence token, so these checks never fit TabPFN.
+the documentation or the helper scripts (`tools/`, `.claude/`), continuous integration
+builds the image from scratch on a clean runner (a fresh cloud machine per job), runs the
+unit tests inside it and a CPU run of a three-dataset cut of the cFMD demo (346 samples,
+three categories) with the random forest. Only a version tag publishes the image, and only
+after both checks pass on that commit. A clean runner has no TabPFN licence token, so
+these checks never fit TabPFN.
 
 Every stage that draws random numbers, and every learner within it, starts from its own
 seed derived from `execution.seed`. A learner's results therefore do not depend on which
