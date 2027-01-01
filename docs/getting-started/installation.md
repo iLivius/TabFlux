@@ -95,7 +95,7 @@ docker build -t ghcr.io/ilivius/tabflux:1.7.0 .
 | CRAN packages | Posit package manager binaries, snapshot of 2026-09-15 | `CRAN_SNAPSHOT` in the Dockerfile | the same snapshot, compiled on your machine; only the packages TabFlux needs, without their optional ones |
 | `mlr3extralearners` (the TabPFN wrapper) and seven mlr-org packages it needs that are not on CRAN | fixed GitHub commits | `conda/install_r_packages.R` | the same commits |
 | R torch backend (libtorch), for `mlp` | CPU build, installed | `CUDA=cpu INSTALL_R_TORCH=1` | only with `INSTALL_R_TORCH=1` ([Conda](#conda)) |
-| Python | 3.12, in `/opt/venv` | the base system | per TabPFN environment (Table 5) |
+| Python | 3.12, in `/opt/venv` | the base system | per TabPFN environment (Table 5); also 3.12.3 in `tabflux-r`, only for the scripts in `tools/` |
 | PyTorch, `tabpfn` | 2.9.1 (CUDA 12.9 build), 9.0.0 | named in the Dockerfile | per TabPFN environment (Table 5) |
 | other Python packages | fixed versions | `conda/python_constraints.txt` | the same versions; TabPFN v2.5 has its own list, `conda/python_constraints_tabpfn25.txt` |
 | Quarto | 1.8.27 | `QUARTO_VERSION` in the Dockerfile | 1.8.27 (`conda/tabflux-r.yml`) |
@@ -163,10 +163,10 @@ file: [TabPFN-3.5 weights](interactive.md#tabpfn-35-weights).
 
 ## Conda
 
-`tabflux-r` holds R, the R packages and Quarto; a TabPFN environment, one per TabPFN
-generation, holds Python, PyTorch and `tabpfn`, reached through `reticulate`. A run without
-`tabpfn` needs only `tabflux-r`. `mlp` (R torch) and `tabpfn` (PyTorch) cannot be picked in
-the same run: step 02 stops
+`tabflux-r` holds R, the R packages and Quarto, and a Python for the helper scripts in
+`tools/`. A TabPFN environment, one per TabPFN generation, holds Python, PyTorch and
+`tabpfn`, reached through `reticulate`. A run without `tabpfn` needs only `tabflux-r`. `mlp`
+(R torch) and `tabpfn` (PyTorch) cannot be picked in the same run: step 02 stops
 ([Learners and tuning](../workflow/learners.md)).
 
 ```bash

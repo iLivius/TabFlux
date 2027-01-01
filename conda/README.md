@@ -8,7 +8,7 @@ packages and, for TabPFN 3.5, Python and its packages.
 
 | file | what it is | used by |
 |---|---|---|
-| `tabflux-r.yml` | R environment `tabflux-r`: R 4.5.3, Quarto 1.8.27, compilers, system libraries | the wrapper, or the step files by hand (Positron, VS Code, RStudio, terminal) |
+| `tabflux-r.yml` | R environment `tabflux-r`: R 4.5.3, Quarto 1.8.27, compilers, system libraries; Python 3.12.3 with PyYAML | the wrapper, or the step files by hand (Positron, VS Code, RStudio, terminal); its Python only by the helper scripts in `tools/` |
 | `install_r_packages.R` | installs the R packages TabFlux calls, mlr3extralearners included, in fixed versions | the image build; by hand in `tabflux-r` |
 | `tabflux-tabpfn35-gpu.yml` | TabPFN 3.5 environment: Python 3.12.3, PyTorch 2.9.1 and `tabpfn` 9.0.0 from pip | the `tabpfn` learner; every shipped config names it |
 | `tabflux-tabpfn-gpu.yml` | TabPFN v2.5 environment: Python 3.10.22, conda-forge PyTorch 2.9.1, `tabpfn` 6.0.6 | only with `model_version: "v2.5"` |
@@ -51,8 +51,9 @@ the image.
 
 - **Environments made before versions were fixed** (TabFlux 1.7.0 and earlier)
   keep the versions they have: `install_r_packages.R` skips a package that is
-  already there. To get the fixed ones, remove the environment
-  (`conda env remove -n tabflux-r`) and create it again.
+  already there. They also lack the Python of the helper scripts in `tools/`.
+  To get both, remove the environment (`conda env remove -n tabflux-r`) and
+  create it again.
 - **macOS, ARM Linux:** the files are for x86-64 Linux, and some of these exact
   versions do not exist for other systems. There, delete the version numbers in
   `tabflux-r.yml` except those of R and Quarto (on ARM Linux Quarto's too), and

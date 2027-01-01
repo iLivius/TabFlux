@@ -1,9 +1,9 @@
 # R environment for running TabFlux on a workstation (conda route); the Docker
-# image does not use this file. It holds R, Quarto, compilers and the system
-# libraries R packages build against. The R packages come afterwards from
-# conda/install_r_packages.R, in the versions of the image. Run the wrapper,
-# or the step files by hand, from it (Positron, VS Code, RStudio or a
-# terminal).
+# image does not use this file. It holds R, Quarto, compilers, the system
+# libraries R packages build against, and a Python for the helper scripts in
+# tools/. The R packages come afterwards from conda/install_r_packages.R, in
+# the versions of the image. Run the wrapper, or the step files by hand, from
+# it (Positron, VS Code, RStudio or a terminal).
 # TabPFN runs in a separate environment (tabflux-tabpfn35-gpu.yml): R torch
 # (mlp learner) and TabPFN's PyTorch cannot share an R session.
 # Create and fill:
@@ -63,3 +63,8 @@ dependencies:
   # Version control and downloads from the command line.
   - git=2.56.1
   - curl=8.24.0
+  # Python and PyYAML (it reads YAML files such as config.yaml), for the
+  # helper scripts in tools/ that start a run and follow it. The workflow
+  # itself does not use this Python: TabPFN's is in its own environment.
+  - python=3.12.3
+  - pyyaml=6.0.3
